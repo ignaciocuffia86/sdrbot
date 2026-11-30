@@ -23,8 +23,12 @@ Crombie con lo que el SDR hace hoy (código y documentos del repo) y deja las pr
 | **Falta** | Leer listas o propiedades de HubSpot; vincular una lista a una campaña; refrescarla (cada carga hoy es un lote nuevo, `27` §8); el chequeo `crm.exclusiones` (cliente actual, deal abierto, alguien trabajándola), diseñado en `11` §7 y no construido |
 | **Propuesta** | Una campaña de tipo `lista` con **origen HubSpot**: la lista (o el filtro por propiedad) se elige en la campaña y el gateway la lee y la carga por el mismo camino que el Excel, con refresco diario y sin pisar lo ya trabajado. Antes de escribirle a alguien, `crm.exclusiones`. Hace falta sumar el scope de listas a la app privada de HubSpot (`23` §13.2) |
 
-Una duda de diseño: el pedido dice que **el bot define la segmentación** a partir del parámetro.
-Hoy la campaña la define una persona y el bot la ejecuta (`28`). Ver pregunta P1.
+**Definido el 30/11/2026 (P1):** el **parámetro de HubSpot define la segmentación**: su valor dice
+a qué campaña va cada empresa. El copy y el objetivo de cada campaña los define **Biguá en el
+SDR**, no el bot ni HubSpot. Por eso cada campaña del SDR guarda qué valor del parámetro le
+corresponde (por ejemplo «propiedad `sdr_segmento` = `retail`»), y el gateway reparte lo que lee de
+HubSpot según ese valor. Una empresa con un valor que ninguna campaña tiene queda sin asignar y se
+avisa.
 
 ### 2.2 Multicanal coordinado
 
@@ -80,9 +84,9 @@ Hoy la campaña la define una persona y el bot la ejecuta (`28`). Ver pregunta P
 
 ## 4. Preguntas para definir el objetivo
 
-- **P1 · Segmentación.** ¿La lista de HubSpot ya viene segmentada por Crombie (el parámetro dice a
-  qué campaña va cada empresa) o el bot tiene que proponer los segmentos a partir de las
-  propiedades? Si el bot propone, ¿quién aprueba los segmentos antes de que arranque la campaña?
+- **P1 · Segmentación. Respondida:** el parámetro de HubSpot define a qué campaña va cada empresa;
+  el copy y el objetivo de la campaña los define Biguá en el SDR (§2.1). Queda por saber el nombre
+  de la propiedad y sus valores.
 - **P2 · HubSpot.** ¿La lista es de empresas, de contactos o de ambas? ¿Es estática o dinámica
   (entran empresas nuevas solas)? ¿Hay que excluir clientes actuales y deals abiertos leyendo el
   mismo HubSpot? ¿Qué se escribe de vuelta además de los positivos (por ejemplo «contactado por
