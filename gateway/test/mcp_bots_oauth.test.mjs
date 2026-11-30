@@ -89,11 +89,11 @@ async function ingresar(clientId, email, { recurso, challenge }) {
   return { pedido, status: ing.status, html: await ing.text() };
 }
 
-async function conectar(email, recurso) {
+async function conectar(email, recurso, destino) {
   const cli = await registrar();
   const { verifier, challenge } = pkce();
   const { pedido, html } = await ingresar(cli.client_id, email, { recurso, challenge });
-  const fin = await post('/oauth/login', { pedido, login: oculto(html, 'login'), paso: 'autorizar' });
+  const fin = await post('/oauth/login', { pedido, login: oculto(html, 'login'), paso: 'autorizar', ...(destino ? { destino } : {}) });
   assert.equal(fin.status, 302);
   const code = new URL(fin.headers.get('location')).searchParams.get('code');
   const tok = await post('/oauth/token', { grant_type: 'authorization_code', code, code_verifier: verifier, client_id: cli.client_id });
@@ -150,7 +150,7 @@ test('cada recurso con su usuario: una persona no conecta los bots y el usuario 
   const cli = await registrar();
   const persona = await ingresar(cli.client_id, u.ana.email, { recurso: `${base}/mcp`, challenge: pkce().challenge });
   assert.equal(persona.status, 400);
-  assert.match(persona.html, /Este conector es el de los bots/);
+  assert.match(persona.html, /Los bots de Grok los conecta Biguá/);
 
   const bot = await ingresar(cli.client_id, u.bot.email, { recurso: `${base}/mcp/panel`, challenge: pkce().challenge });
   assert.equal(bot.status, 400);
@@ -186,4 +186,79 @@ test('el alta cuenta a los bots conectados por OAuth; desactivar el usuario bot 
   // Un cliente sin usuario bot ni token sigue sin el paso.
   await assert.rejects(S.usuarioClienteCrear({ user: { ...u.op, role: 'client_admin', client_id: B }, params: { client: B },
     body: { email: 'bots+b@mcpb.test', name: 'Bots de B', bot: true } }));
+});
+
+test('lo simple: un operador de Biguá conecta los bots eligiendo el cliente, sin usuario ni contraseña del bot', async () => {
+  // Un cliente con el SDR y sin usuario bot: el gateway lo crea solo.
+  const C = 'mcpb-c';
+  await store.asOwner((c) => c.query(`insert into mailgw.client (id, name) values ($1, 'Cliente C') on conflict do nothing`, [C]));
+  await sdr.setConfig(C, { bots_activos: ['orquestador'] });
+
+  const cli = await registrar();
+  const { verifier, challenge } = pkce();
+  const { pedido, html } = await ingresar(cli.client_id, u.op.email, { recurso: `${base}/mcp`, challenge });
+  assert.match(html, /Conectar los bots/);
+  assert.match(html, /value="cliente:mcpb-c"/);
+  assert.match(html, /value="cliente:mcpb-a"/);
+  assert.doesNotMatch(html, /value="cliente:mcpb-b"/, 'sin el SDR activado no aparece');
+  assert.doesNotMatch(html, /value="panel"/, 'el conector de los bots no ofrece el panel');
+
+  // Sin elegir cliente no sale el código.
+  const sin = await post('/oauth/login', { pedido, login: oculto(html, 'login'), paso: 'autorizar' });
+  assert.equal(sin.status, 400);
+  const fin = await post('/oauth/login', { pedido, login: oculto(html, 'login'), paso: 'autorizar', destino: `cliente:${C}` });
+  assert.equal(fin.status, 302);
+  const code = new URL(fin.headers.get('location')).searchParams.get('code');
+  const tok = await (await post('/oauth/token', { grant_type: 'authorization_code', code, code_verifier: verifier, client_id: cli.client_id })).json();
+  assert.match(tok.access_token, /^mgb_/);
+
+  // El token es del usuario bot de C, que se creó sin contraseña, y trabaja como C.
+  const { rows: bots } = await store.asOwner((c) => c.query(
+    `select email, password_hash from mailgw.admin_user where client_id = $1 and role = 'bot'`, [C]));
+  assert.deepEqual(bots.map((x) => x.email), [`bots+${C}@sdrbot.bigua.lat`]);
+  assert.equal(bots[0].password_hash, null);
+  assert.equal((await rpc('/mcp', tok.access_token, 'tools/call', { name: 'buzones', arguments: {} })).status, 200);
+  const { rows } = await store.asOwner((c) => c.query(
+    `select client_id from mailgw.audit_log where op = 'mailboxes' order by id desc limit 1`));
+  assert.equal(rows[0].client_id, C);
+  const { rows: aud } = await store.asOwner((c) => c.query(
+    `select actor_user_id from mailgw.audit_log where op = 'admin.bots.conectar' and client_id = $1`, [C]));
+  assert.equal(aud[0].actor_user_id, u.op.id);
+
+  // Ese usuario bot no entra con ninguna contraseña.
+  const r = await fetch(`${base}/admin/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-mailgw-admin': '1' },
+    body: JSON.stringify({ email: `bots+${C}@sdrbot.bigua.lat`, password: PW }) });
+  assert.equal(r.status, 401);
+
+  // Una segunda conexión reusa el mismo usuario bot.
+  await conectar(u.op.email, `${base}/mcp`, `cliente:${C}`);
+  const { rows: otra } = await store.asOwner((c) => c.query(`select count(*)::int as n from mailgw.admin_user where client_id = $1 and role = 'bot'`, [C]));
+  assert.equal(otra[0].n, 1);
+});
+
+test('un operador sin resource elige: el panel con su usuario, o los bots de un cliente', async () => {
+  const panel = await conectar(u.op.email, null, 'panel');
+  assert.match(panel.html, /value="panel"/);
+  assert.match(panel.access_token, /^mgp_/);
+  const bots = await conectar(u.op.email, null, `cliente:${A}`);
+  assert.match(bots.access_token, /^mgb_/);
+  // Y con el recurso del panel, el operador va directo al panel, sin elegir.
+  const directo = await conectar(u.op.email, `${base}/mcp/panel`);
+  assert.match(directo.access_token, /^mgp_/);
+});
+
+test('un pedido para los bots nunca da un código del operador, aunque el formulario diga panel o un id suelto', async () => {
+  // Un cliente cuyo id es «panel» (es un id válido) no se confunde con la opción del panel.
+  await store.asOwner((c) => c.query(`insert into mailgw.client (id, name) values ('panel', 'Cliente Panel') on conflict do nothing`));
+  await sdr.setConfig('panel', { bots_activos: ['orquestador'] });
+  for (const destino of ['panel', 'mcpb-a', '']) {
+    const cli = await registrar();
+    const { pedido, html } = await ingresar(cli.client_id, u.op.email, { recurso: `${base}/mcp`, challenge: pkce().challenge });
+    const r = await post('/oauth/login', { pedido, login: oculto(html, 'login'), paso: 'autorizar', ...(destino ? { destino } : {}) });
+    assert.equal(r.status, 400, `destino «${destino}»`);
+  }
+  // Elegir al cliente «panel» da los bots de ese cliente, no el panel.
+  const t = await conectar(u.op.email, `${base}/mcp`, 'cliente:panel');
+  assert.match(t.access_token, /^mgb_/);
+  assert.equal((await rpc('/mcp/panel', t.access_token, 'tools/list')).status, 401);
 });

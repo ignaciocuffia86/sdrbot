@@ -1832,7 +1832,7 @@ async function datosDelAlta(c, user, clientId) {
       : crmCx?.proveedor === 'sheets' && crmCx.planilla_id ? 'Falta verificar la planilla: la pestaña con el código que muestra el panel.'
         : 'Ni HubSpot ni una planilla de Google Sheets están conectados.' };
   out.token = Number(tokens) ? { hecho: true }
-    : { hecho: false, falta: 'Los bots no están conectados: ni con el usuario bot por OAuth («Conectar» en Grok) ni con un token vigente con el permiso sdr.' };
+    : { hecho: false, falta: 'Los bots no están conectados: en Grok, «Conectar» en el conector SDRBOT con tu usuario de Biguá, eligiendo este cliente (o un token vigente con el permiso sdr).' };
   const conAviso = (sdr.tecnico?.bots_activos ?? []).filter((b) => BOTS_CON_AVISO.includes(b));
   const sinDespertador = conAviso.filter((b) => !sdr.despertadores?.[b]);
   out.despertadores = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
@@ -1945,8 +1945,8 @@ export const ALTA_DESDE_CLAUDE = {
   whatsapp: { como: 'datos', con: 'whatsapp' },
   crm: { como: 'fuera', motivo: 'El token de HubSpot es un secreto, y la planilla se verifica en el panel: Canales → CRM.' },
   asci: { como: 'marcar' },
-  token: { como: 'fuera', motivo: 'Los bots se conectan en Grok con «Conectar» y el usuario bot del cliente, que crea Biguá en ' +
-    'Administración → Tokens de Grok Bot (su enlace de activación es una credencial); o con un token mgw_, que se ve una sola vez.' },
+  token: { como: 'fuera', motivo: 'Se hace en Grok: «Conectar» en el conector SDRBOT, entrando con un usuario de Biguá y eligiendo ' +
+    'el cliente (o con un token mgw_, que se ve una sola vez).' },
   grok: { como: 'marcar' },
   routines: { como: 'marcar' },
   despertadores: { como: 'fuera', motivo: 'La clave del webhook de cada routine es un secreto: se carga en Administración.' },

@@ -143,10 +143,9 @@ cuentas y cargar archivos. Por eso en el paso 8 esas herramientas no van en «Al
 
 ## 7. Acceso de los bots al gateway
 
-**Recomendado: el usuario bot** (`31` §3.1). Cliente → **⚙ Administración** → **Tokens de Grok Bot** →
-**Crear usuario bot** (por ejemplo `bots+<cliente>@bigua.lat`). Abrí vos el enlace de activación y
-elegí la contraseña. En el paso 8, en Grok, el conector SDRBOT se conecta con **Conectar**, entrando
-con ese email y esa contraseña: no hay token que pegar ni que renovar.
+**Recomendado: nada.** En el paso 8, en Grok, el conector SDRBOT se conecta con **Conectar**: entrás
+con **tu usuario de Biguá** y elegís el cliente (`31` §3.1). El gateway usa por detrás el usuario bot
+del cliente, que crea solo, sin contraseña y sin acceso al panel. No hay token que pegar ni que renovar.
 
 **Si no, un token:** Cliente → **⚙ Administración** → **Tokens de Grok Bot** → **Generar token**:
 
@@ -166,7 +165,7 @@ En la cuenta de Grok Bot del cliente:
 
    | Conector | Dirección | Autenticación | En qué bots |
    |---|---|---|---|
-   | SDRBOT | `https://sdrbot.bigua.lat/mcp` | OAuth: **Conectar** y entrar con el usuario bot del paso 7. O la cabecera `Authorization: Bearer <token del paso 7>` | Los tres |
+   | SDRBOT | `https://sdrbot.bigua.lat/mcp` | OAuth: **Conectar**, entrar con tu usuario de Biguá y elegir el cliente. O la cabecera `Authorization: Bearer <token del paso 7>` | Los tres |
    | ASCI | `https://mcp.bigua.lat/mcp` | OAuth entrando con el email del usuario del paso 6, o la cabecera `Authorization: Bearer <clave del paso 6>` | `prospector` |
 
 3. **Revisión automática:**
