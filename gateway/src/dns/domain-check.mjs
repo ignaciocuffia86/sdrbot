@@ -59,10 +59,12 @@ function wrap(resolver) {
   };
 }
 
-const RANK = { ok: 0, warn: 1, error: 2 };
+// «info» es una nota que no cambia el estado: algo que no se puede confirmar por DNS y conviene saber.
+const RANK = { ok: 0, info: 0, warn: 1, error: 2 };
 const worst = (...s) => s.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'ok');
 const statusOf = (checks) => worst(...checks.map((c) => c.level));
 const ok = (text) => ({ level: 'ok', text });
+const info = (text, hint) => ({ level: 'info', text, ...(hint ? { hint } : {}) });
 const warn = (text, hint) => ({ level: 'warn', text, ...(hint ? { hint } : {}) });
 const err = (text, hint) => ({ level: 'error', text, ...(hint ? { hint } : {}) });
 
@@ -237,6 +239,9 @@ async function checkSpf(d, domain, smtpTargets, provider) {
     }
     for (const ip of ips.slice(0, 4)) smtp.push({ host: t.host, ip, result: await spfCheckHost(d, ip, domain) });
   }
+  // IP escritas a mano: el proveedor declaró desde dónde sale el mail (su IP dedicada). Con sólo
+  // «a», «mx» o un include del hosting, un servidor SMTP que no está cubierto sigue siendo un aviso.
+  const declaraSalida = mechanisms.some((m) => ['ip4', 'ip6'].includes(m.name) && m.qualifier !== '-');
   const byHost = new Map();
   for (const s of smtp) byHost.set(s.host, [...(byHost.get(s.host) ?? []), s]);
   for (const [host, rows] of byHost) {
@@ -250,7 +255,14 @@ async function checkSpf(d, domain, smtpTargets, provider) {
       checks.push(err(`El buzón manda por ${hostProvider.name} (${host}), pero el SPF no incluye «${hostProvider.spfInclude}».`,
         spfHints.smtpProviderMissing(domain, record, host, hostProvider)));
     } else if (rows[0].result === 'unresolved') checks.push(warn(`No se pudo resolver el servidor SMTP ${host}.`, spfHints.temp()));
-    else {
+    else if (declaraSalida) {
+      // El SPF autoriza IP propias y no el servidor SMTP: es lo habitual en proveedores que
+      // reciben el mail en un servidor y lo entregan desde otro (Infraforge, Mailforge, hostings con
+      // relay). Por DNS no se puede saber desde dónde sale: se confirma con un envío de prueba.
+      checks.push(info(`La IP de ${host} (${rows.map((r) => r.ip).join(', ')}) no está en el SPF, que autoriza otras. `
+        + 'Si el proveedor entrega desde esas, está bien: confirmalo con un envío de prueba.',
+      spfHints.smtpRelayUnverified(domain, record, host, rows.map((r) => r.ip))));
+    } else {
       checks.push(warn(`La IP de ${host} (${rows.map((r) => r.ip).join(', ')}) no está autorizada en el SPF.`,
         spfHints.smtpIpMissing(domain, record, host, rows.map((r) => r.ip))));
     }

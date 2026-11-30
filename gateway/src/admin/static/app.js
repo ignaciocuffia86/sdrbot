@@ -2094,7 +2094,7 @@ const levelBadge = (s) => {
   const [label, cls] = LEVEL[s] ?? ['sin verificar', 'b-mute'];
   return h('span', { class: `badge ${cls}` }, label);
 };
-const ICON = { ok: '✓', warn: '!', error: '✕' };
+const ICON = { ok: '✓', info: 'i', warn: '!', error: '✕' };
 
 function copyButton(value) {
   return h('button', { type: 'button', class: 'sm', onclick: async (ev) => {
