@@ -217,6 +217,18 @@ export const spfHints = {
       links: link(provider, 'spf'),
     };
   },
+  smtpRelayUnverified(domain, record, host, ips) {
+    const terms = ips.map((ip) => `${ip.includes(':') ? 'ip6' : 'ip4'}:${ip}`);
+    return {
+      steps: [
+        `El buzón se conecta a ${host} para enviar, pero muchos proveedores (Infraforge, Mailforge, hostings con relay) entregan a internet desde otra IP, que es la que va en el SPF.`,
+        'Para confirmarlo: mandar un mail de prueba desde el buzón a una cuenta de Gmail, abrirlo y entrar a «Mostrar original». Si dice «SPF: PASS», no hay nada que cambiar.',
+        `Si dice «SPF: FAIL», preguntarle al proveedor qué «include:» usar o, si no tiene, agregar la IP de ${host} (este valor ya la tiene).`,
+        WAIT,
+      ],
+      record: spfRec(domain, insertBeforeAll(record, terms)),
+    };
+  },
   smtpIpMissing(domain, record, host, ips) {
     const terms = ips.map((ip) => `${ip.includes(':') ? 'ip6' : 'ip4'}:${ip}`);
     return {

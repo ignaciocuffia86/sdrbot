@@ -105,6 +105,7 @@ dialog h2 { margin-top: 0; }
 .c-icon { font-weight: 700; width: 1em; flex: none; }
 .c-ok .c-icon { color: var(--ok); }
 .c-warn .c-icon { color: var(--warn); }
+.c-info .c-icon { color: var(--muted); }
 .c-error .c-icon { color: var(--danger); }
 .selectors { margin-top: 12px; }
 .c-body { flex: 1; min-width: 0; }

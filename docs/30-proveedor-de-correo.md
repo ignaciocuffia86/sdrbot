@@ -147,6 +147,12 @@ Dado de alta el 30/11/2026: **un dominio y 10 buzones en Infraforge**, calentán
   contraseñas y se confirma. Los que ya están no se tocan; las filas con error se informan y no se
   cargan. La importación no pasa por el MCP del panel (`SIN_MCP`): el archivo trae contraseñas.
   `buzon_probar` y la pestaña «Dominios» confirman la conexión, SPF, DKIM y DMARC.
+- **Verificado el 30/11/2026:** los 10 buzones conectan por IMAP y SMTP; DKIM (selector
+  `default`, RSA de 2048 bits), DMARC (`p=reject`, alineación estricta) y MX bien. Un envío de
+  prueba a Gmail dio SPF, DKIM y DMARC en PASS: Infraforge recibe en `lotus.secure-hq.com` y entrega
+  desde su IP dedicada, que es la del SPF. El panel lo muestra como nota a confirmar con un envío,
+  no como aviso (`gateway/src/dns/domain-check.mjs`). Los reportes de DMARC van a una casilla
+  aparte de Infraforge, que no se carga en el gateway porque no envía.
 - **Los mails del calentamiento no entran a la memoria del correo:** el gateway sólo guarda lo
   que se ata a un envío suyo, a un prospecto o a una cuenta en curso, o un pedido de baja
   (`gateway/src/sdr/correo.mjs`). Mailivery puede seguir activo durante la campaña.

@@ -444,3 +444,22 @@ test('selectores propios: se validan, se guardan y se usan; otro cliente no ve n
   assert.equal((await otro.call('PUT', `/clients/dom-a/domains/${DOM}/selectors`, { selectors: ['x'] })).status, 404);
   assert.deepEqual((await otro.call('GET', '/clients/dom-b/domains')).body.data.domains, []);
 });
+
+test('SPF con IP propias que no incluyen el servidor SMTP (Infraforge): nota a confirmar con un envío, no aviso', async () => {
+  const zone = (spf) => fakeDns({
+    MX: MX('c.test mail.c.test'),
+    TXT: { 'c.test': [spf], '_dmarc.c.test': ['v=DMARC1; p=reject; rua=mailto:dmarc@c.test'] },
+    A: { 'lotus.secure-hq.test': ['51.79.100.156'] },
+  });
+  const r = await checkDomain('c.test', { resolver: zone('v=spf1 ip4:51.68.236.178 -all'), smtpTargets: [{ host: 'lotus.secure-hq.test' }] });
+  assert.equal(r.spf.status, 'ok', JSON.stringify(r.spf.checks));
+  const nota = r.spf.checks.find((c) => c.level === 'info');
+  assert.match(nota.text, /confirmalo con un envío de prueba/);
+  assert.match(nota.hint.steps[1], /Mostrar original/);
+  assert.equal(nota.hint.record.value, 'v=spf1 ip4:51.68.236.178 ip4:51.79.100.156 -all');
+
+  // Sólo «a» o «mx» (el hosting que envía desde su propio servidor): sigue siendo un aviso.
+  const mx = await checkDomain('c.test', { resolver: zone('v=spf1 mx -all'), smtpTargets: [{ host: 'lotus.secure-hq.test' }] });
+  assert.equal(mx.spf.status, 'warn');
+  assert.ok(mx.spf.checks.some((c) => c.level === 'warn' && /no está autorizada/.test(c.text)));
+});
