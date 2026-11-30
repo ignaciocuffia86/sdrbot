@@ -596,6 +596,8 @@ export const SIN_MCP = {
   clienteCrear: 'Desde Claude, un cliente nuevo se crea con alta_cargar, que además arma el resto del alta.',
   actividad: 'Es el registro de auditoría crudo; desde Claude, actividad da lo del día con los cambios del panel.',
   buzonCrear: `Un buzón nuevo ${SECRETO} (su contraseña): se carga en el panel (Canales → Correo).`,
+  buzonesImportarPrevia: 'Un archivo de buzones trae sus contraseñas: se sube en el panel (Canales → Correo → Importar), nunca por el chat.',
+  buzonesImportar: 'Un archivo de buzones trae sus contraseñas: se sube en el panel (Canales → Correo → Importar), nunca por el chat.',
   buzonContrasena: 'La contraseña de un buzón es un secreto y no pasa por el chat: se carga en el panel (Canales → Correo).',
   buzonEditar: 'Lo técnico del buzón (servidores, puertos, carpetas, firma, cupo) se cambia en el panel, al lado de su prueba de conexión.',
   buzonEliminar: 'Borrar un buzón no se deshace: sólo en el panel.',
