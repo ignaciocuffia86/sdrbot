@@ -54,9 +54,9 @@ empleo, un perfil de LinkedIn, correo desde el día 1). Cada gap dice de dónde 
 |---|---|---|
 | **Dos perfiles de LinkedIn**, cada uno para un segmento (F4) | `sdr.dripify_cuenta` es **una por cliente** (`gateway/src/sdr/dripify.mjs`). Varios perfiles es la entrega C2 de `21` §6.1, no hecha | Una cuenta de Dripify por perfil y el perfil elegido en cada campaña, con su tope propio |
 | **Invitación sin nota** (F4, F6: mejor aceptación) | La campaña esqueleto asume invitación con nota, mensaje 1 y mensaje 2 (`dripify.mjs`, `20`) | Nota opcional por campaña; sin nota, el texto por persona va recién en el mensaje 1 |
-| **La lista de Lara**: 800 a 1.200 contactos de credit unions con nombre, mail, empresa, URL de LinkedIn, estado y tamaño (F6). Biguá se comprometió a seguir ese proceso | La campaña `lista` carga **cuentas** desde Excel (`27`) | Verificar que la carga tome personas con su URL de LinkedIn tal como vienen; si no, sumarlo |
+| **La lista de Lara**: 800 a 1.200 contactos de credit unions con nombre, mail, empresa, URL de LinkedIn, estado y tamaño (F6). Biguá se comprometió a seguir ese proceso | La campaña `lista` carga una fila por contacto con empresa, nombre, cargo, mail y URL de LinkedIn; el mail es opcional si hay LinkedIn (`gateway/src/sdr/carga.mjs`) | Estado (EE.UU.) y tamaño de la credit union como columnas que viajan a la nota de la cuenta; probar la carga con el archivo real de Lara |
 | **Mail a quien aceptó** la invitación (F6: lo que hacía Lara a mano) | Correo y LinkedIn van en paralelo, unidos sólo por el freno cruzado; el mail 1 sale el mismo día que la invitación (`20`) | Un paso de correo con condición «aceptó la invitación» (ver 3.6) |
-| **LinkedIn antes que el correo** (F4: el correo espera el calentamiento) | — | Verificar que una campaña se active sin buzones, sólo con LinkedIn |
+| **LinkedIn antes que el correo** (F4: el correo espera el calentamiento) | Una campaña no se activa sin al menos un buzón (faltante `buzones` en `ajustes.mjs`) | Campañas sólo LinkedIn: sin buzón, el faltante pasa a ser el perfil de LinkedIn |
 
 ### 3.2 HubSpot
 
@@ -152,13 +152,109 @@ Crombie los pidió en otra charla:
 - **P6 · Volumen.** ¿Cuántas cuentas por semana, para que cierre la expectativa de 10 a 12 R1 por
   mes?
 
-## 6. Orden sugerido
 
-| # | Qué | Para cuándo |
-|---|---|---|
-| 1 | Varios perfiles de LinkedIn, invitación sin nota, carga de la lista de Lara, campaña sólo LinkedIn (3.1) | Antes del 18/12 |
-| 2 | `crm.exclusiones`, registro de actividad y mapeo de propiedades en HubSpot (3.2) | Antes de que salga el correo (enero) |
-| 3 | Secuencia con «aceptó la invitación» (3.6) | Con el correo |
-| 4 | Variantes por carnada, resumen quincenal y mensual, ficha de R1 y oferta en dos tiempos (3.3) | Antes de la primera revisión con números |
-| 5 | Señales de EE.UU. y campaña por ICP (3.4), HubSpot como origen de las cuentas (3.2) | Al escalar |
-| 6 | Lo de §4, si se confirma | — |
+## 6. Roadmap de desarrollo
+
+Plan por etapas, de E1 a E7, ordenado por la fecha en que Crombie necesita cada cosa: LinkedIn sale
+antes del 18/12, las respuestas de LinkedIn llegan en diciembre, el correo sale el 5/1 (después del
+calentamiento y del parate de fin de año) y la primera revisión con números del correo es la de
+fines de enero.
+
+Regla para todas las etapas: lo que cambie la configuración de un cliente o de una campaña se suma
+en el mismo PR a la pestaña del panel que corresponde, al asistente de alta o de campaña
+(`PASOS_ALTA`, `PASOS_CAMPANA`), a `29`, a la ficha de `alta_cargar` y a la herramienta del MCP del
+panel (`CLAUDE.md`, `gateway/test/asistentes.test.mjs`).
+
+### E1 · LinkedIn con dos perfiles · para el 11/12
+
+Destraba el arranque. Sin esto sale un solo perfil y con nota.
+
+| Qué | Dónde |
+|---|---|
+| **Varios perfiles por cliente.** `sdr.dripify_cuenta` pasa a tener un perfil por fila (cliente, perfil, nombre, clave cifrada, campaña esqueleto, tope propio). Hoy la clave de la fila es el cliente. La «principal» se migra como primer perfil | Migración nueva; `gateway/src/sdr/dripify.mjs` (`configurar`, `conexion`, `tomarCupo`, `estado`, webhooks por perfil) |
+| **Perfil por campaña.** La campaña elige su perfil; el reparto y los topes se cuentan por perfil. Un perfil restringido no frena a los demás (`21` §6.1) | `sdr.campana`, `ajustes.mjs`, orquestador (`playbooks/`) |
+| **Invitación sin nota.** Opción por campaña: con o sin nota. Sin nota, `controlarCarga` no pide `sdr_nota`, la campaña esqueleto de Dripify no la usa y el texto por persona va en el mensaje 1 | `dripify.mjs`, reglas del `prospector`, `20` |
+| **Campaña sólo LinkedIn.** Una campaña sin buzones se activa si tiene perfil; el faltante `buzones` pasa a ser «buzón o perfil de LinkedIn» | `ajustes.mjs` (faltantes), panel |
+| **Lista de Lara.** Columnas de estado y tamaño que viajan a la nota de la cuenta; prueba con el archivo real | `gateway/src/sdr/carga.mjs`, `27` |
+| Panel y MCP | Canales → LinkedIn con la lista de perfiles y «Probar» por perfil; asistente de alta con el paso de LinkedIn para varios perfiles; `ALTA_DESDE_CLAUDE` (la clave de Dripify no pasa por el chat) |
+
+**Hecho cuando** las dos campañas de Crombie (lenders con el perfil de Lara, tecnología con el de
+Toti) cargan prospectos sin nota, cada una en su perfil, con sus topes.
+
+### E2 · Conversación y derivación · para el 18/12
+
+Las primeras respuestas de LinkedIn llegan en diciembre.
+
+| Qué | Dónde |
+|---|---|
+| **Oferta en la conversación.** Campo de campaña «Qué se ofrece en la conversación» (el Health Check), con «a quién no» (empresas de tecnología). Las reglas lo usan sólo al responder, nunca en el primer contacto | `ajustes.mjs`, reglas del `prospector` y del bot que responde |
+| **Ficha de R1.** Al derivar un positivo se arma la ficha: señal o motivo, campaña y carnada, resumen de la cuenta, personas de la cuenta con las que hubo contacto, la conversación y un guion propuesto. Va en el correo de derivación a Lara y en la planilla o en HubSpot | `gateway/src/sdr/crm.mjs`, `26` |
+
+**Hecho cuando** un positivo de prueba llega a Lara con su ficha y la respuesta no ofrece el Health
+Check en el primer mensaje.
+
+### E3 · HubSpot de Crombie · para el 23/12
+
+Depende de que Chula dé el usuario. Tiene que estar antes de que salga el correo.
+
+| Qué | Dónde |
+|---|---|
+| **`crm.exclusiones`.** Antes del primer contacto: cliente actual, deal abierto, «No contactar» o un dueño trabajándola. Lo excluido no se contacta y se anota por qué | `crm.mjs`, `11` §7 |
+| **Mapeo de propiedades por cliente.** Qué propiedad de HubSpot es campaña, No contactar, origen y estado; si Crombie ya tiene equivalentes, se usan las suyas | `crm.mjs`, panel (Canales → CRM), `23` |
+| **Registro de actividad.** Además de los positivos: contactado (por canal y campaña) y respondió. Sin borrar ni modificar lo que no creó el SDR | `crm.mjs`, `23` |
+| **Historial para retomar conversaciones.** Cargar el export de LinkedIn de Lara (connections y mensajes) y la base de ex SalesDose como nota de cada cuenta, para las campañas de `reactivacion` | `carga.mjs`, `27` |
+
+**Hecho cuando** una cuenta excluida en el HubSpot de Crombie no se contacta y un contacto nuevo
+aparece en HubSpot con su campaña y su estado.
+
+### E4 · Correo después de LinkedIn · para el 5/1
+
+Arranca el correo.
+
+| Qué | Dónde |
+|---|---|
+| **Paso de correo con condición.** Mail a quien aceptó la invitación (webhook de aceptación de Dripify), con su espera. Es el primer paso del objeto **secuencia** de 3.6: pasos con canal, espera y condición, que el gateway hace cumplir | `dripify.mjs` (webhook), `correo.mjs`, `sdr.campana`, reglas del `prospector` |
+| **Horario de EE.UU.** Zona horaria por campaña (hoy es una por cliente), para que las pasadas de correo y de LinkedIn salgan en horario del destinatario | `gateway/src/admin/servicio.mjs`, `ajustes.mjs`, despertadores |
+
+**Hecho cuando** quien aceptó la invitación recibe el mail 1 en su horario, y quien no aceptó no lo
+recibe antes de lo que diga la campaña.
+
+### E5 · Medición y reportes · para el 20/1
+
+Para la revisión quincenal con números del correo.
+
+| Qué | Dónde |
+|---|---|
+| **Variantes por carnada.** Dos o más versiones del mensaje dentro de una campaña, asignadas por cuenta, con respuestas, positivos y R1 por variante | `sdr.campana`, reglas del `prospector`, `store.mjs` |
+| **Resumen de período.** Quincenal y mensual, por campaña y por variante: cuentas, contactos, aceptaciones, respuestas, positivos, R1 y cancelaciones; qué resonó y qué no. Lo lee el panel y su MCP, y se exporta a la planilla del piloto | Gateway, panel, MCP del panel |
+| **R1, MQL y SQL.** Los carga Crombie (o Lara) en HubSpot o en la planilla; el gateway los lee para la conversión R1 → SQL y el costo por MQL del cierre del mes 3 | `crm.mjs` |
+
+**Hecho cuando** el resumen quincenal sale del sistema sin armarlo a mano.
+
+### E6 · Escala en EE.UU. · febrero
+
+Cuando las listas de arranque se agoten.
+
+- **Señales de EE.UU. en ASCI:** avisos de empleo de EE.UU. y las que nombra la propuesta
+  (normativas, fusiones, migraciones de core), con peso por tipo en la campaña.
+- **Fuentes del rubro:** NCUA para credit unions y, si se decide, Collective OS (P5).
+- **Prioridad por empleados de tecnología** en la cuenta.
+- **Campaña por ICP** (`28`) para EE.UU.
+- **HubSpot como origen de las cuentas** (3.2, con el parámetro que define la campaña).
+- **Varias condiciones en la secuencia** (3.6) y WhatsApp como paso después de una señal de interés.
+
+### E7 · Si se confirma
+
+Lo de §4: InMail, avisos por correo del sistema y el campo «Objetivo y contexto» de la campaña.
+
+### Resumen
+
+| Etapa | Qué destraba | Para | Depende de |
+|---|---|---|---|
+| E1 | LinkedIn con dos perfiles y sin nota | 11/12 | Credenciales y doble factor de los dos perfiles |
+| E2 | Responder y derivar bien los positivos | 18/12 | E1 |
+| E3 | Correo sin pisar a Crombie | 23/12 | Usuario de HubSpot (Chula) y P1 |
+| E4 | Correo después de LinkedIn, en horario de EE.UU. | 5/1 | E1, E3 y el calentamiento de las casillas |
+| E5 | Revisión con números | 20/1 | E4 y P4 |
+| E6 | Escala | Febrero | P5 y P6 |
+| E7 | Lo de §4 | — | Que Crombie lo confirme |
