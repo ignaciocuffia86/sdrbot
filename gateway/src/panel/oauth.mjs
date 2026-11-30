@@ -238,7 +238,7 @@ ${cancelar}
 // cliente, que el gateway crea solo: sin contraseña y sin acceso al panel (docs/31 §3.1).
 function paginaElegirCliente(res, { pedido, login, cliente, ru, clientes, conPanel }) {
   const opciones = clientes.map((k, i) => `<label style="display:flex;gap:8px;align-items:center;margin:8px 0">
-<input type="radio" name="destino" value="${escapar(k.id)}"${i === 0 && !conPanel ? ' checked' : ''} required> ${escapar(k.name)}</label>`).join('');
+<input type="radio" name="destino" value="cliente:${escapar(k.id)}"${i === 0 && !conPanel ? ' checked' : ''} required> ${escapar(k.name)}</label>`).join('');
   return pagina(res, 200, 'Conectar los bots', `
 <p><b>${escapar(cliente)}</b> va a usar el SDR como los bots de Grok del cliente que elijas: leer y mandar correo por sus
 buzones dentro de sus topes, las reglas, el registro, los pedidos y las aprobaciones, LinkedIn y WhatsApp. Sólo de ese cliente, y sin entrar al panel.</p>
@@ -382,7 +382,10 @@ async function entrar(req, res) {
     const l = verificar(f.get('login') ?? '', 'login');
     if (!l || l.ph !== ph) return paginaIngreso(res, { ...ctx, error: 'Pasaron más de 10 minutos. Ingresá de nuevo.' });
     const code = crypto.randomBytes(32).toString('base64url');
+    // destino: «panel», o «cliente:<id>». El prefijo separa el tipo del id: ningún cliente puede
+    // llamarse como la opción del panel (Vercel Security Review #32).
     const destino = String(f.get('destino') ?? '').trim();
+    const clienteElegido = destino.startsWith('cliente:') ? destino.slice('cliente:'.length) : null;
     // El ingreso vale para la contraseña con la que se hizo: después de un reset hay que volver a
     // ingresar. El registro del usuario queda tomado hasta que el código está guardado, así un reset
     // que corre a la vez espera y después lo invalida.
@@ -391,12 +394,14 @@ async function entrar(req, res) {
       if (!rows[0]?.active) return 'inactivo';
       if (!l.pv || versionClave(rows[0].password_hash) !== l.pv) return 'clave';
       let userId = l.uid;
+      let rolFinal = rows[0].role;
       // Un operador de Biguá que eligió un cliente: el código sale a nombre del usuario bot de ese
-      // cliente (el que ya tiene, o uno nuevo sin contraseña).
-      if (rows[0].role === 'bigua_admin' && (destino ? destino !== 'panel' : datos.rs === 'bots')) {
-        if (!destino) return 'sin_destino';
+      // cliente (el que ya tiene, o uno nuevo sin contraseña). Un pedido para los bots nunca sale a
+      // nombre del operador: sin un cliente elegido, no hay código.
+      if (rows[0].role === 'bigua_admin' && (clienteElegido !== null || datos.rs === 'bots')) {
+        if (!clienteElegido) return 'sin_destino';
         const k = (await c.query(
-          `select c.id, c.name from mailgw.client c join sdr.cliente_config cc on cc.client_id = c.id where c.id = $1`, [destino])).rows[0];
+          `select c.id, c.name from mailgw.client c join sdr.cliente_config cc on cc.client_id = c.id where c.id = $1`, [clienteElegido])).rows[0];
         if (!k) return 'sin_cliente';
         userId = (await c.query(
           `select id from mailgw.admin_user where client_id = $1 and role = 'bot' and active order by created_at limit 1`, [k.id])).rows[0]?.id;
@@ -410,7 +415,12 @@ async function entrar(req, res) {
         await c.query(
           `insert into mailgw.audit_log (client_id, actor_user_id, op, ok, detail) values ($1, $2, 'admin.bots.conectar', true, $3)`,
           [k.id, l.uid, JSON.stringify({ cliente_oauth: datos.n })]);
+        rolFinal = ROL_BOT;
+      } else if (destino && destino !== 'panel') {
+        return 'sin_destino';
       }
+      // El recurso firmado manda: un pedido para los bots sólo da un código de un usuario bot.
+      if (datos.rs === 'bots' && rolFinal !== ROL_BOT) return 'sin_destino';
       await c.query(
         `insert into mailgw.oauth_code (code_hash, client_id, cliente_nombre, user_id, redirect_uri, code_challenge, expires_at)
          values ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7))`,
@@ -422,7 +432,7 @@ async function entrar(req, res) {
     if (r === 'sin_cliente' || r === 'sin_destino') {
       return paginaIngreso(res, { ...ctx, error: r === 'sin_destino' ? 'Elegí de qué cliente son los bots.' : 'Ese cliente no tiene el SDR activado, o su usuario bot está desactivado.' });
     }
-    log('autorizado', { cliente: datos.n, bots: destino && destino !== 'panel' ? destino : undefined });
+    log('autorizado', { cliente: datos.n, bots: clienteElegido ?? undefined });
     return redirigir(res, datos.ru, { code, state: datos.st, iss });
   }
 
