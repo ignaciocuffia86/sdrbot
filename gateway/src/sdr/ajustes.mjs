@@ -169,6 +169,8 @@ export const COLUMNAS_CAMPANA = [
   { clave: 'fin', bloque: 'objetivo', titulo: 'Fin', tipo: 'fecha', autogestion: true },
   { clave: 'buzones', bloque: 'ritmo', titulo: 'Buzones', tipo: 'ids', maxItems: 50, autogestion: true },
   { clave: 'cuentas_por_dia', bloque: 'ritmo', titulo: 'Cuentas nuevas por día', tipo: 'numero', min: 0, max: 100, autogestion: true },
+  { clave: 'dripify_perfil', bloque: 'ritmo', titulo: 'Perfil de LinkedIn', tipo: 'texto', max: 41, cliente: false,
+    ayuda: 'El perfil de LinkedIn (cuenta de Dripify) por el que sale esta campaña. Sin elegir, el principal. Elegido, la campaña se puede activar sin buzones: va sólo por LinkedIn.' },
   { clave: 'dripify_campana_id', bloque: 'ritmo', titulo: 'Campaña de Dripify', tipo: 'numero', min: 1, max: Number.MAX_SAFE_INTEGER, cliente: false },
   { clave: 'calibracion_mails', bloque: 'avanzado', titulo: 'Mails a calibrar', tipo: 'numero', min: 0, max: 500, cliente: false },
 ];
@@ -478,7 +480,11 @@ export function faltantesParaActivar(campana, empresa = {}) {
     if (!a.roles_objetivo?.length) falta('audiencia', 'roles_objetivo', 'Faltan los cargos a los que se escribe cuando la fila no trae contacto.');
     if (campana.cuentas_de_lista === 0) falta('lista', 'lista', 'Falta cargar la lista de cuentas (Subir Excel o CSV, abajo).');
   }
-  if (!(campana.buzones ?? []).length) falta('ritmo', 'buzones', 'Falta elegir al menos un buzón.');
+  // Sin buzones, la campaña puede ir sólo por LinkedIn si eligió su perfil (docs/32 §6.4: LinkedIn
+  // sale antes, mientras se calientan las casillas).
+  if (!(campana.buzones ?? []).length && !campana.dripify_perfil) {
+    falta('ritmo', 'buzones', 'Falta elegir al menos un buzón, o el perfil de LinkedIn si la campaña va sólo por LinkedIn.');
+  }
   if (!campana.cuentas_por_dia) falta('ritmo', 'cuentas_por_dia', 'Faltan las cuentas nuevas por día.');
   if (tipo.fechas && (!campana.inicio || !campana.fin)) falta('objetivo', 'fin', 'Una campaña de evento necesita inicio y fin.');
   if (tipo.links && !a.links_permitidos?.length) falta('mensajes', 'links_permitidos', 'Falta el link de inscripción.');

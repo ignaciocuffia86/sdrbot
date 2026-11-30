@@ -19,6 +19,9 @@ const C = 'dripify-c';
 const D = 'dripify-d';
 const KEY = 'clave-dripify-de-prueba-1234';
 const CAMPANA = 77;
+// Un segundo perfil de LinkedIn: otra cuenta de Dripify, con su key, su campaña y sin sdr_nota.
+const KEY2 = 'clave-dripify-de-lara-5678';
+const CAMPANA2 = 88;
 let server, api, base, mock;
 const tok = {};
 const P = {};
@@ -30,6 +33,7 @@ function dripifyFalso() {
   const s = {
     pedidos: [], campanaEstado: 'ACTIVE', campos: [{ id: 11, name: 'sdr_nota' }, { id: 12, name: 'sdr_mensaje1' }, { id: 13, name: 'sdr_mensaje2' }, { id: 14, name: 'otro' }],
     leads: new Map(), // publicId → lead
+    leads2: new Map(), // los de la cuenta del segundo perfil
     conversaciones: new Map(), // leadId → { id, mensajes: [] } (del más viejo al más nuevo)
     blacklist: new Set(), mensajesEnviados: [], cargas: [], proximoLead: 500,
   };
@@ -38,13 +42,31 @@ function dripifyFalso() {
     for await (const ch of req) chunks.push(ch);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
     const url = new URL(req.url, 'http://x');
-    s.pedidos.push({ method: req.method, path: url.pathname, body });
+    s.pedidos.push({ method: req.method, path: url.pathname, body, key: req.headers['x-api-key'] });
     const json = (status, b, h = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...h }); res.end(b === undefined ? '' : JSON.stringify(b)); };
     const key = req.headers['x-api-key'];
     if (key === 'sin-api-0000000000') return json(403, { status: 403, error: 'Forbidden', message: 'Plan sin Open API' });
-    if (key !== KEY) return json(401, { status: 401, error: 'Unauthorized', message: 'Invalid API key' });
+    if (key !== KEY && key !== KEY2) return json(401, { status: 401, error: 'Unauthorized', message: 'Invalid API key' });
     const p = url.pathname.replace('/v1/open-api', '');
     let m;
+    if (key === KEY2) {
+      if (req.method === 'GET' && p === '/campaigns') return json(200, { items: [{ id: CAMPANA2, name: 'Lara esqueleto', status: 'ACTIVE' }], limit: 100 });
+      if (req.method === 'GET' && p === '/custom-lead-fields') return json(200, [{ id: 22, name: 'sdr_mensaje1' }, { id: 23, name: 'sdr_mensaje2' }]);
+      if (req.method === 'GET' && /^\/campaigns\/\d+\/statistics$/.test(p)) return json(200, { totalLeads: s.leads2.size });
+      if (req.method === 'POST' && (m = /^\/campaigns\/(\d+)\/leads$/.exec(p))) {
+        if (Number(m[1]) !== CAMPANA2) return json(404, { status: 404, error: 'Not Found', message: 'Campaign not found' });
+        for (const l of body.leads) {
+          const publicId = l.linkedinUrl.split('/in/')[1];
+          s.leads2.set(publicId, { id: s.proximoLead++, publicId, linkedinProfileUrl: `https://www.linkedin.com/in/${publicId}/`, customFields: l.customFields });
+        }
+        s.cargas.push({ ...body, key });
+        return json(200, { leadList: { id: 900 + s.cargas.length, name: body.name }, acceptedCount: body.leads.length, duplicateCount: 0 });
+      }
+      if (req.method === 'POST' && p === '/leads/search') {
+        const l = s.leads2.get(String(body.linkedinUrl).split('/in/')[1]?.replace(/\/$/, ''));
+        return json(200, l ? [{ id: l.id, publicId: l.publicId, linkedinProfileUrl: l.linkedinProfileUrl }] : []);
+      }
+    }
     if (req.method === 'GET' && p === '/campaigns') {
       return json(200, { items: [{ id: 76, name: 'Otra', status: 'ACTIVE' }, { id: CAMPANA, name: 'SDR esqueleto', status: s.campanaEstado, locked: false }], limit: 100 });
     }
@@ -527,4 +549,74 @@ test('dripify_estado revisa también la campaña de Dripify propia de cada campa
   // Terminada, ya no cuenta.
   await sql(`update sdr.campana set estado = 'terminada', terminada_at = now() where id = $1`, [k.id]);
   assert.equal((await ok(tok.c, 'dripify_estado', META)).listo, true);
+});
+
+test('varios perfiles de LinkedIn: cada campaña carga por el suyo, sin nota si el perfil invita sin nota', async () => {
+  // Un perfil nuevo necesita su propia API key.
+  await assert.rejects(dripify.configurar(C, { perfil: 'lara', campana_id: CAMPANA2 }), /hace falta su API key/);
+  await dripify.configurar(C, { perfil: 'lara', nombre: 'Lara', api_key: KEY2, campana_id: CAMPANA2, sin_nota: true });
+  const perfiles = await store.asOwner((c) => dripify.perfiles(c, C));
+  assert.deepEqual(perfiles.map((x) => x.perfil), ['principal', 'lara']);
+  assert.ok(!JSON.stringify(perfiles).includes(KEY2));
+  // La key va cifrada con su propio AAD: no se abre como si fuera la del principal.
+  const { rows: enc } = await sql(`select api_key_enc from sdr.dripify_cuenta where client_id = $1 and perfil = 'lara'`, [C]);
+  assert.ok(!enc[0].api_key_enc.includes(KEY2));
+
+  // dripify_estado por perfil: sin nota, no hace falta el campo sdr_nota.
+  const e = await ok(tok.c, 'dripify_estado', { perfil: 'lara', ...META });
+  assert.equal(e.listo, true, JSON.stringify(e.problemas));
+  assert.equal(e.perfil, 'lara');
+  assert.equal(e.sin_nota, true);
+  assert.equal(e.campana.nombre, 'Lara esqueleto');
+
+  // Una campaña sólo LinkedIn por el perfil de Lara, sin buzones.
+  const k = (await sql(
+    `insert into sdr.campana (client_id, clave, nombre, tipo, estado, cuentas_por_dia, calibracion_mails, dripify_perfil)
+     values ($1, 'lenders', 'Lenders', 'prospeccion', 'activa', 5, 0, 'lara') returning *`, [C])).rows[0];
+  const fede = (await ok(tok.c, 'registro_guardar_prospecto', {
+    nombre: 'Fede', email: 'fede@lender.test', linkedin_url: 'https://www.linkedin.com/in/fede-cu/', campana: 'lenders', ...META })).prospecto;
+  assert.equal(fede.campana_id, k.id);
+
+  // Con nota no pasa: el perfil invita sin nota.
+  const conNota = await call(tok.c, 'dripify_cargar', { prospectos: [{ prospecto_id: fede.id, ...textos('Fede') }], idempotency_key: 'carga-fede-nota', ...META });
+  assert.equal(conNota.status, 422);
+  assert.match(conNota.error.errores[0].error, /sin nota/);
+
+  const antes = mock.s.cargas.length;
+  const { nota: _n, ...sinNota } = textos('Fede');
+  const r = await ok(tok.c, 'dripify_cargar', { prospectos: [{ prospecto_id: fede.id, ...sinNota }], idempotency_key: 'carga-fede-1', ...META });
+  assert.equal(r.perfil, 'lara');
+  assert.equal(r.campana_id, CAMPANA2);
+  const carga = mock.s.cargas.at(-1);
+  assert.equal(mock.s.cargas.length, antes + 1);
+  assert.equal(carga.key, KEY2);
+  assert.deepEqual(carga.leads[0].customFields.map((f) => f.customLeadFieldId), [22, 23]);
+  const { rows: pr } = await sql(`select dripify from sdr.prospecto where client_id = $1 and id = $2`, [C, fede.id]);
+  assert.equal(pr[0].dripify.perfil, 'lara');
+  const { rows: ev } = await sql(`select datos from sdr.evento where client_id = $1 and prospecto_id = $2 and tipo = 'linkedin.cargado'`, [C, fede.id]);
+  assert.equal(ev[0].datos.perfil, 'lara');
+  assert.equal(ev[0].datos.sin_nota, true);
+
+  // Cada perfil tiene su cupo de la API.
+  const { rows: uso } = await sql(`select perfil from sdr.dripify_uso where client_id = $1 order by perfil`, [C]);
+  assert.deepEqual(uso.map((x) => x.perfil), ['lara', 'principal']);
+
+  // El webhook de Lara: su propio secreto, y el evento queda con su perfil. El del principal sigue andando.
+  const { ruta } = await dripify.generarWebhook(C, 'lara');
+  const res = await hook(ruta, 'conexion', { lead: { linkedinProfileUrl: 'https://www.linkedin.com/in/fede-cu/' } });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.atado, true);
+  const { rows: con } = await sql(`select datos from sdr.evento where client_id = $1 and prospecto_id = $2 and tipo = 'linkedin.conexion'`, [C, fede.id]);
+  assert.equal(con[0].datos.perfil, 'lara');
+  const principal = await dripify.generarWebhook(C);
+  assert.equal((await hook(principal.ruta, 'invitacion', {})).status, 200);
+  // Un perfil que no existe no tiene webhook.
+  await assert.rejects(dripify.generarWebhook(C, 'nadie'), /No existe el perfil/);
+
+  // La conversación de Fede se lee con la key de Lara: su lead existe sólo en esa cuenta.
+  const desde = mock.s.pedidos.length;
+  const conv = await ok(tok.c, 'dripify_conversacion', { prospecto_id: fede.id, bot: 'seguimiento', tarea: 'respuestas' });
+  assert.equal(conv.en_dripify, true);
+  assert.ok(mock.s.pedidos.slice(desde).every((x) => x.key === KEY2));
+  await sql(`delete from sdr.campana where client_id = $1 and clave = 'lenders'`, [C]).catch(() => {});
 });

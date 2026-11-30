@@ -103,7 +103,10 @@ export async function leer(clientId, { cfg, buzones }) {
     const { rows: usadas } = await c.query(
       `select count(*)::int as n from sdr.aprobacion where client_id = $1 and tipo = 'calibracion_mail' and estado = 'usada'`, [clientId]);
     const dripify = (await c.query(
-      `select (api_key_enc is not null) as cargado, activo, ultimo_error from sdr.dripify_cuenta where client_id = $1`, [clientId])).rows[0] ?? null;
+      // Con varios perfiles de LinkedIn: cargado y activo si alguno lo está; los errores, de todos.
+      `select bool_or(api_key_enc is not null) as cargado, bool_or(activo and api_key_enc is not null) as activo,
+              string_agg(case when ultimo_error is not null then perfil || ': ' || ultimo_error end, ' · ' order by perfil) as ultimo_error
+         from sdr.dripify_cuenta where client_id = $1 having count(*) > 0`, [clientId])).rows[0] ?? null;
     return {
       zona_horaria: tz,
       eventos: rows.map((r) => linea(r, pendientes)).filter(Boolean),

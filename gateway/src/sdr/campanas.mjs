@@ -23,7 +23,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Las columnas que el panel puede escribir. Los nombres que van armados en el SQL salen sólo de
 // esta lista: aunque ajustes.mjs ya rechaza cualquier otra clave, acá se controla otra vez.
-const ESCRIBIBLES = new Set(['nombre', 'tipo', 'estado', 'inicio', 'fin', 'cuentas_por_dia', 'dripify_campana_id', 'calibracion_mails']);
+const ESCRIBIBLES = new Set(['nombre', 'tipo', 'estado', 'inicio', 'fin', 'cuentas_por_dia', 'dripify_campana_id', 'dripify_perfil', 'calibracion_mails']);
 const columnasSql = (obj) => {
   const k = Object.keys(obj);
   for (const x of k) if (!ESCRIBIBLES.has(x)) throw invalido(`No existe el campo «${x}».`);
@@ -32,7 +32,7 @@ const columnasSql = (obj) => {
 
 // Siempre sobre «sdr.campana k». cuentas_de_lista: las cuentas para prospectar que se cargaron por
 // archivo (docs/27 §5.1), según los lotes aplicados, que el portal sí puede leer.
-const COLS = `id, client_id, clave, nombre, tipo, estado, ajustes, dripify_campana_id, cuentas_por_dia, calibracion_mails,
+const COLS = `id, client_id, clave, nombre, tipo, estado, ajustes, dripify_campana_id, dripify_perfil, cuentas_por_dia, calibracion_mails,
   to_char(inicio, 'YYYY-MM-DD') as inicio, to_char(fin, 'YYYY-MM-DD') as fin, duplicada_de, terminada_at,
   creado_at, actualizado_at,
   (select coalesce(sum((l.resumen->>'prospectar')::int), 0) from sdr.lote_carga l
@@ -181,6 +181,14 @@ async function ponerBuzones(c, clientId, id, ids) {
     [clientId, id, ids]);
 }
 
+// El perfil de LinkedIn de la campaña tiene que existir en el cliente (docs/32 §6.4). Lo elige
+// Biguá (la columna es cliente: false), así que la consulta corre con la conexión del dueño.
+async function controlarPerfil(c, clientId, cols) {
+  if (!cols.dripify_perfil) return;
+  const { rowCount } = await c.query(`select 1 from sdr.dripify_cuenta where client_id = $1 and perfil = $2`, [clientId, cols.dripify_perfil]);
+  if (!rowCount) throw invalido(`No existe el perfil de LinkedIn «${cols.dripify_perfil}»: se carga en Administración → LinkedIn.`);
+}
+
 async function historial(c, clientId, id, ajustes, cambios, user, nota) {
   await c.query(
     `insert into sdr.ajustes_historial (client_id, campana_id, ajustes, cambios, por_email, por_rol, nota) values ($1, $2, $3, $4, $5, $6, $7)`,
@@ -211,6 +219,7 @@ export async function crear(c, clientId, datos, { user, esBigua }) {
     aplicarColumnasCampana({ estado: 'borrador' }, { [k]: columnas[k] }, permiso, { tope: cfg.tope_cuentas_dia });
   }
   const ajustes = aplicarCambiosCampana({}, cambiosAjustes, permiso);
+  await controlarPerfil(c, clientId, cols);
   const { buzones, ...resto } = cols;
   const clave = await claveNueva(c, clientId, cols.nombre);
   const nombres = columnasSql(resto);
@@ -236,6 +245,7 @@ export async function guardar(c, clientId, id, datos, { user, esBigua }) {
   }
   const tope = { tope: cfg.tope_cuentas_dia, otrasActivas: await otrasActivas(c, clientId, id) };
   const cols = aplicarColumnasCampana(actual, columnas, permiso, { ...tope, controlarTope: false });
+  await controlarPerfil(c, clientId, cols);
   const ajustes = aplicarCambiosCampana(actual.ajustes, cambiosAjustes, permiso);
   const cambiosA = diferencias(actual.ajustes, ajustes);
   const cambiosC = Object.keys(cols);
@@ -287,7 +297,8 @@ export async function restaurar(c, clientId, id, historialId, { user, esBigua })
 }
 
 // Una copia en borrador (decisión 13: una terminada no se reactiva, se duplica). Copia los ajustes,
-// los buzones, el tipo y el volumen; no las fechas ni la campaña de Dripify, que son de cada una.
+// los buzones, el perfil de LinkedIn, el tipo y el volumen; no las fechas ni la campaña de Dripify,
+// que son de cada una.
 export async function duplicar(c, clientId, id, { nombre } = {}, { user }) {
   await contexto(c, clientId, { bloquear: true });
   const k = await fila(c, clientId, id);
@@ -298,9 +309,9 @@ export async function duplicar(c, clientId, id, { nombre } = {}, { user }) {
   const { nombre: nuevoNombre } = aplicarColumnasCampana(null, { nombre: base }, { esBigua: true });
   const clave = await claveNueva(c, clientId, nuevoNombre);
   const { rows } = await c.query(
-    `insert into sdr.campana (client_id, clave, nombre, tipo, ajustes, cuentas_por_dia, duplicada_de)
-     values ($1, $2, $3, $4, $5, $6, $7) returning id`,
-    [clientId, clave, nuevoNombre, k.tipo, JSON.stringify(k.ajustes), k.cuentas_por_dia, k.id]);
+    `insert into sdr.campana (client_id, clave, nombre, tipo, ajustes, cuentas_por_dia, duplicada_de, dripify_perfil)
+     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+    [clientId, clave, nuevoNombre, k.tipo, JSON.stringify(k.ajustes), k.cuentas_por_dia, k.id, k.dripify_perfil ?? null]);
   const nuevo = rows[0].id;
   if (k.buzones.length) await ponerBuzones(c, clientId, nuevo, k.buzones);
   await historial(c, clientId, nuevo, k.ajustes, ['creada'], user, `Copia de «${k.nombre}»`);

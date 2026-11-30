@@ -343,16 +343,19 @@ export const SDR_OPS = [
   {
     op: 'dripify_estado', mcp: 'dripify_estado', scope: 'sdr',
     description: '¿Está listo LinkedIn para este cliente? Revisa en Dripify la campaña (tiene que estar ACTIVE), los ' +
-      `campos ${dripify.VARIABLES.join(', ')}, el largo máximo de la nota, los números de la campaña y el cupo de la API usado hoy.`,
-    schema: obj({ ...META }),
-    handler: (ctx) => dripify.estado(ctx.clientId),
+      `campos ${dripify.VARIABLES.join(', ')}, el largo máximo de la nota, si el perfil invita sin nota, los números de la ` +
+      'campaña y el cupo de la API usado hoy. Un cliente puede tener varios perfiles de LinkedIn (uno por cuenta de Dripify): ' +
+      'sin perfil, el principal; el de cada campaña está en reglas_manual (sección campanas).',
+    schema: obj({ perfil: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,40}$', description: 'El perfil de LinkedIn. Sin pasarlo, el principal.' }, ...META }),
+    handler: (ctx, a) => dripify.estado(ctx.clientId, a.perfil),
     summary: (r) => ({ listo: r.listo }),
   },
   {
     op: 'dripify_cargar', mcp: 'dripify_cargar', scope: 'sdr',
     description: 'Carga personas en la campaña de LinkedIn del cliente con los tres textos escritos para cada una: ' +
       'la nota de la invitación (nota), el mensaje cuando acepta (mensaje1) y el de unos días después (mensaje2). ' +
-      'Dripify hace el resto. Van textos completos, sin marcadores. El gateway rechaza la carga entera si alguien no ' +
+      'Van por el perfil de LinkedIn de la campaña de esas personas; si ese perfil invita sin nota, la nota va vacía y ' +
+      'lo personal, en mensaje1. Dripify hace el resto. Van textos completos, sin marcadores. El gateway rechaza la carga entera si alguien no ' +
       'tiene LinkedIn, ya respondió, está cerrado, ya estaba cargado o tiene una respuesta sin atender; y en ' +
       'calibración, si los textos no coinciden con la aprobación (aprobacion_id, con contenido.linkedin). Cada carga ' +
       'queda en la línea de tiempo como linkedin.cargado. Hasta 100 personas por carga.',
@@ -360,7 +363,7 @@ export const SDR_OPS = [
       prospectos: {
         type: 'array', minItems: 1, maxItems: 100,
         items: obj({ prospecto_id: uuid, nota: texto(300), mensaje1: texto(1000), mensaje2: texto(1000), aprobacion_id: uuid },
-          ['prospecto_id', 'nota', 'mensaje1', 'mensaje2']),
+          ['prospecto_id', 'mensaje1', 'mensaje2']),
       },
       idempotency_key: { type: 'string', minLength: 8, maxLength: 200, description: 'Clave única de esta operación. Un reintento con la misma clave devuelve el resultado anterior y no repite nada en Dripify.' },
       ...META,

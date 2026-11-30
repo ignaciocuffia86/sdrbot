@@ -181,6 +181,10 @@ const V = {
     } }),
   dripify: validator({ type: 'object', additionalProperties: false, minProperties: 1,
     properties: {
+      // Sin perfil, el principal (docs/32 §6.4: un perfil de LinkedIn por cuenta de Dripify).
+      perfil: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,40}$' },
+      nombre: { type: 'string', minLength: 1, maxLength: 120 },
+      sin_nota: { type: 'boolean' },
       api_key: { type: 'string', minLength: 10, maxLength: 500, pattern: '^\\S+$' },
       campana_id: { type: 'integer', minimum: 1 },
       nota_max: { type: 'integer', minimum: 100, maximum: 300 },
@@ -627,6 +631,7 @@ async function leerSdr(c, user, clientId) {
     out.despertadores = {};
     for (const b of BOTS_CON_AVISO) out.despertadores[b] = await verDespertador(c, clientId, b);
     out.dripify = await dripify.ver(c, clientId);
+    out.dripify_perfiles = await dripify.perfiles(c, clientId);
     out.whatsapp = await whatsapp.ver(c, clientId);
   }
   return out;
@@ -744,26 +749,36 @@ export const dripifyGuardar = async ({ user, params, body }) => {
   if (!exists.rowCount) throw notFound('El SDR no está activado para este cliente.');
   await dripify.configurar(params.client, b);
   await asOwner((c) => audit(c, user, params.client, 'admin.sdr.dripify',
-    { api_key_nueva: Boolean(b.api_key), campana_id: b.campana_id, nota_max: b.nota_max, activo: b.activo }));
+    { perfil: b.perfil ?? dripify.PRINCIPAL, api_key_nueva: Boolean(b.api_key), campana_id: b.campana_id, nota_max: b.nota_max,
+      activo: b.activo, sin_nota: b.sin_nota }));
   return { sdr: await asOwner((c) => leerSdr(c, user, params.client)) };
 };
 
-export const dripifyProbar = async ({ user, params }) => {
+// El perfil de LinkedIn sobre el que se prueba o se genera el webhook: el del cuerpo, o el principal.
+const perfilDelPedido = (body) => {
+  const p = body?.perfil ?? dripify.PRINCIPAL;
+  if (typeof p !== 'string' || !dripify.PERFIL.test(p)) throw new GatewayError('invalid_request', 'Perfil de LinkedIn inválido.', 400);
+  return p;
+};
+
+export const dripifyProbar = async ({ user, params, body }) => {
   requireBigua(user);
+  const perfil = perfilDelPedido(body);
   try {
-    return { estado: await dripify.estado(params.client) };
+    return { estado: await dripify.estado(params.client, perfil) };
   } catch (e) {
-    if (e instanceof GatewayError) return { estado: { listo: false, problemas: [e.message] } };
+    if (e instanceof GatewayError) return { estado: { perfil, listo: false, problemas: [e.message] } };
     throw e;
   }
 };
 
-export const dripifyWebhook = async ({ user, params }) => {
+export const dripifyWebhook = async ({ user, params, body }) => {
   requireBigua(user);
+  const perfil = perfilDelPedido(body);
   const exists = await asOwner((c) => c.query(`select 1 from sdr.cliente_config where client_id = $1`, [params.client]));
   if (!exists.rowCount) throw notFound('El SDR no está activado para este cliente.');
-  const r = await dripify.generarWebhook(params.client);
-  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.dripify.webhook', {}));
+  const r = await dripify.generarWebhook(params.client, perfil);
+  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.dripify.webhook', { perfil }));
   return r;
 };
 
@@ -952,8 +967,13 @@ export const campanaVer = async ({ user, params }) => scoped(user, params.client
   // La campaña de Dripify por defecto (la de la cuenta), para mostrar cuál usa la campaña si no elige
   // una propia. Sólo Biguá: es la que la edita, y el portal no lee la cuenta de Dripify.
   if (isBigua(user)) {
-    out.dripify_defecto = (await c.query(`select campana_id from sdr.dripify_cuenta where client_id = $1`, [params.client])).rows[0]?.campana_id ?? null;
-    if (out.dripify_defecto !== null) out.dripify_defecto = Number(out.dripify_defecto);
+    const perfiles = (await c.query(
+      `select perfil, nombre, campana_id, sin_nota, activo, (api_key_enc is not null) as cargado from sdr.dripify_cuenta
+        where client_id = $1 order by perfil <> 'principal', perfil`, [params.client])).rows;
+    // La campaña de Dripify por defecto es la del perfil de la campaña (sin elegir, el principal).
+    const delPerfil = perfiles.find((p) => p.perfil === (out.campana.dripify_perfil ?? 'principal'));
+    out.dripify_defecto = delPerfil?.campana_id === null || delPerfil?.campana_id === undefined ? null : Number(delPerfil.campana_id);
+    out.dripify_perfiles = perfiles.map((p) => ({ perfil: p.perfil, nombre: p.nombre, sin_nota: p.sin_nota, listo: p.cargado && p.activo && p.campana_id !== null }));
   }
   return out;
 });
@@ -1482,8 +1502,13 @@ export const resumenVer = async ({ user, params }) => {
            from sdr.cliente_config cc join sdr.campana k on k.client_id = cc.client_id and k.clave = 'principal'
           where cc.client_id = $1`, [params.client])).rows[0];
       const usadas = principal ? usadasPor.get(principal.id) ?? 0 : [...usadasPor.values()].reduce((x, y) => x + y, 0);
+      // Con varios perfiles de LinkedIn: cargado si alguno lo está; los errores, de todos.
       const d = (await c.query(
-        `select (api_key_enc is not null) as cargado, activo, campana_id, ultimo_ok_at, ultimo_error from sdr.dripify_cuenta where client_id = $1`,
+        `select bool_or(api_key_enc is not null) as cargado, bool_or(activo) as activo,
+                min(campana_id) filter (where perfil = 'principal') as campana_id, max(ultimo_ok_at) as ultimo_ok_at,
+                string_agg(case when ultimo_error is not null then perfil || ': ' || ultimo_error end, ' · ' order by perfil) as ultimo_error,
+                count(*)::int as perfiles
+           from sdr.dripify_cuenta where client_id = $1 having count(*) > 0`,
         [params.client])).rows[0] ?? null;
       return {
         calibracion: { usados: Math.min(usadas, base.cfg.calibracion_mails), total: base.cfg.calibracion_mails },
@@ -1500,7 +1525,7 @@ export const resumenVer = async ({ user, params }) => {
         campanas: campanasDelCliente.map((k) => ({ clave: k.clave, nombre: k.nombre, tipo: k.tipo, estado: k.estado,
           cuentas_por_dia: k.cuentas_por_dia, calibracion: calibDe(k), semana: numeros(k.id) })),
         dripify: d ? { cargado: d.cargado, activo: d.activo, campana: d.campana_id !== null, ultimo_ok_at: d.ultimo_ok_at,
-          ultimo_error: d.ultimo_error } : null,
+          ultimo_error: d.ultimo_error, perfiles: d.perfiles } : null,
         corridas_con_error: isBigua(user) ? (await c.query(
           `select bot, tarea, inicio, resumen from sdr.corrida where client_id = $1 and estado = 'error' and inicio > now() - interval '24 hours'
             order by inicio desc limit 5`, [params.client])).rows : undefined,
@@ -1919,6 +1944,8 @@ export const ALTA_DESDE_CLAUDE = {
 export const CAMPANA_FUERA_DE_LA_FICHA = {
   estado: 'La primera campaña queda en borrador: se activa en el panel o con su asistente, cuando no le falte nada.',
   buzones: 'Los buzones se cargan con su contraseña en el panel; después se eligen en la campaña.',
+  dripify_perfil: 'El perfil de LinkedIn se elige después de cargar su API key de Dripify (un secreto) en Administración → LinkedIn; ' +
+    'hasta entonces la campaña usa el principal.',
 };
 
 export const esquemaCampo = (c) => {

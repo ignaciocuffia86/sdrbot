@@ -167,7 +167,8 @@ export function seccionesCliente(clientId, nombreCliente, cfg, extra = {}, { por
       `- Cuentas nuevas por día: ${k.estado === 'activa' ? enCampana.cuentasPorDia(k) : 0}${k.estado === 'activa' ? '' : ' (no está activa)'}.`,
       `- Calibración: ${textoCalibracion(total(k), k.usadas)}`,
       `- Buzones: ${k.buzones?.length ? k.buzones.join(', ') : 'ninguno (no puede mandar mails nuevos)'}.`,
-      `- LinkedIn: ${k.dripify_campana_id ? 'tiene campaña de Dripify.' : 'sin campaña de Dripify propia.'}`,
+      `- LinkedIn: perfil «${k.dripify_perfil ?? 'principal'}»${k.dripify_campana_id ? ', con campaña de Dripify propia.' : '.'}` +
+        `${!k.buzones?.length && k.dripify_perfil ? ' Va sólo por LinkedIn.' : ''}`,
       `- Sus ajustes: \`reglas_manual(…, seccion: "campana-${k.clave}")\`.`);
   }
   out.push({ seccion: 'campanas', titulo: 'Campañas de este cliente',
@@ -203,7 +204,7 @@ export async function extraAjustes(c, clientId, { conCalibracion = false } = {})
   const { rows: buzones } = await c.query(
     `select email, display_name, status, firma from mailgw.account where client_id = $1 order by email`, [clientId]);
   const { rows: campanas } = await c.query(
-    `select k.id, k.client_id, k.clave, k.nombre, k.tipo, k.estado, k.ajustes, k.dripify_campana_id, k.cuentas_por_dia,
+    `select k.id, k.client_id, k.clave, k.nombre, k.tipo, k.estado, k.ajustes, k.dripify_campana_id, k.dripify_perfil, k.cuentas_por_dia,
             k.calibracion_mails,
             coalesce(array_agg(a.email order by a.email) filter (where a.email is not null and a.status = 'active'), '{}') as buzones
        from sdr.campana k
