@@ -413,6 +413,14 @@ perfiles duplican el techo. No cambia el modelo, pero toca más piezas que una s
 
 Es trabajo de la etapa C (entrega C2, decisión 14), no un proyecto aparte.
 
+**Hecho el 30/11/2026, en una versión más chica** (migración 025, `32` §6.4): `sdr.dripify_cuenta`
+tiene un perfil por fila (clave `(client_id, perfil)`, con nombre y «invita sin nota»); la carga, el
+envío, el evento y el cupo llevan el perfil; cada perfil tiene su webhook; la persona queda atada al
+perfil que la cargó (`prospecto.dripify.perfil`). La diferencia con la tabla de arriba: **cada
+campaña elige un solo perfil** (`sdr.campana.dripify_perfil`), no varios con reparto. Para dos
+perfiles en un mismo segmento se arman dos campañas. Alcanza para Crombie (lenders por el perfil de
+Lara, tecnología por el de Toti).
+
 ### 6.2 Detalle de las decisiones 9 a 14
 
 **Qué vive dónde.** Esta tabla reemplaza la columna «Nivel propuesto» de §2.1 donde no coinciden:

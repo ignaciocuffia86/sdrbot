@@ -29,7 +29,7 @@ export const errorsCampana = {
     'permitidos de la campaña, el link de agenda (en la respuesta a un positivo) y los de las firmas.', 422),
 };
 
-const COLS = `id, client_id, clave, nombre, tipo, estado, ajustes, dripify_campana_id, cuentas_por_dia, calibracion_mails`;
+const COLS = `id, client_id, clave, nombre, tipo, estado, ajustes, dripify_campana_id, dripify_perfil, cuentas_por_dia, calibracion_mails`;
 
 export async function porClave(c, clientId, clave) {
   const { rows } = await c.query(`select ${COLS} from sdr.campana where client_id = $1 and clave = $2`, [clientId, clave]);

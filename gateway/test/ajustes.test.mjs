@@ -143,6 +143,9 @@ test('ajustes: lo que falta para activar una campaña', () => {
 
   const evento = { ...lista, tipo: 'evento' };
   assert.deepEqual(faltantesParaActivar(evento, empresa).map((f) => f.clave), ['fin', 'links_permitidos']);
+  // Sin buzones, una campaña con su perfil de LinkedIn elegido va sólo por LinkedIn (docs/32 §6.4).
+  assert.deepEqual(faltantesParaActivar({ ...lista, buzones: [] }, empresa).map((f) => f.clave), ['buzones']);
+  assert.deepEqual(faltantesParaActivar({ ...lista, buzones: [], dripify_perfil: 'lara' }, empresa), []);
   // La reactivación no necesita audiencia: trabaja sobre prospectos propios.
   const reac = { ...lista, tipo: 'reactivacion', ajustes: { propuesta: 'Retomar', responsable_positivos: 'Ana', responsable_email: 'ana@acme.test', idioma: 'español' } };
   assert.deepEqual(faltantesParaActivar(reac, empresa), []);

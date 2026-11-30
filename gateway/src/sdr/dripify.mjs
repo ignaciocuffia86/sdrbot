@@ -1,9 +1,12 @@
 // LinkedIn por Dripify (etapa 3 de docs/09), desde el gateway.
 //
-// Cada cliente tiene su cuenta de Dripify y una campaña esqueleto: invitación con nota, mensaje 1
-// cuando acepta y mensaje 2 unos días después. Todo el contenido son tres variables por persona
-// (VARIABLES): el bot las escribe, el gateway las carga en la campaña por la API de Dripify
-// (https://api.dripify.com, X-Api-Key) y documenta cada paso en el registro.
+// Cada cliente tiene uno o más perfiles de LinkedIn (docs/21 §6.1, docs/32 §6.4). Cada perfil es
+// una cuenta de Dripify con su API key, su cupo y una campaña esqueleto: invitación con nota (o sin
+// nota, si el perfil está marcado así), mensaje 1 cuando acepta y mensaje 2 unos días después. Todo
+// el contenido son tres variables por persona (VARIABLES): el bot las escribe, el gateway las carga
+// en la campaña por la API de Dripify (https://api.dripify.com, X-Api-Key) y documenta cada paso en
+// el registro. El perfil «principal» es el de siempre; cada campaña del SDR elige el suyo, y cada
+// persona queda atada al perfil por el que se cargó (su lead existe sólo en esa cuenta).
 //
 // Lo que vuelve:
 //   - el webhook de la campaña (POST /hook/dripify/<cliente>/<secreto>), con la invitación, la
@@ -43,11 +46,18 @@ const FRENO_HORAS = 24;
 const ESTADOS_CARGABLES = ['investigado', 'en_contacto', 'sin_respuesta'];
 
 const base = () => (process.env.MAILGW_DRIPIFY_URL || 'https://api.dripify.com').replace(/\/+$/, '');
-export const aadDripify = (clientId) => `dripify:${clientId}`;
+export const PRINCIPAL = 'principal';
+export const PERFIL = /^[a-z0-9][a-z0-9-]{1,40}$/;
+// El principal conserva el AAD de antes de los perfiles, así las keys ya cifradas siguen abriendo.
+export const aadDripify = (clientId, perfil = PRINCIPAL) => (perfil === PRINCIPAL ? `dripify:${clientId}` : `dripify:${clientId}:${perfil}`);
+// El perfil por el que se cargó una persona (antes de los perfiles, todas por el principal).
+export const perfilDe = (p) => p?.dripify?.perfil ?? PRINCIPAL;
 
 export const errorsDripify = {
-  sinConfigurar: () => new GatewayError('dripify_sin_configurar',
-    'Este cliente no tiene Dripify configurado (API key y campaña). Lo carga Biguá en el panel, pestaña SDR.', 503),
+  sinConfigurar: (perfil = PRINCIPAL) => new GatewayError('dripify_sin_configurar',
+    perfil === PRINCIPAL
+      ? 'Este cliente no tiene Dripify configurado (API key y campaña). Lo carga Biguá en el panel, Administración → LinkedIn.'
+      : `El perfil de LinkedIn «${perfil}» no está configurado o está apagado (API key y campaña). Lo carga Biguá en el panel, Administración → LinkedIn.`, 503),
   clave: () => new GatewayError('dripify_clave',
     'Dripify rechazó la API key. Hay que cargar la correcta en el panel (pestaña SDR, Dripify).', 502),
   sinApi: () => new GatewayError('dripify_sin_api',
@@ -70,92 +80,130 @@ export const errorsDripify = {
 // ---------------------------------------------------------------- configuración (dueño)
 
 export async function configurar(clientId, d) {
+  const perfil = d.perfil ?? PRINCIPAL;
+  if (!PERFIL.test(perfil)) throw new GatewayError('invalid_request', 'El perfil va en minúsculas, números y guiones (por ejemplo «lara»).', 400);
   return asOwner(async (c) => {
-    const { rows } = await c.query(`select * from sdr.dripify_cuenta where client_id = $1`, [clientId]);
+    const { rows } = await c.query(`select * from sdr.dripify_cuenta where client_id = $1 and perfil = $2`, [clientId, perfil]);
     const actual = rows[0];
-    const enc = d.api_key ? encryptSecret(d.api_key.trim(), aadDripify(clientId)) : actual?.api_key_enc ?? null;
+    // Un perfil nuevo necesita su API key: la de otro perfil es otra cuenta de LinkedIn.
+    if (!actual && !d.api_key && perfil !== PRINCIPAL) {
+      throw new GatewayError('invalid_request', `El perfil «${perfil}» es nuevo: hace falta su API key de Dripify.`, 400);
+    }
+    const enc = d.api_key ? encryptSecret(d.api_key.trim(), aadDripify(clientId, perfil)) : actual?.api_key_enc ?? null;
     const campana = d.campana_id === undefined ? actual?.campana_id ?? null : d.campana_id;
     const cambia = d.api_key || (d.campana_id !== undefined && String(d.campana_id) !== String(actual?.campana_id));
     await c.query(
-      `insert into sdr.dripify_cuenta (client_id, api_key_enc, campana_id, nota_max, activo)
-       values ($1, $2, $3, coalesce($4, 300), coalesce($5, true))
-       on conflict (client_id) do update set api_key_enc = excluded.api_key_enc, campana_id = excluded.campana_id,
+      `insert into sdr.dripify_cuenta (client_id, perfil, api_key_enc, campana_id, nota_max, activo, nombre, sin_nota)
+       values ($1, $7, $2, $3, coalesce($4, 300), coalesce($5, true), $8, coalesce($9, false))
+       on conflict (client_id, perfil) do update set api_key_enc = excluded.api_key_enc, campana_id = excluded.campana_id,
          nota_max = coalesce($4, sdr.dripify_cuenta.nota_max), activo = coalesce($5, sdr.dripify_cuenta.activo),
+         nombre = coalesce($8, sdr.dripify_cuenta.nombre), sin_nota = coalesce($9, sdr.dripify_cuenta.sin_nota),
          campos = case when $6 then '{}'::jsonb else sdr.dripify_cuenta.campos end,
          ultimo_error = case when $6 then null else sdr.dripify_cuenta.ultimo_error end, actualizado_at = now()`,
-      [clientId, enc, campana, d.nota_max ?? null, d.activo ?? null, Boolean(cambia)]);
-    return verEn(c, clientId);
+      [clientId, enc, campana, d.nota_max ?? null, d.activo ?? null, Boolean(cambia), perfil, d.nombre ?? null, d.sin_nota ?? null]);
+    return verEn(c, clientId, perfil);
   });
 }
 
 // El secreto va en la URL porque Dripify no deja agregar cabeceras al webhook. Se muestra una
 // sola vez; en la base queda el hash.
-export async function generarWebhook(clientId) {
+// Un webhook por perfil (cada cuenta de Dripify tiene sus campañas). La ruta es la misma para
+// todos los perfiles del cliente: el secreto dice de cuál es.
+export async function generarWebhook(clientId, perfil = PRINCIPAL) {
+  if (!PERFIL.test(perfil)) throw new GatewayError('invalid_request', 'Perfil inválido.', 400);
   const secreto = crypto.randomBytes(24).toString('base64url');
-  await asOwner((c) => c.query(
-    `insert into sdr.dripify_cuenta (client_id, webhook_hash) values ($1, $2)
-     on conflict (client_id) do update set webhook_hash = excluded.webhook_hash, actualizado_at = now()`,
-    [clientId, hashToken(secreto)]));
-  return { ruta: `/hook/dripify/${encodeURIComponent(clientId)}/${secreto}` };
+  const { rowCount } = await asOwner((c) => (perfil === PRINCIPAL
+    ? c.query(
+      `insert into sdr.dripify_cuenta (client_id, perfil, webhook_hash) values ($1, $3, $2)
+       on conflict (client_id, perfil) do update set webhook_hash = excluded.webhook_hash, actualizado_at = now()`,
+      [clientId, hashToken(secreto), perfil])
+    : c.query(`update sdr.dripify_cuenta set webhook_hash = $2, actualizado_at = now() where client_id = $1 and perfil = $3`,
+      [clientId, hashToken(secreto), perfil])));
+  if (!rowCount) throw new GatewayError('not_found', `No existe el perfil de LinkedIn «${perfil}»: primero cargá su API key.`, 404);
+  return { perfil, ruta: `/hook/dripify/${encodeURIComponent(clientId)}/${secreto}` };
 }
 
-async function verEn(c, clientId) {
-  const { rows } = await c.query(`select * from sdr.dripify_cuenta where client_id = $1`, [clientId]);
-  const r = rows[0];
-  if (!r) return null;
-  return {
-    api_key: Boolean(r.api_key_enc), campana_id: r.campana_id === null ? null : Number(r.campana_id), campos: r.campos,
-    nota_max: r.nota_max, webhook: Boolean(r.webhook_hash), activo: r.activo,
-    ultimo_ok_at: r.ultimo_ok_at, ultimo_error: r.ultimo_error, actualizado_at: r.actualizado_at,
-  };
+const vista = (r) => ({
+  perfil: r.perfil, nombre: r.nombre, sin_nota: r.sin_nota,
+  api_key: Boolean(r.api_key_enc), campana_id: r.campana_id === null ? null : Number(r.campana_id), campos: r.campos,
+  nota_max: r.nota_max, webhook: Boolean(r.webhook_hash), activo: r.activo,
+  ultimo_ok_at: r.ultimo_ok_at, ultimo_error: r.ultimo_error, actualizado_at: r.actualizado_at,
+});
+
+async function verEn(c, clientId, perfil = PRINCIPAL) {
+  const { rows } = await c.query(`select * from sdr.dripify_cuenta where client_id = $1 and perfil = $2`, [clientId, perfil]);
+  return rows[0] ? vista(rows[0]) : null;
 }
 
-// Lo que el panel muestra: nunca la key.
-export const ver = (c, clientId) => verEn(c, clientId);
+// Lo que el panel muestra: nunca la key. ver: el principal; perfiles: todos, el principal primero.
+export const ver = (c, clientId, perfil = PRINCIPAL) => verEn(c, clientId, perfil);
+export async function perfiles(c, clientId) {
+  const { rows } = await c.query(
+    `select * from sdr.dripify_cuenta where client_id = $1 order by perfil <> 'principal', perfil`, [clientId]);
+  return rows.map(vista);
+}
 
 export async function claves() {
-  return (await asOwner((c) => c.query(`select client_id, api_key_enc from sdr.dripify_cuenta where api_key_enc is not null`))).rows;
+  return (await asOwner((c) => c.query(`select client_id, perfil, api_key_enc from sdr.dripify_cuenta where api_key_enc is not null`))).rows;
 }
 
-export async function setClave(clientId, enc) {
-  await asOwner((c) => c.query(`update sdr.dripify_cuenta set api_key_enc = $2 where client_id = $1`, [clientId, enc]));
+export async function setClave(clientId, enc, perfil = PRINCIPAL) {
+  await asOwner((c) => c.query(`update sdr.dripify_cuenta set api_key_enc = $2 where client_id = $1 and perfil = $3`, [clientId, enc, perfil]));
 }
 
 // ---------------------------------------------------------------- la API
 
-async function conexion(clientId) {
-  const { rows } = await asClient(clientId, (c) => c.query(`select * from sdr.dripify_cuenta where client_id = $1`, [clientId]));
+async function conexion(clientId, perfil = PRINCIPAL) {
+  const { rows } = await asClient(clientId, (c) => c.query(
+    `select * from sdr.dripify_cuenta where client_id = $1 and perfil = $2`, [clientId, perfil]));
   const cta = rows[0];
-  if (!cta?.api_key_enc || !cta.campana_id || !cta.activo) throw errorsDripify.sinConfigurar();
-  return { clientId, cuenta: cta, key: decryptSecret(cta.api_key_enc, aadDripify(clientId)) };
+  if (!cta?.api_key_enc || !cta.campana_id || !cta.activo) throw errorsDripify.sinConfigurar(perfil);
+  return { clientId, perfil, cuenta: cta, key: decryptSecret(cta.api_key_enc, aadDripify(clientId, perfil)) };
 }
 
-async function tomarCupo(clientId, n = 1) {
+// Antes de buscar a la persona: el cliente tiene que tener LinkedIn (algún perfil listo).
+async function exigirDripify(clientId) {
+  const { rowCount } = await asClient(clientId, (c) => c.query(
+    `select 1 from sdr.dripify_cuenta where client_id = $1 and activo and api_key_enc is not null and campana_id is not null limit 1`, [clientId]));
+  if (!rowCount) throw errorsDripify.sinConfigurar();
+}
+
+// Una conexión por perfil, para recorrer personas cargadas por perfiles distintos.
+function conexiones(clientId) {
+  const abiertas = new Map();
+  return (perfil) => {
+    if (!abiertas.has(perfil)) abiertas.set(perfil, conexion(clientId, perfil));
+    return abiertas.get(perfil);
+  };
+}
+
+async function tomarCupo(cx, n = 1) {
+  const { clientId, perfil } = cx;
   const { rows } = await asClient(clientId, async (c) => {
-    await c.query(`insert into sdr.dripify_uso (client_id) values ($1) on conflict (client_id) do nothing`, [clientId]);
+    await c.query(`insert into sdr.dripify_uso (client_id, perfil) values ($1, $2) on conflict (client_id, perfil) do nothing`, [clientId, perfil]);
     return c.query(
       `with u as (
          select case when minuto = date_trunc('minute', now()) then n_minuto else 0 end as m,
                 case when dia = current_date then n_dia else 0 end as d
-           from sdr.dripify_uso where client_id = $1)
+           from sdr.dripify_uso where client_id = $1 and perfil = $5)
        update sdr.dripify_uso set minuto = date_trunc('minute', now()), n_minuto = u.m + $2, dia = current_date, n_dia = u.d + $2
-         from u where client_id = $1 and u.m + $2 <= $3 and u.d + $2 <= $4
-       returning n_minuto, n_dia`, [clientId, n, CUPO.minuto, CUPO.dia]);
+         from u where client_id = $1 and perfil = $5 and u.m + $2 <= $3 and u.d + $2 <= $4
+       returning n_minuto, n_dia`, [clientId, n, CUPO.minuto, CUPO.dia, perfil]);
   });
   if (!rows.length) throw errorsDripify.limite(60 - new Date().getUTCSeconds());
 }
 
-async function anotar(clientId, error) {
-  await asClient(clientId, (c) => c.query(
+async function anotar(cx, error) {
+  await asClient(cx.clientId, (c) => c.query(
     error
-      ? `update sdr.dripify_cuenta set ultimo_error = $2 where client_id = $1`
-      : `update sdr.dripify_cuenta set ultimo_ok_at = now(), ultimo_error = null where client_id = $1`,
-    error ? [clientId, error.slice(0, 500)] : [clientId])).catch(() => {});
+      ? `update sdr.dripify_cuenta set ultimo_error = $2 where client_id = $1 and perfil = $3`
+      : `update sdr.dripify_cuenta set ultimo_ok_at = now(), ultimo_error = null where client_id = $1 and perfil = $2`,
+    error ? [cx.clientId, error.slice(0, 500), cx.perfil] : [cx.clientId, cx.perfil])).catch(() => {});
 }
 
 // Un pedido a Dripify. Con permitir404, un 404 devuelve null (por ejemplo, «no hay conversación»).
 async function api(cx, method, path, { body, query, permitir404 = false } = {}) {
-  await tomarCupo(cx.clientId);
+  await tomarCupo(cx);
   const url = new URL(`${base()}${path}`);
   for (const [k, v] of Object.entries(query ?? {})) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
   let res;
@@ -169,14 +217,14 @@ async function api(cx, method, path, { body, query, permitir404 = false } = {}) 
   } catch (e) {
     const err = errorsDripify.caido(e.name === 'TimeoutError' ? 'no contestó en 20 segundos' : e.message);
     err.cortado = true; // no se sabe si Dripify lo hizo
-    await anotar(cx.clientId, err.message);
+    await anotar(cx, err.message);
     throw err;
   }
   const texto = await res.text();
   let json = null;
   try { json = texto ? JSON.parse(texto) : null; } catch { json = null; }
   if (res.ok) {
-    if (cx.cuenta.ultimo_error || !cx.cuenta.ultimo_ok_at) { await anotar(cx.clientId, null); cx.cuenta.ultimo_error = null; cx.cuenta.ultimo_ok_at = new Date(); }
+    if (cx.cuenta.ultimo_error || !cx.cuenta.ultimo_ok_at) { await anotar(cx, null); cx.cuenta.ultimo_error = null; cx.cuenta.ultimo_ok_at = new Date(); }
     return json;
   }
   if (res.status === 404 && permitir404) return null;
@@ -189,7 +237,7 @@ async function api(cx, method, path, { body, query, permitir404 = false } = {}) 
   else if (res.status >= 500) { err = errorsDripify.caido(`HTTP ${res.status} ${msg}`); err.cortado = true; }
   else err = errorsDripify.rechazo(res.status, msg);
   err.http = res.status;
-  if (res.status !== 404) await anotar(cx.clientId, err.message);
+  if (res.status !== 404) await anotar(cx, err.message);
   throw err;
 }
 
@@ -206,14 +254,18 @@ async function todas(cx, path, query = {}) {
 }
 
 // Ids de los campos personalizados de la campaña, por nombre. Se guardan en la cuenta.
+// Las variables que tiene que tener la campaña esqueleto: sin sdr_nota si el perfil invita sin nota.
+export const variablesDe = (cuenta) => (cuenta?.sin_nota ? VARIABLES.filter((v) => v !== 'sdr_nota') : VARIABLES);
+
 async function campos(cx, { refrescar = false } = {}) {
   const guardados = cx.cuenta.campos ?? {};
-  if (!refrescar && VARIABLES.every((v) => guardados[v])) return guardados;
+  if (!refrescar && variablesDe(cx.cuenta).every((v) => guardados[v])) return guardados;
   const lista = await api(cx, 'GET', '/v1/open-api/custom-lead-fields');
   const porNombre = {};
   for (const f of Array.isArray(lista) ? lista : lista?.items ?? []) porNombre[String(f.name).trim().toLowerCase()] = Number(f.id);
   const out = Object.fromEntries(VARIABLES.filter((v) => porNombre[v]).map((v) => [v, porNombre[v]]));
-  await asClient(cx.clientId, (c) => c.query(`update sdr.dripify_cuenta set campos = $2 where client_id = $1`, [cx.clientId, JSON.stringify(out)]));
+  await asClient(cx.clientId, (c) => c.query(`update sdr.dripify_cuenta set campos = $2 where client_id = $1 and perfil = $3`,
+    [cx.clientId, JSON.stringify(out), cx.perfil]));
   cx.cuenta.campos = out;
   return out;
 }
@@ -224,12 +276,12 @@ async function campana(cx) {
 }
 
 // Para el panel («Probar») y la herramienta dripify_estado.
-export async function estado(clientId) {
-  const cx = await conexion(clientId);
+export async function estado(clientId, perfil = PRINCIPAL) {
+  const cx = await conexion(clientId, perfil);
   const lista = await todas(cx, '/v1/open-api/campaigns');
   const k = lista.find((x) => String(x.id) === String(cx.cuenta.campana_id)) ?? null;
   const cs = await campos(cx, { refrescar: true });
-  const faltan = VARIABLES.filter((v) => !cs[v]);
+  const faltan = variablesDe(cx.cuenta).filter((v) => !cs[v]);
   let estadisticas = null;
   if (k) {
     const s = await api(cx, 'GET', `/v1/open-api/campaigns/${cx.cuenta.campana_id}/statistics`, { permitir404: true });
@@ -242,16 +294,18 @@ export async function estado(clientId) {
   }
   const { rows: uso } = await asClient(clientId, (c) => c.query(
     `select case when minuto = date_trunc('minute', now()) then n_minuto else 0 end as minuto,
-            case when dia = current_date then n_dia else 0 end as dia from sdr.dripify_uso where client_id = $1`, [clientId]));
+            case when dia = current_date then n_dia else 0 end as dia from sdr.dripify_uso where client_id = $1 and perfil = $2`, [clientId, perfil]));
   const problemas = [];
   if (!k) problemas.push(`No existe la campaña ${cx.cuenta.campana_id} en esta cuenta de Dripify.`);
   else if (k.status !== 'ACTIVE') problemas.push(`La campaña está ${k.status}: activarla en Dripify.`);
   if (k?.locked) problemas.push('La campaña está bloqueada (por ejemplo, por el límite del plan).');
   if (faltan.length) problemas.push(`Faltan los campos personalizados ${faltan.join(', ')} en Dripify (Settings → Lead fields).`);
-  // Las campañas del SDR con una campaña de Dripify propia (las demás usan la por defecto, de arriba).
+  // Las campañas del SDR de este perfil con una campaña de Dripify propia (las demás usan la por
+  // defecto, de arriba).
   const { rows: propias } = await asClient(clientId, (c) => c.query(
     `select nombre, estado, dripify_campana_id from sdr.campana
-      where client_id = $1 and dripify_campana_id is not null and estado <> 'terminada' order by nombre`, [clientId]));
+      where client_id = $1 and dripify_campana_id is not null and estado <> 'terminada'
+        and coalesce(dripify_perfil, 'principal') = $2 order by nombre`, [clientId, perfil]));
   const campanas = propias.map((r) => {
     const x = lista.find((y) => String(y.id) === String(r.dripify_campana_id));
     if (!x) problemas.push(`La campaña «${r.nombre}» usa la campaña de Dripify ${r.dripify_campana_id}, que no existe en esta cuenta.`);
@@ -261,6 +315,7 @@ export async function estado(clientId) {
     return { nombre: r.nombre, estado: r.estado, dripify: Number(r.dripify_campana_id), dripify_nombre: x?.name ?? null, dripify_estado: x?.status ?? null };
   });
   return {
+    perfil, nombre: cx.cuenta.nombre ?? null, sin_nota: cx.cuenta.sin_nota,
     campanas,
     listo: problemas.length === 0, problemas,
     campana: k ? { id: Number(k.id), nombre: k.name, estado: k.status, bloqueada: Boolean(k.locked) } : null,
@@ -303,14 +358,19 @@ const marcadores = (s) => /\{\{|\}\}|\[(nombre|empresa|cargo|name|company)\]/i.t
 // Controles antes de cargar: todas las personas son de una misma campaña activa, tienen LinkedIn,
 // no respondieron ni están cerradas, no estaban cargadas, los textos entran y, si la campaña está
 // en calibración, coinciden con lo aprobado. Devuelve también la campaña.
-async function controlarCarga(c, clientId, items, notaMax) {
+// La campaña del SDR de la carga: todas las personas tienen que ser de la misma.
+async function campanaDeCarga(c, clientId, items) {
   const { rows: personas } = await c.query(
     `select distinct campana_id from sdr.prospecto where client_id = $1 and id = any($2::uuid[])`, [clientId, items.map((x) => x.prospecto_id)]);
   if (personas.length > 1) {
     throw new GatewayError('dripify_carga_rechazada',
       'La carga mezcla personas de distintas campañas: cada campaña va en su propia carga (con su campaña de Dripify).', 422, { errores: [] });
   }
-  const k = personas.length ? await enCampana.porId(c, clientId, personas[0].campana_id) : await enCampana.principal(c, clientId);
+  return personas.length ? enCampana.porId(c, clientId, personas[0].campana_id) : enCampana.principal(c, clientId);
+}
+
+async function controlarCarga(c, clientId, items, cuenta, k) {
+  const notaMax = cuenta.nota_max;
   enCampana.exigirActiva(k, 'no se carga a nadie en LinkedIn');
   const { rows: cfg } = await c.query(`select * from sdr.cliente_config where client_id = $1`, [clientId]);
   const { calibrando } = await enCampana.calibracion(c, clientId, k, cfg[0]);
@@ -340,7 +400,9 @@ async function controlarCarga(c, clientId, items, notaMax) {
       : null;
     const nc = await noContactar.coincidencias(c, clientId, [p.email, dominio], { cuentas: [p.cuenta_id] });
     if (nc.length) { e(`está en la lista de no contactar del cliente: ${noContactar.describir(nc)}`); continue; }
-    const textos = { nota: it.nota, mensaje1: it.mensaje1, mensaje2: it.mensaje2 };
+    // Un perfil que invita sin nota: la nota no va (el texto por persona va en el mensaje 1).
+    if (cuenta.sin_nota && norm(it.nota)) { e('este perfil de LinkedIn invita sin nota: la nota va vacía y lo personal, en mensaje1'); continue; }
+    const textos = cuenta.sin_nota ? { mensaje1: it.mensaje1, mensaje2: it.mensaje2 } : { nota: it.nota, mensaje1: it.mensaje1, mensaje2: it.mensaje2 };
     if (norm(it.nota).length > notaMax) { e(`la nota tiene ${norm(it.nota).length} caracteres y el tope es ${notaMax}`); continue; }
     const largo = ['mensaje1', 'mensaje2'].find((k) => norm(textos[k]).length > MENSAJE_MAX);
     if (largo) { e(`${largo} tiene más de ${MENSAJE_MAX} caracteres (tope de un campo de Dripify)`); continue; }
@@ -371,14 +433,16 @@ async function controlarCarga(c, clientId, items, notaMax) {
 }
 
 export async function cargar(clientId, a, meta) {
-  let cx = await conexion(clientId);
   // Reintento con la misma clave: devuelve lo que pasó la primera vez.
   const { rows: prev } = await asClient(clientId, (c) => c.query(
     `select * from sdr.dripify_carga where client_id = $1 and clave = $2`, [clientId, a.idempotency_key]));
   if (prev[0]?.estado === 'ok') return { repetida: true, ...resultadoCarga(prev[0]) };
   if (prev[0]?.estado === 'enviando') throw errorsDripify.enCurso();
 
-  const { errores, aprobaciones, k: enSdr } = await asClient(clientId, (c) => controlarCarga(c, clientId, a.prospectos, cx.cuenta.nota_max));
+  // El perfil de LinkedIn es el de la campaña del SDR; sin elegir, el principal.
+  const enSdr = await asClient(clientId, (c) => campanaDeCarga(c, clientId, a.prospectos));
+  let cx = await conexion(clientId, enSdr?.dripify_perfil ?? PRINCIPAL);
+  const { errores, aprobaciones } = await asClient(clientId, (c) => controlarCarga(c, clientId, a.prospectos, cx.cuenta, enSdr));
   if (errores.length) {
     throw new GatewayError('dripify_carga_rechazada',
       `No se cargó nada: ${errores.length} de ${a.prospectos.length} no pasan los controles. Corregí o sacá esos y volvé a cargar.`,
@@ -390,15 +454,16 @@ export async function cargar(clientId, a, meta) {
   if (!k) throw errorsDripify.noEncontrado(`No existe la campaña ${cx.cuenta.campana_id} en la cuenta de Dripify del cliente. Avisar a Biguá.`);
   if (k.status !== 'ACTIVE') throw errorsDripify.campanaInactiva(k.status);
   const cs = await campos(cx);
-  const faltan = VARIABLES.filter((v) => !cs[v]);
+  const faltan = variablesDe(cx.cuenta).filter((v) => !cs[v]);
   if (faltan.length) throw errorsDripify.faltanCampos(faltan);
 
   const ids = a.prospectos.map((x) => x.prospecto_id);
   const { rows: carga } = await asClient(clientId, (c) => c.query(
-    `insert into sdr.dripify_carga (client_id, clave, dripify_campana_id, prospectos, campana_id) values ($1, $2, $3, $4, $5)
-     on conflict (client_id, clave) do update set estado = 'enviando', error = null, prospectos = excluded.prospectos, creado_at = now()
+    `insert into sdr.dripify_carga (client_id, clave, dripify_campana_id, prospectos, campana_id, perfil) values ($1, $2, $3, $4, $5, $6)
+     on conflict (client_id, clave) do update set estado = 'enviando', error = null, prospectos = excluded.prospectos, creado_at = now(),
+       perfil = excluded.perfil, dripify_campana_id = excluded.dripify_campana_id
        where sdr.dripify_carga.estado = 'error'
-     returning *`, [clientId, a.idempotency_key, cx.cuenta.campana_id, ids, enSdr.id]));
+     returning *`, [clientId, a.idempotency_key, cx.cuenta.campana_id, ids, enSdr.id, cx.perfil]));
   if (!carga.length) throw errorsDripify.enCurso();
   const id = Number(carga[0].id);
 
@@ -410,7 +475,7 @@ export async function cargar(clientId, a, meta) {
         leads: a.prospectos.map((it) => ({
           linkedinUrl: it.p.linkedin_url,
           customFields: [
-            { customLeadFieldId: cs.sdr_nota, value: norm(it.nota) },
+            ...(cx.cuenta.sin_nota ? [] : [{ customLeadFieldId: cs.sdr_nota, value: norm(it.nota) }]),
             { customLeadFieldId: cs.sdr_mensaje1, value: norm(it.mensaje1) },
             { customLeadFieldId: cs.sdr_mensaje2, value: norm(it.mensaje2) },
           ],
@@ -438,12 +503,13 @@ export async function cargar(clientId, a, meta) {
         `update sdr.prospecto set dripify = coalesce(dripify, '{}'::jsonb) || $3::jsonb, actualizado_at = now()
           where client_id = $1 and id = $2`,
         [clientId, it.prospecto_id, JSON.stringify({
-          estado: 'cargado', carga: id, campana_id: Number(cx.cuenta.campana_id), lead_list_id: lista.id ?? null,
+          estado: 'cargado', carga: id, perfil: cx.perfil, campana_id: Number(cx.cuenta.campana_id), lead_list_id: lista.id ?? null,
           cargado_at: new Date().toISOString(),
         })]);
       const ev = {
         tipo: 'linkedin.cargado', canal: 'linkedin', prospecto_id: it.prospecto_id, ref: `dripify:carga:${id}`,
-        datos: { carga: id, lead_list_id: lista.id ?? null, nota: norm(it.nota), mensaje1: norm(it.mensaje1), mensaje2: norm(it.mensaje2),
+        datos: { carga: id, perfil: cx.perfil, lead_list_id: lista.id ?? null, ...(cx.cuenta.sin_nota ? { sin_nota: true } : { nota: norm(it.nota) }),
+          mensaje1: norm(it.mensaje1), mensaje2: norm(it.mensaje2),
           ...(it.aprobacion_id ? { aprobacion: it.aprobacion_id } : {}) },
       };
       await insertarEvento(c, clientId, ev, { ...meta, version });
@@ -462,9 +528,10 @@ export async function cargar(clientId, a, meta) {
 
 function resultadoCarga(r) {
   return {
-    carga: Number(r.id), campana_id: Number(r.dripify_campana_id), lead_list_id: r.lead_list_id === null ? null : Number(r.lead_list_id),
+    carga: Number(r.id), perfil: r.perfil, campana_id: Number(r.dripify_campana_id), lead_list_id: r.lead_list_id === null ? null : Number(r.lead_list_id),
     prospectos: r.prospectos.length, aceptados: r.aceptados, duplicados: r.duplicados,
     nota: 'Dripify procesa la lista en unos minutos y arranca la secuencia (invitación, mensaje 1 al aceptar, mensaje 2 después). ' +
+      'Cuando alguien acepta, llega linkedin.conexion a su línea de tiempo. ' +
       'Lo que pase vuelve solo al registro.',
   };
 }
@@ -472,8 +539,9 @@ function resultadoCarga(r) {
 // ---------------------------------------------------------------- conversación y respuesta
 
 export async function conversacion(clientId, prospectoId, limite = 20) {
-  const cx = await conexion(clientId);
+  await exigirDripify(clientId);
   const p = await asClient(clientId, (c) => prospectoEn(c, clientId, prospectoId));
+  const cx = await conexion(clientId, perfilDe(p));
   const lead = await leadDe(cx, p);
   if (!lead) return { prospecto_id: p.id, en_dripify: false, nota: 'Dripify todavía no tiene a esta persona (o no está cargada).', mensajes: [] };
   const conv = await api(cx, 'GET', `/v1/open-api/leads/${lead}/conversation`, { permitir404: true });
@@ -487,7 +555,7 @@ export async function conversacion(clientId, prospectoId, limite = 20) {
 }
 
 export async function responder(clientId, a, meta) {
-  const cx = await conexion(clientId);
+  await exigirDripify(clientId);
   const texto = norm(a.texto);
   const { p, ap } = await asClient(clientId, async (c) => {
     const p = await prospectoEn(c, clientId, a.prospecto_id);
@@ -519,10 +587,11 @@ export async function responder(clientId, a, meta) {
     }
     return { p, ap };
   });
+  const cx = await conexion(clientId, perfilDe(p));
   const { rows: prev } = await asClient(clientId, (c) => c.query(
-    `insert into sdr.dripify_envio (client_id, clave, prospecto_id, texto, aprobacion_id) values ($1, $2, $3, $4, $5)
+    `insert into sdr.dripify_envio (client_id, clave, prospecto_id, texto, aprobacion_id, perfil) values ($1, $2, $3, $4, $5, $6)
      on conflict (client_id, clave) do update set estado = 'enviando', error = null where sdr.dripify_envio.estado = 'error'
-     returning *`, [clientId, a.idempotency_key, p.id, texto, ap?.id ?? null]));
+     returning *`, [clientId, a.idempotency_key, p.id, texto, ap?.id ?? null, cx.perfil]));
   if (!prev.length) {
     const { rows } = await asClient(clientId, (c) => c.query(`select * from sdr.dripify_envio where client_id = $1 and clave = $2`, [clientId, a.idempotency_key]));
     if (rows[0]?.estado === 'ok' && rows[0].prospecto_id === p.id) return { repetido: true, event_id: rows[0].event_id };
@@ -568,8 +637,9 @@ export async function responder(clientId, a, meta) {
 // ---------------------------------------------------------------- frenar y reanudar
 
 export async function frenar(clientId, prospectoId, motivo, meta) {
-  const cx = await conexion(clientId);
+  await exigirDripify(clientId);
   const p = await asClient(clientId, (c) => prospectoEn(c, clientId, prospectoId));
+  const cx = await conexion(clientId, perfilDe(p));
   return frenarEn(cx, p, motivo, meta);
 }
 
@@ -581,7 +651,7 @@ async function frenarEn(cx, p, motivo, meta) {
     await c.query(
       `update sdr.prospecto set dripify = (coalesce(dripify, '{}'::jsonb) - 'freno') || jsonb_build_object('estado', 'frenado', 'frenado_at', now(), 'frenado_motivo', $3::text)
         where client_id = $1 and id = $2`, [cx.clientId, p.id, motivo]);
-    await insertarEvento(c, cx.clientId, { tipo: 'linkedin.pausado', canal: 'linkedin', prospecto_id: p.id, datos: { motivo, lead_id: lead } },
+    await insertarEvento(c, cx.clientId, { tipo: 'linkedin.pausado', canal: 'linkedin', prospecto_id: p.id, datos: { motivo, lead_id: lead, perfil: cx.perfil } },
       { ...meta, version: await versionActual(c, cx.clientId) });
   });
   return { frenado: true, lead_id: lead };
@@ -592,7 +662,7 @@ async function frenarEn(cx, p, motivo, meta) {
 const ESTADOS_REANUDABLES = [...ESTADOS_CARGABLES, 'respondio'];
 
 export async function reanudar(clientId, prospectoId, meta) {
-  const cx = await conexion(clientId);
+  await exigirDripify(clientId);
   const p = await asClient(clientId, async (c) => {
     const p = await prospectoEn(c, clientId, prospectoId);
     const no = (msg) => new GatewayError('prospecto_cerrado', `No se reanuda: ${msg}`, 409);
@@ -613,6 +683,7 @@ export async function reanudar(clientId, prospectoId, meta) {
     if (nc.length) throw no(`está en la lista de no contactar del cliente: ${noContactar.describir(nc)}.`);
     return p;
   });
+  const cx = await conexion(clientId, perfilDe(p));
   const lead = await leadDe(cx, p);
   if (!lead) throw errorsDripify.noEncontrado('Dripify no tiene a esta persona.');
   await api(cx, 'DELETE', `/v1/open-api/leads/${lead}/blacklist`);
@@ -631,13 +702,16 @@ export async function frenarPendientes(clientId, { hasta = Date.now() + 20_000 }
   const { rows } = await asClient(clientId, (c) => c.query(
     `select * from sdr.prospecto where client_id = $1 and dripify->'freno'->>'pendiente' = 'true' order by actualizado_at limit 20`, [clientId]));
   if (!rows.length) return [];
-  let cx;
-  try { cx = await conexion(clientId); } catch (e) { return [{ error: e.message }]; }
+  const conectar = conexiones(clientId);
+  const cortados = new Set(); // perfiles sin cupo o con la key rechazada: no se insiste en esta vuelta
   const out = [];
   for (const p of rows) {
     if (Date.now() > hasta) break;
+    const perfil = perfilDe(p);
+    if (cortados.has(perfil)) continue;
     const motivo = p.dripify.freno.motivo ?? 'respondió por otro canal';
     try {
+      const cx = await conectar(perfil);
       const r = await frenarEn(cx, p, motivo, { bot: 'gateway', tarea: 'freno' });
       if (!r.frenado && Date.now() - new Date(p.dripify.freno.desde).getTime() > FRENO_HORAS * 3_600_000) {
         await asClient(clientId, async (c) => {
@@ -651,7 +725,7 @@ export async function frenarPendientes(clientId, { hasta = Date.now() + 20_000 }
       out.push({ prospecto_id: p.id, ...r });
     } catch (e) {
       out.push({ prospecto_id: p.id, frenado: false, error: e.message });
-      if (e.code === 'dripify_limite' || e.code === 'dripify_clave' || e.code === 'dripify_sin_api') break;
+      if (['dripify_limite', 'dripify_clave', 'dripify_sin_api', 'dripify_sin_configurar'].includes(e.code)) cortados.add(perfil);
     }
   }
   return out;
@@ -724,12 +798,16 @@ function textoConversacion(cuerpo) {
 }
 
 export async function webhook(clientId, secreto, e, cuerpo) {
-  const { rows } = await asOwner((c) => c.query(`select webhook_hash from sdr.dripify_cuenta where client_id = $1`, [clientId]));
-  const esperado = rows[0]?.webhook_hash;
-  const dado = hashToken(String(secreto ?? ''));
-  if (!esperado || !crypto.timingSafeEqual(Buffer.from(dado), Buffer.from(esperado))) {
-    throw new GatewayError('not_found', 'Ruta inexistente.', 404);
+  const { rows } = await asOwner((c) => c.query(
+    `select perfil, webhook_hash from sdr.dripify_cuenta where client_id = $1 and webhook_hash is not null`, [clientId]));
+  const dado = Buffer.from(hashToken(String(secreto ?? '')));
+  // Se compara contra todos los perfiles, sin cortar al primero, para no dar pistas por el tiempo.
+  let perfil = null;
+  for (const r of rows) {
+    const esperado = Buffer.from(r.webhook_hash);
+    if (esperado.length === dado.length && crypto.timingSafeEqual(dado, esperado)) perfil = r.perfil;
   }
+  if (!perfil) throw new GatewayError('not_found', 'Ruta inexistente.', 404);
   const tipo = tipoWebhook(cuerpo, e);
   const urls = urlsDe(cuerpo);
   return asClient(clientId, async (c) => {
@@ -740,8 +818,8 @@ export async function webhook(clientId, secreto, e, cuerpo) {
     const ambiguo = ps.length > 1;
     const p = ambiguo ? null : (ps[0] ?? null);
     const { rows: ins } = await c.query(
-      `insert into sdr.dripify_evento (client_id, tipo, linkedin_url, prospecto_id, cuerpo) values ($1, $2, $3, $4, $5) returning id`,
-      [clientId, tipo, p?.linkedin_url ?? urls[0] ?? null, p?.id ?? null, JSON.stringify(cuerpo ?? {})]);
+      `insert into sdr.dripify_evento (client_id, tipo, linkedin_url, prospecto_id, cuerpo, perfil) values ($1, $2, $3, $4, $5, $6) returning id`,
+      [clientId, tipo, p?.linkedin_url ?? urls[0] ?? null, p?.id ?? null, JSON.stringify(cuerpo ?? {}), perfil]);
     const id = Number(ins[0].id);
     const marcar = (procesado, error = null) => c.query(`update sdr.dripify_evento set procesado = $2, error = $3 where id = $1`, [id, procesado, error]);
     if (!p) {
@@ -751,7 +829,7 @@ export async function webhook(clientId, secreto, e, cuerpo) {
     }
     if (tipo === 'desconocido') { await marcar(false, 'no se sabe qué evento es: agregar ?e=… a la URL del webhook'); return { evento: id, atado: true, tipo }; }
     const meta = { bot: 'gateway', tarea: 'dripify', version: await versionActual(c, clientId) };
-    const ev = { tipo: TIPOS_WEBHOOK[tipo], canal: 'linkedin', prospecto_id: p.id, ref: `dripify:webhook:${id}`, datos: { dripify_evento: id } };
+    const ev = { tipo: TIPOS_WEBHOOK[tipo], canal: 'linkedin', prospecto_id: p.id, ref: `dripify:webhook:${id}`, datos: { dripify_evento: id, perfil } };
     await insertarEvento(c, clientId, ev, meta);
     await aplicarEvento(c, clientId, ev);
     if (tipo === 'respuesta') {
@@ -783,16 +861,18 @@ export async function revisarConversaciones(clientId, { hasta = Date.now() + 20_
         and (p.dripify->>'revisado_at' is null or (p.dripify->>'revisado_at')::timestamptz < now() - make_interval(mins => $3))
       order by (p.dripify->>'revisado_at') nulls first limit $4`, [clientId, DIAS_CONVERSACION, RELEER_MIN, limite]));
   if (!rows.length) return [];
-  let cx;
-  try { cx = await conexion(clientId); } catch (e) { return [{ error: e.message }]; }
+  const conectar = conexiones(clientId);
+  const cortados = new Set();
   const out = [];
   for (const p of rows) {
     if (Date.now() > hasta) break;
+    const perfil = perfilDe(p);
+    if (cortados.has(perfil)) continue;
     try {
-      out.push({ prospecto_id: p.id, nuevos: await revisarUna(cx, p) });
+      out.push({ prospecto_id: p.id, nuevos: await revisarUna(await conectar(perfil), p) });
     } catch (e) {
       out.push({ prospecto_id: p.id, error: e.message });
-      if (['dripify_limite', 'dripify_clave', 'dripify_sin_api'].includes(e.code)) break;
+      if (['dripify_limite', 'dripify_clave', 'dripify_sin_api', 'dripify_sin_configurar'].includes(e.code)) cortados.add(perfil);
     }
   }
   return out;
@@ -882,6 +962,6 @@ export async function atendido(clientId, { ids, resultado }, meta) {
 // ¿El cliente tiene Dripify listo para que el reloj lo use?
 export async function clientesConDripify() {
   const { rows } = await asOwner((c) => c.query(
-    `select client_id from sdr.dripify_cuenta where activo and api_key_enc is not null and campana_id is not null order by client_id`));
+    `select distinct client_id from sdr.dripify_cuenta where activo and api_key_enc is not null and campana_id is not null order by client_id`));
   return rows.map((r) => r.client_id);
 }

@@ -678,6 +678,9 @@ function pistaColumna(c, d) {
   if (c.clave === 'cuentas_por_dia' && d.tope_cuentas_dia !== null) {
     return `Las demás activas suman ${d.otras_activas}; el tope del cliente es ${d.tope_cuentas_dia}.`;
   }
+  if (c.clave === 'dripify_perfil') {
+    return 'Por qué perfil de LinkedIn sale. Elegido, la campaña se puede activar sin buzones (sólo LinkedIn, mientras se calientan las casillas).';
+  }
   // Como lo que se hereda de Empresa: vacío, vale la de la cuenta de Dripify.
   if (c.clave === 'dripify_campana_id' && d.dripify_defecto !== undefined) {
     return d.dripify_defecto
@@ -692,6 +695,12 @@ function columnaInput(c, k, d) {
   const dis = !c.editable;
   if (c.clave === 'tipo') {
     return h('select', { name: 'tipo', disabled: dis }, d.tipos.map((t) => h('option', { value: t.clave, selected: t.clave === v }, t.titulo)));
+  }
+  if (c.clave === 'dripify_perfil' && d.dripify_perfiles) {
+    return h('select', { name: 'dripify_perfil', disabled: dis },
+      h('option', { value: '', selected: !v }, 'Sin elegir: el principal'),
+      d.dripify_perfiles.map((p) => h('option', { value: p.perfil, selected: p.perfil === v },
+        `${p.nombre ? `${p.nombre} (${p.perfil})` : p.perfil}${p.sin_nota ? ' · sin nota' : ''}${p.listo ? '' : ' · sin configurar'}`)));
   }
   if (c.tipo === 'fecha') return h('input', { name: c.clave, type: 'date', value: v ?? '', disabled: dis });
   if (c.tipo === 'ids') {
@@ -733,7 +742,7 @@ function resumenBloque(b, k, d) {
     case 'audiencia': return [corto(a.icp, 40), a.roles_objetivo?.length ? plural(a.roles_objetivo.length, 'cargo', 'cargos') : null].filter(Boolean).join(' · ') || 'Sin audiencia';
     case 'mensajes': return corto(d.efectivos.valores.llamado_accion);
     case 'respuestas': return a.positivos?.length ? plural(a.positivos.length, 'positivo definido', 'positivos definidos') : 'Sin positivos propios';
-    case 'ritmo': return `${plural(k.buzones.length, 'buzón', 'buzones')} · ${k.cuentas_por_dia} cuentas por día${k.dripify_campana_id ? ` · Dripify ${k.dripify_campana_id}` : d.dripify_defecto ? ` · Dripify por defecto (${d.dripify_defecto})` : ''}`;
+    case 'ritmo': return `${k.buzones.length ? plural(k.buzones.length, 'buzón', 'buzones') : k.dripify_perfil ? 'sólo LinkedIn' : 'sin buzones'} · ${k.cuentas_por_dia} cuentas por día${k.dripify_perfil ? ` · perfil ${k.dripify_perfil}` : ''}${k.dripify_campana_id ? ` · Dripify ${k.dripify_campana_id}` : d.dripify_defecto ? ` · Dripify por defecto (${d.dripify_defecto})` : ''}`;
     case 'avanzado': return `Calibra ${k.calibracion_mails} mails`;
     default: return '';
   }
@@ -1672,31 +1681,54 @@ function despertadorCard(clientId, sdr, reload, bot = 'seguimiento') {
   return form;
 }
 
-// LinkedIn por Dripify: la API key (no se muestra), la campaña esqueleto, probar y el webhook.
-function dripifyCard(clientId, sdr, reload) {
-  const d = sdr.dripify;
-  const estado = !d?.api_key ? h('span', { class: 'badge b-mute' }, 'sin cargar')
+// LinkedIn por Dripify: un perfil de LinkedIn por cuenta de Dripify (docs/32 §6.4). El principal es
+// el de siempre; se pueden sumar más (cada campaña elige el suyo en Canales y ritmo).
+function dripifyPerfiles(clientId, sdr, reload) {
+  const perfiles = sdr.dripify_perfiles?.length ? sdr.dripify_perfiles : [null];
+  const sumar = h('div', { class: 'stack' });
+  const abrir = h('button', { type: 'button', onclick: () => {
+    abrir.hidden = true;
+    sumar.replaceChildren(dripifyCard(clientId, null, reload, { nuevo: true, cancelar: () => { sumar.replaceChildren(); abrir.hidden = false; } }));
+  } }, 'Sumar otro perfil de LinkedIn');
+  return h('div', { class: 'stack' },
+    perfiles.map((d) => dripifyCard(clientId, d, reload)),
+    sdr.dripify_perfiles?.length ? h('div', {}, abrir) : null, sumar);
+}
+
+// Un perfil: la API key (no se muestra), la campaña esqueleto, si invita sin nota, probar y el webhook.
+function dripifyCard(clientId, d, reload, { nuevo = false, cancelar = null } = {}) {
+  const perfil = d?.perfil ?? 'principal';
+  const estado = nuevo ? null : !d?.api_key ? h('span', { class: 'badge b-mute' }, 'sin cargar')
     : !d.activo ? h('span', { class: 'badge b-mute' }, 'apagado')
       : d.ultimo_error ? h('span', { class: 'badge b-err' }, 'con error') : h('span', { class: 'badge b-ok' }, 'cargado');
+  const titulo = nuevo ? 'Nuevo perfil de LinkedIn'
+    : `LinkedIn · ${d?.nombre ? `${d.nombre} (${perfil})` : perfil === 'principal' ? 'Dripify' : perfil}`;
+  const sinNota = h('input', { type: 'checkbox', name: 'sin_nota', checked: Boolean(d?.sin_nota) });
   const form = h('form', { class: 'card' },
-    h('div', { class: 'row spread' }, h('h2', { class: 'first' }, 'LinkedIn · Dripify'), estado),
-    h('p', { class: 'muted small' }, 'La cuenta de Dripify del cliente y su campaña esqueleto (nota de invitación, mensaje 1 al aceptar y ' +
-      'mensaje 2 después) con los campos sdr_nota, sdr_mensaje1 y sdr_mensaje2. Los textos los escribe el bot para cada persona.'),
+    h('div', { class: 'row spread' }, h('h2', { class: 'first' }, titulo), estado),
+    h('p', { class: 'muted small' }, 'Una cuenta de Dripify es un perfil de LinkedIn, con su campaña esqueleto (nota de invitación, mensaje 1 al aceptar y ' +
+      'mensaje 2 después) y los campos sdr_nota, sdr_mensaje1 y sdr_mensaje2. Los textos los escribe el bot para cada persona.'),
     d?.ultimo_error ? h('p', { class: 'small err' }, d.ultimo_error) : null,
     d?.ultimo_ok_at ? h('p', { class: 'small' }, `Última respuesta buena de Dripify: ${fmtDate(d.ultimo_ok_at)}`) : null,
+    nuevo ? field('Clave del perfil', h('input', { name: 'perfil', required: true, pattern: '[a-z0-9][a-z0-9-]{1,40}', placeholder: 'lara' }),
+      'En minúsculas, números y guiones. Es como lo eligen las campañas y no se cambia.') : null,
+    field('De quién es', h('input', { name: 'nombre', maxlength: 120, value: d?.nombre ?? '', placeholder: 'Lara Schujovitzky' }),
+      'La persona dueña del perfil de LinkedIn.'),
     field('API key de Dripify', h('input', { name: 'api_key', type: 'password', autocomplete: 'off', required: !d?.api_key, minlength: 10 }),
       d?.api_key ? 'Dejala vacía para conservar la guardada. Se guarda cifrada y no se vuelve a mostrar.'
         : 'En Dripify: Settings → Integrations → Open API. Se guarda cifrada y no se vuelve a mostrar.'),
     h('div', { class: 'cols2' },
       field('Campaña por defecto', h('input', { name: 'campana_id', type: 'number', min: 1, required: true, value: d?.campana_id ?? '' }),
-        'El número de la URL de la campaña en Dripify. La usan las campañas del SDR que no eligen una propia (en cada campaña, Canales y ritmo).'),
+        'El número de la URL de la campaña en Dripify. La usan las campañas del SDR de este perfil que no eligen una propia (en cada campaña, Canales y ritmo).'),
       field('Largo máximo de la nota', h('input', { name: 'nota_max', type: 'number', min: 100, max: 300, value: d?.nota_max ?? 300 }),
-        '300 con LinkedIn Premium, 200 sin.')));
+        '300 con LinkedIn Premium, 200 sin.')),
+    field('Invitación', h('label', { class: 'check' }, sinNota, ' Invita sin nota'),
+      'Si la campaña esqueleto de este perfil invita sin nota: el bot no escribe nota y lo personal va en el mensaje 1, y Dripify no necesita el campo sdr_nota.'));
   const err = h('p', { class: 'err', role: 'alert' });
   const salida = h('div', {});
-  const btn = h('button', { type: 'submit', class: 'primary' }, d?.api_key ? 'Guardar' : 'Cargar Dripify');
+  const btn = h('button', { type: 'submit', class: 'primary' }, nuevo ? 'Sumar perfil' : d?.api_key ? 'Guardar' : 'Cargar Dripify');
   const probar = d?.api_key ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('POST', `/clients/${enc(clientId)}/sdr/dripify/probar`), err);
+    const r = await busy(ev.currentTarget, () => api('POST', `/clients/${enc(clientId)}/sdr/dripify/probar`, { perfil }), err);
     if (!r) return;
     const e = r.estado;
     salida.replaceChildren(h('div', { class: 'small' },
@@ -1711,25 +1743,28 @@ function dripifyCard(clientId, sdr, reload) {
   } }, 'Probar') : null;
   const hook = h('button', { type: 'button', onclick: async (ev) => {
     if (d?.webhook && !window.confirm('Ya hay una URL de webhook. Si generás otra, la anterior deja de andar y hay que cambiarla en Dripify. ¿Seguir?')) return;
-    const r = await busy(ev.currentTarget, () => api('POST', `/clients/${enc(clientId)}/sdr/dripify/webhook`), err);
+    const r = await busy(ev.currentTarget, () => api('POST', `/clients/${enc(clientId)}/sdr/dripify/webhook`, { perfil }), err);
     if (!r) return;
     const url = `${window.location.origin}${r.ruta}`;
     const campo = h('input', { readonly: true, value: url, class: 'mono', onfocus: (e) => e.currentTarget.select() });
     salida.replaceChildren(h('div', { class: 'small' },
-      h('p', {}, 'URL del webhook (se muestra una sola vez). En la campaña de Dripify: Webhooks, una por disparador, ' +
+      h('p', {}, 'URL del webhook (se muestra una sola vez). En las campañas de Dripify de este perfil: Webhooks, una por disparador, ' +
         'agregando al final ?e=invitacion, ?e=conexion, ?e=mensaje o ?e=respuesta según el disparador:'), campo));
     campo.focus();
   } }, d?.webhook ? 'Generar otra URL del webhook' : 'Generar URL del webhook');
-  form.append(err, h('div', { class: 'row' }, btn, probar, d?.api_key ? hook : null), salida);
+  form.append(err, h('div', { class: 'row' }, btn, probar, d?.api_key ? hook : null,
+    cancelar ? h('button', { type: 'button', class: 'link', onclick: cancelar }, 'Cancelar') : null), salida);
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const fd = new FormData(form);
     const body = {
-      campana_id: Number(fd.get('campana_id')), nota_max: Number(fd.get('nota_max')),
+      perfil: nuevo ? String(fd.get('perfil')).trim() : perfil,
+      campana_id: Number(fd.get('campana_id')), nota_max: Number(fd.get('nota_max')), sin_nota: sinNota.checked,
+      ...(String(fd.get('nombre') ?? '').trim() ? { nombre: String(fd.get('nombre')).trim() } : {}),
       ...(fd.get('api_key') ? { api_key: String(fd.get('api_key')).trim() } : {}),
     };
     const r = await busy(btn, () => api('PUT', `/clients/${enc(clientId)}/sdr/dripify`, body), err);
-    if (r) { toast('Dripify guardado. Probalo para ver si la campaña y los campos están.'); reload(); }
+    if (r) { toast(nuevo ? 'Perfil sumado. Probalo y generá su webhook.' : 'Dripify guardado. Probalo para ver si la campaña y los campos están.'); reload(); }
   });
   return form;
 }
@@ -1757,7 +1792,7 @@ async function adminView({ clientId, data, base, reload }, sub) {
       const r = await api('GET', `/clients/${enc(clientId)}/resumen`);
       contenido = h('div', { class: 'stack' },
         h('p', { class: 'small muted' }, 'La configuración técnica de LinkedIn y WhatsApp. El cliente ve el estado de cada uno en Canales.'),
-        dripifyCard(clientId, sdr, reload), whatsappCard(clientId, sdr, r.whatsapp, reload));
+        dripifyPerfiles(clientId, sdr, reload), whatsappCard(clientId, sdr, r.whatsapp, reload));
     } else {
       const activos = sdr.tecnico.bots_activos;
       contenido = h('div', { class: 'stack' },
@@ -2364,7 +2399,7 @@ const GUIA_ALTA = {
   exclusiones: 'Las empresas o personas puntuales a las que no se les escribe nunca, desde ninguna campaña (clientes actuales, competidores, bajas), y si se escribe a mails deducidos. Los tipos de empresa y cargos a evitar van en cada campaña.',
   buzones: 'Las casillas de los dominios secundarios, cada una a nombre de una persona real del equipo del cliente, con su firma. Se cargan de a una o todas juntas con «Importar archivo» (la exportación de Infraforge, Instantly o Mailivery), y se prueban acá mismo.',
   dominios: 'SPF, DKIM y DMARC de cada dominio de envío: deciden si los mails llegan a la bandeja. Si algo está mal, la ayuda dice qué registro cargar.',
-  linkedin: 'Si se suma LinkedIn: la API key de Dripify del cliente, la prueba de conexión y la URL del webhook para su campaña.',
+  linkedin: 'Si se suma LinkedIn: por cada perfil (una cuenta de Dripify), su API key, si invita sin nota, la prueba de conexión y la URL del webhook para su campaña.',
   whatsapp: 'Sólo para seguir conversaciones con quien ya respondió: número, horario y tope del día.',
   crm: 'Dónde entran solos los positivos: en HubSpot (el token de la app privada, la propiedad de origen y el dueño) o, si no tiene CRM, en una planilla de Google Sheets (la URL, compartida como Editor con el mail de la cuenta de servicio y verificada con una pestaña que lleva el código del panel). Después, «Probar conexión» y la vista previa.',
   asci: 'El usuario de ASCI con el que el prospector busca cuentas y decisores.',
@@ -2508,7 +2543,7 @@ async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
     case 'token':
       return h('section', { class: 'card' }, h('p', { class: 'small' }, 'Nombre «GrokBot <Cliente>», permisos read, draft, send y sdr (sin manage), 120 días. ',
         'Se pega directo en el conector de Grok del paso «Cuenta de Grok Bot».'), tokensView(data, reload));
-    case 'linkedin': return sdr.activo ? dripifyCard(clientId, sdr, reload) : faltaSdr(base);
+    case 'linkedin': return sdr.activo ? dripifyPerfiles(clientId, sdr, reload) : faltaSdr(base);
     case 'whatsapp': {
       if (!sdr.activo) return faltaSdr(base);
       const r = await api('GET', `/clients/${enc(clientId)}/resumen`);
@@ -2578,7 +2613,7 @@ const PASOS_CAMPANA = [
   { clave: 'respuestas', titulo: 'Respuestas e interesados', bloques: ['respuestas'],
     guia: 'Qué cuenta como positivo en esta campaña, las objeciones con su respuesta y quién toma a los interesados: su nombre y su casilla del dominio principal, que va en copia (docs/26), y el link de agenda. Si depende del interesado (un AM por país, por vertical), cada responsable con su condición en «Otros responsables».' },
   { clave: 'canales', titulo: 'Canales y ritmo', bloques: ['ritmo', 'avanzado'],
-    guia: 'Por qué buzones sale, cuántas cuentas nuevas por día y la campaña de Dripify si va también por LinkedIn.' },
+    guia: 'Por qué buzones sale, cuántas cuentas nuevas por día, y por LinkedIn: el perfil (sin buzones, la campaña va sólo por LinkedIn) y la campaña de Dripify si no usa la del perfil.' },
 ];
 
 function navCampana(pasos, base, actual, revisar) {

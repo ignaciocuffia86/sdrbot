@@ -98,7 +98,7 @@ test('campañas: la lista arranca con la «principal» migrada', async () => {
   // La campaña de Dripify por defecto (la de la cuenta) la ve sólo Biguá: es quien la edita.
   assert.equal(v.dripify_defecto, undefined);
   await store.asOwner((c) => c.query(
-    `insert into sdr.dripify_cuenta (client_id, campana_id) values ($1, 4242) on conflict (client_id) do update set campana_id = 4242`, [A]));
+    `insert into sdr.dripify_cuenta (client_id, campana_id) values ($1, 4242) on conflict (client_id, perfil) do update set campana_id = 4242`, [A]));
   assert.equal(ok(await u.bigua.call('GET', `/clients/${A}/sdr/campanas/${principal.id}`)).dripify_defecto, 4242);
   assert.equal(ok(await u.a.call('GET', `/clients/${A}/sdr/campanas/${principal.id}`)).dripify_defecto, undefined);
   await store.asOwner((c) => c.query(`delete from sdr.dripify_cuenta where client_id = $1`, [A]));
@@ -457,4 +457,35 @@ test('clientes nuevos: arrancan con el formulario de Empresa sola, y lo de la ca
   } finally {
     await q(`delete from mailgw.client where id = $1`, [N]);
   }
+});
+
+test('campañas: el perfil de LinkedIn lo elige Biguá, tiene que existir, y alcanza para activar sin buzones', async () => {
+  const nueva = ok(await u.bigua.call('POST', `/clients/${A}/sdr/campanas`, { nombre: 'Sólo LinkedIn', tipo: 'prospeccion' }));
+  const url = `/clients/${A}/sdr/campanas/${nueva.id}`;
+  // El cliente no lo elige.
+  assert.equal((await u.a.call('PUT', url, { dripify_perfil: 'lara' })).status, 403);
+  // Un perfil que el cliente no tiene, no.
+  const noHay = await u.bigua.call('PUT', url, { dripify_perfil: 'lara' });
+  assert.equal(noHay.status, 400);
+  assert.match(noHay.body.error.message, /No existe el perfil de LinkedIn «lara»/);
+
+  await q(`insert into sdr.dripify_cuenta (client_id, perfil, nombre, campana_id, sin_nota) values ($1, 'lara', 'Lara', 88, true)
+           on conflict (client_id, perfil) do nothing`, [A]);
+  const vista = ok(await u.bigua.call('GET', url));
+  assert.ok(vista.dripify_perfiles.some((p) => p.perfil === 'lara' && p.nombre === 'Lara' && p.sin_nota));
+  ok(await u.bigua.call('PUT', url, {
+    dripify_perfil: 'lara', cuentas_por_dia: 0,
+    ajustes: { propuesta: 'Integración para lenders', icp: 'Credit unions de EE.UU.', roles_objetivo: ['Chief Lending Officer'],
+      responsable_positivos: 'Lara', responsable_email: 'lara@cp-a.test', idioma: 'inglés' },
+  }));
+  const k = ok(await u.bigua.call('GET', url));
+  assert.equal(k.campana.dripify_perfil, 'lara');
+  assert.equal(k.dripify_defecto, 88);
+  // Sin buzones ya no falta nada de canales: lo que queda es el volumen.
+  const falta = await u.bigua.call('PUT', url, { estado: 'activa' });
+  assert.doesNotMatch(falta.body.error.message, /buzón/);
+  assert.match(falta.body.error.message, /cuentas nuevas por día/);
+  // Duplicar copia el perfil.
+  const copia = ok(await u.bigua.call('POST', `${url}/duplicar`, {}));
+  assert.equal(ok(await u.bigua.call('GET', `/clients/${A}/sdr/campanas/${copia.id}`)).campana.dripify_perfil, 'lara');
 });

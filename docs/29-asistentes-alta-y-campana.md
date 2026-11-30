@@ -61,7 +61,7 @@ campaña.
 | Qué ofrecemos | Propuesta y los casos y datos que se pueden citar, con su fuente |
 | Mensaje y llamado a la acción | Idioma (obligatorio para activarla) y tono, qué se le pide al prospecto, links y, si va a EE.UU., «Envíos a EE.UU. (CAN-SPAM)» (lo marca Biguá; pide la dirección postal de Empresa) |
 | Respuestas e interesados | Positivos, objeciones y quién toma a los interesados: nombre, mail (obligatorios para activarla, `26`), otros responsables según el interesado («condición: Nombre <mail>», por ejemplo un AM por país o vertical) y link de agenda |
-| Canales y ritmo | Buzones, cuentas por día, la campaña de Dripify (vacía, la por defecto de la cuenta) y calibración |
+| Canales y ritmo | Buzones, cuentas por día, el perfil de LinkedIn (Biguá; sin elegir, el principal; elegido, la campaña se activa sin buzones y va sólo por LinkedIn), la campaña de Dripify (vacía, la por defecto del perfil) y calibración |
 | Revisar y activar | Lo que falta para activarla, lo pendiente y cómo la leen los bots |
 
 Un paso queda listo al guardarlo sin que le falte nada de lo que exige la campaña para activarse. El de cuentas no tiene formulario: queda listo con «Listo, seguir», y en una lista sólo si ya hay cuentas cargadas.
@@ -100,7 +100,7 @@ Cada dato vive en un solo lugar, según quién lo carga y para qué:
 | Canales | Lo que el cliente conecta y ve: buzones con su firma, dominios, CRM y el estado de LinkedIn y WhatsApp | Los dos |
 | Actividad | El monitor y la auditoría | Los dos |
 | Alta | El asistente de alta | Biguá |
-| ⚙ Administración | Operación, bots y despertadores, **LinkedIn y WhatsApp** (la API key, la campaña y el webhook de Dripify; las reglas del turno de WhatsApp), usuarios y tokens | Biguá |
+| ⚙ Administración | Operación, bots y despertadores, **LinkedIn y WhatsApp** (por cada perfil de LinkedIn: la API key, la campaña, si invita sin nota y el webhook de Dripify; las reglas del turno de WhatsApp), usuarios y tokens | Biguá |
 
 ## Desde Claude
 

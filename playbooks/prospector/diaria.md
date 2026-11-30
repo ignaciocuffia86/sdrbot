@@ -98,6 +98,12 @@ La campaña de LinkedIn del cliente es un esqueleto fijo: invitación con nota, 
 acepta y **mensaje 2** unos días después si no contestó. Todo el texto lo escribís vos, por
 persona. Va cualquiera con URL de LinkedIn en el registro, tenga o no mail.
 
+Un cliente puede tener varios perfiles de LinkedIn; cada campaña sale por el suyo (lo dice
+`reglas_manual`, sección campanas) y los textos hablan en nombre de esa persona. Si el perfil
+**invita sin nota** (`dripify_estado` con ese `perfil` devuelve `sin_nota: true`), no escribas nota:
+mandá `nota` vacía o no la mandes, y lo personal va en el mensaje 1. Una campaña sin buzones va
+sólo por LinkedIn: no le mandes mails.
+
 1. **Nota de la invitación** (`nota`): una o dos líneas, con el aviso como motivo («Vi la búsqueda
    de QA Automation que publicaron el 3/11»). Sin venta, sin links. Tope: el «largo máximo de la
    nota» que da `dripify_estado` (300 caracteres con LinkedIn Premium, 200 sin).
@@ -138,7 +144,8 @@ y avisale al orquestador.
    `proximo_fecha` a 4 días hábiles.
 3. **LinkedIn, una carga por tanda y por campaña:** al final, todas las personas del día con
    LinkedIn **de una misma campaña** en un solo `dripify_cargar` (hasta 100; el gateway no mezcla
-   campañas en una carga), cada una con `prospecto_id`, `nota`, `mensaje1` y `mensaje2`, e
+   campañas en una carga), cada una con `prospecto_id`, `nota` (salvo que el perfil invite sin nota),
+   `mensaje1` y `mensaje2`, e
    `idempotency_key` = `linkedin-<AAAA-MM-DD>-<clave de la campaña>-<n>` (n: la tanda del día,
    desde 1). Si el gateway
    rechaza la carga (`dripify_carga_rechazada`), trae en `errores` quién y por qué: sacá o corregí

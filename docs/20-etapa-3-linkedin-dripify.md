@@ -9,7 +9,11 @@ y al alta de un cliente (`15`, paso 11).
 además del mail, los tres textos de la campaña de LinkedIn y la carga en Dripify el mismo día que
 sale su mail 1. Sin mail, va sólo por LinkedIn.
 
-**Una campaña esqueleto por cliente.** En Dripify, una sola campaña con la secuencia fija:
+**Una campaña esqueleto por perfil.** Desde la migración 025 (`32` §6.4), un cliente puede tener
+varios perfiles de LinkedIn, cada uno una cuenta de Dripify con su API key, su cupo, su webhook y su
+campaña esqueleto; cada campaña del SDR elige su perfil (sin elegir, el «principal»). Un perfil
+puede **invitar sin nota**: su esqueleto no usa `{{sdr_nota}}` y el gateway no la pide. En Dripify,
+por perfil, una campaña con la secuencia fija:
 
 ```
 Invitación con nota {{sdr_nota}}  →  espera a que acepte  →  mensaje 1 {{sdr_mensaje1}}

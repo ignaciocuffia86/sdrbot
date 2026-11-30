@@ -223,8 +223,8 @@ async function main() {
       const dripify = await import('../src/sdr/dripify.mjs');
       for (const d of await dripify.claves()) {
         if (keyIdOf(d.api_key_enc) === current) continue;
-        const aad = dripify.aadDripify(d.client_id);
-        await dripify.setClave(d.client_id, encryptSecret(decryptSecret(d.api_key_enc, aad), aad));
+        const aad = dripify.aadDripify(d.client_id, d.perfil);
+        await dripify.setClave(d.client_id, encryptSecret(decryptSecret(d.api_key_enc, aad), aad), d.perfil);
         n += 1;
       }
       const crm = await import('../src/sdr/crm.mjs');

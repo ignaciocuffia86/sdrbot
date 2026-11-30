@@ -209,7 +209,7 @@ evento `crm.cargado` por cada escritura, para que quede la traza.
 
 ### 6.4 E1 · Gateway: varios perfiles de LinkedIn · para el 11/12
 
-El único desarrollo. Toca credenciales, cupos y la activación de la campaña, que no pueden depender
+**Construida el 30/11/2026** (migración 025; `21` §6.1 dice en qué se achicó respecto de C2). El único desarrollo. Toca credenciales, cupos y la activación de la campaña, que no pueden depender
 del criterio de un bot.
 
 | Qué | Dónde |
