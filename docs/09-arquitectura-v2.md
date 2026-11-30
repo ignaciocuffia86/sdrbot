@@ -17,6 +17,8 @@ cuáles). Los datos de la prospección, el CRM y el dashboard están en
    Dripify** (no por el navegador) y Dripify corre la prospección. Dripify avisa por webhook.
 5. **WhatsApp para seguimiento** cuando se tiene el número. El consentimiento ya está resuelto.
 6. **Al CRM va lo positivo,** o lo que se le pida al bot. HubSpot primero; Dynamics 365 después.
+   Desde el 30/11/2026 (`32` §6.2), por cliente: por el MCP propio (`crm.*`) o por el conector
+   de HubSpot de Grok cuando el cliente limita los permisos del usuario que nos da.
 7. **Supabase** tiene el gateway, **las reglas de operación de cada bot** (el harness, igual
    para todos los clientes) y **el registro de prospección** (la memoria de los bots, que es
    además el dashboard del cliente).
@@ -40,7 +42,7 @@ historial de git), **G** (respuestas de Grok Bot, `12`).
 | 7 | Gateway sin memoria de los hilos | El gateway documenta respuestas y seguimiento | Una sola fuente del correo | Hay que construirlo | **Sí** | §7 |
 | 8 | LinkedIn con un bot dueño de la sesión de Sales Navigator y Dripify (02); importación de CSV por el navegador (versión anterior de este documento) | **Dripify por su API** | Sin navegador ni sesión que se caiga; la API valida, deduplica y confirma la carga; se puede leer la conversación y pausar o bloquear a un lead | Límite de 60 pedidos por minuto y 5.000 por día por API key; requiere plan con API (G, Dripify §1) | **Sí** | Herramientas `dripify.*` en el MCP de Biguá con caché y límite (§5.3). **Ya no hay bot `linkedin`** |
 | 9 | WhatsApp: tandas aprobadas, base legal declarada (v1.1, 02 §7.4) | Seguimiento cuando hay número | Más simple | Una sesión de WhatsApp Web por asiento de Grok (G 1.1) | **Sí** | Bot `whatsapp`; un número por cliente; dos números necesitan dos asientos |
-| 10 | Documentación completa en el CRM | Al CRM sólo positivos o a pedido | El CRM del cliente queda limpio | Cada CRM guarda distinto | **Sí** | El bot decide los campos por `crm.*`, con límites duros y mapeo aprobado (`11` §5, §6) |
+| 10 | Documentación completa en el CRM | Al CRM sólo positivos o a pedido | El CRM del cliente queda limpio | Cada CRM guarda distinto | **Sí** | El bot decide los campos por `crm.*`, con límites duros y mapeo aprobado (`11` §5, §6). **Revisado el 30/11/2026:** con un cliente que limita los permisos del usuario (Crombie), el bot documenta por el conector de HubSpot de Grok (`32` §6.2) |
 | 11 | Perfil de cada bot en Grok como arranque (versión anterior de este documento) | **No existe el perfil:** la identidad es memoria, y la memoria no se apaga (G 2.1, 2.2) | — | Lo que el bot «sabe de sí mismo» puede desviarse entre clientes | **Sí** | Cada routine se presenta sola y pide sus reglas; nada esencial depende de la memoria (§3) |
 | 12 | Plantillas de Grok para dar de alta cada cuenta (02, 03) | Actualizar una plantilla no se propaga a las cuentas (G 2.4) | — | — | **Sí** | Alta por `reglas.alta()`: el `orquestador` crea las routines de todos los bots (Grok puede crear routines por herramienta, probado) (§9) |
 | 13 | Siete bots (02) o cinco (versión anterior) | **Cuatro** | Menos mensajes entre bots (que cuestan) | — | — | `orquestador`, `prospector`, `seguimiento`, `whatsapp` (§4.1) |

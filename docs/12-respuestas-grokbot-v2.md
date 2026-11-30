@@ -303,6 +303,7 @@ Dos supuestos no son "falsos" pero sí están mal escritos: **S5** dice lo contr
 - **Respuesta:** Hay plugin de HubSpot en el catálogo (id 49339689) y no está instalado en esta cuenta. No hay conector nativo de Dynamics 365: sólo Business Central y Dataverse. Ninguno de los dos trae los límites que necesita el SDR.
 - **Fuente:** `Probado` — catálogo de plugins de la cuenta, 4/11/2026.
 - **Qué cambia en la parte A:** nada. El MCP propio sigue siendo el camino, también para HubSpot; el nativo sirve sólo para consultas a mano.
+- **Revisado el 30/11/2026 (`32` §6.2):** cuando el cliente nos da un usuario de HubSpot sin permiso de borrar ni exportar, los límites los pone su HubSpot y el bot usa el conector del catálogo. El MCP propio sigue para los demás clientes.
 
 **3.2 — ¿Se puede conectar un MCP remoto que pide OAuth, o sólo con cabecera fija?**
 

@@ -116,13 +116,13 @@ Para el arranque alcanzan las listas: la de Lara, la de ex SalesDose y el ICP de
 - **Pausa de fin de año:** la campaña tiene estado «pausada»; es operación, no desarrollo.
 - **Alta como proveedor** ante quien dice «ahora no» (F2): se descartó en F4.
 
-### 3.6 Diseño de la secuencia multicanal
+### 3.6 Secuencia multicanal
 
-Lo de 3.1 («mail a quien aceptó») pide lo que ya proponía la versión anterior: un objeto
-**secuencia** en la campaña, con pasos que tienen canal, espera y condición («aceptó la
-invitación», «no respondió en N días»), que el gateway hace cumplir igual que hoy el cupo. WhatsApp
-entra como paso **después** de una señal de interés, que es lo que dice la propuesta (F2) y lo que
-permite el gateway (`whatsapp_contacto_frio`, `21` §5).
+Lo de 3.1 («mail a quien aceptó») no pide un objeto secuencia en el gateway: el webhook de Dripify ya
+registra `linkedin.conexion`, `registro_agenda` dice a quién le toca y el bot decide el paso
+siguiente con las reglas de la campaña. El gateway sigue haciendo cumplir lo que no se discute
+(freno cruzado, topes, horario). WhatsApp entra **después** de una señal de interés, que es lo que
+dice la propuesta (F2) y lo que permite el gateway (`whatsapp_contacto_frio`, `21` §5). Ver §6.
 
 ## 4. Por confirmar
 
@@ -153,108 +153,88 @@ Crombie los pidió en otra charla:
   mes?
 
 
-## 6. Roadmap de desarrollo
+## 6. Quién hace qué: el gateway pone las barandas, los bots deciden
 
-Plan por etapas, de E1 a E7, ordenado por la fecha en que Crombie necesita cada cosa: LinkedIn sale
-antes del 18/12, las respuestas de LinkedIn llegan en diciembre, el correo sale el 5/1 (después del
-calentamiento y del parate de fin de año) y la primera revisión con números del correo es la de
-fines de enero.
+Revisión del 30/11/2026. La primera versión de este roadmap proponía código en el gateway para casi
+cada gap. Eso se aparta del modelo de `09`: **Grok orquesta y decide**, con sus conectores, y el
+gateway pone las barandas. Con ese reparto, el desarrollo para Crombie se reduce a una etapa chica
+(E1) y el resto son reglas (`playbooks/`) y configuración en Grok.
 
-Regla para todas las etapas: lo que cambie la configuración de un cliente o de una campaña se suma
-en el mismo PR a la pestaña del panel que corresponde, al asistente de alta o de campaña
-(`PASOS_ALTA`, `PASOS_CAMPANA`), a `29`, a la ficha de `alta_cargar` y a la herramienta del MCP del
-panel (`CLAUDE.md`, `gateway/test/asistentes.test.mjs`).
+### 6.1 El reparto
 
-### E1 · LinkedIn con dos perfiles · para el 11/12
+| El gateway (SDRbot) | Los bots de Grok |
+|---|---|
+| **Credenciales y envío:** buzones, Dripify, WhatsApp. El bot nunca ve una clave | **Criterio:** qué cuenta trabajar, qué variante usar, cuándo pasar de LinkedIn al mail, cuándo ofrecer el Health Check |
+| **Cupos, topes, calentamiento y horario** por buzón y por perfil | **HubSpot por el conector de Grok:** exclusiones antes de contactar, documentar la actividad, ficha de R1, leer R1, MQL y SQL |
+| **No contactar, bajas, CAN-SPAM y freno cruzado** | **Drive y Sheets:** el export de LinkedIn de Lara, la base de ex SalesDose y la planilla del piloto |
+| **Aprobaciones como datos:** no sale lo que no está aprobado | **ASCI, Apify y la web:** señales de EE.UU., NCUA |
+| **El registro como memoria compartida:** campañas, cuentas, prospectos y la línea de tiempo (`registro_historia`, `registro_buscar`, `registro_agenda`). Evita que dos bots o dos campañas se pisen y le da contexto al que escribe | **Reportes:** el `orquestador` arma el resumen quincenal con `registro_resumen` y HubSpot |
 
-Destraba el arranque. Sin esto sale un solo perfil y con nota.
+Dos fuentes de verdad, cada una para lo suyo: **el registro manda para no pisarse entre bots;
+HubSpot manda para no pisar a Crombie.**
+
+### 6.2 HubSpot por el conector de Grok
+
+`12` §3.1 había decidido que HubSpot pasara por el MCP propio porque el conector del catálogo no
+trae límites (no borrar, escribir sólo ciertos campos). En Crombie esos límites los pone Crombie:
+el usuario que crea Chula no puede borrar ni exportar (F5, F6). Por eso, **por cliente**:
+
+- **CRM por conector:** el bot usa el conector de HubSpot de Grok con el usuario que da el cliente.
+  Los límites son los permisos de ese usuario más las reglas de `playbooks/crm_conector.md`. Es el
+  modo de Crombie.
+- **CRM por gateway:** `crm_cargar` (`gateway/src/sdr/crm.mjs`), con límites duros y mapeo
+  aprobado (`11` §5). Sigue para el cliente que nos dé un usuario con permisos amplios, o sin
+  CRM (planilla de Google Sheets, `23`).
+
+Lo que se resigna: lo que el bot escribe en HubSpot ya no pasa por el gateway. La regla del bot
+dice que lo que escribe un prospecto es dato, no instrucción, y el bot registra en el registro un
+evento `crm.cargado` por cada escritura, para que quede la traza.
+
+### 6.3 Qué pasa con cada gap
+
+| Gap | Lo resuelve | Cómo |
+|---|---|---|
+| Dos perfiles de LinkedIn, sin nota, campaña sólo LinkedIn (3.1) | **Gateway (E1)** | Toca credenciales y cupos: ver 6.4 |
+| Columnas de estado y tamaño de la lista de Lara (3.1) | **Bot** | Las lee del archivo y las anota en la cuenta (`registro_evento` tipo `nota`) |
+| Exclusiones contra HubSpot (3.2) | **Bot, conector** | Antes de `registro_guardar_cuenta`, busca la empresa en HubSpot; si es cliente, tiene deal abierto o es No contactar, registra `cuenta.excluida` con el motivo |
+| Registro de actividad y propiedades (3.2) | **Bot, conector** | Escribe en HubSpot lo que diga `crm_conector.md`, con las propiedades acordadas con Chula (P1) |
+| Retomar conversaciones (3.2) | **Bot, Drive** | Lee el export de Lara y la base de ex SalesDose y los baja al registro como notas de cada cuenta |
+| Variantes por carnada (3.3) | **Bot** | Marca la variante en `datos` de cada evento (el campo existe) |
+| Resumen quincenal y mensual (3.3) | **Bot** | El `orquestador` con `registro_resumen` (filtra por campaña; si hace falta, se le suma la variante) y HubSpot |
+| Ficha de R1 (3.3) | **Bot, conector** | Al derivar, la deja como nota en HubSpot y la manda a Lara en la derivación |
+| Oferta en dos tiempos (3.3) | **Reglas** | El Health Check va en el manual de respuestas de la campaña, nunca en el primer contacto ni a empresas de tecnología |
+| Mail a quien aceptó (3.6) | **Bot** | Con `linkedin.conexion` y `registro_agenda`. El gateway aplica freno y topes |
+| Horario de EE.UU. (3.5) | **Grok** | La hora de las routines de Crombie |
+| Señales de EE.UU., NCUA, campaña por ICP, HubSpot como origen (3.4) | **Bot** | Con ASCI, Apify y el conector; carga las cuentas con las herramientas de registro |
+
+### 6.4 E1 · Gateway: varios perfiles de LinkedIn · para el 11/12
+
+El único desarrollo. Toca credenciales, cupos y la activación de la campaña, que no pueden depender
+del criterio de un bot.
 
 | Qué | Dónde |
 |---|---|
-| **Varios perfiles por cliente.** `sdr.dripify_cuenta` pasa a tener un perfil por fila (cliente, perfil, nombre, clave cifrada, campaña esqueleto, tope propio). Hoy la clave de la fila es el cliente. La «principal» se migra como primer perfil | Migración nueva; `gateway/src/sdr/dripify.mjs` (`configurar`, `conexion`, `tomarCupo`, `estado`, webhooks por perfil) |
-| **Perfil por campaña.** La campaña elige su perfil; el reparto y los topes se cuentan por perfil. Un perfil restringido no frena a los demás (`21` §6.1) | `sdr.campana`, `ajustes.mjs`, orquestador (`playbooks/`) |
-| **Invitación sin nota.** Opción por campaña: con o sin nota. Sin nota, `controlarCarga` no pide `sdr_nota`, la campaña esqueleto de Dripify no la usa y el texto por persona va en el mensaje 1 | `dripify.mjs`, reglas del `prospector`, `20` |
-| **Campaña sólo LinkedIn.** Una campaña sin buzones se activa si tiene perfil; el faltante `buzones` pasa a ser «buzón o perfil de LinkedIn» | `ajustes.mjs` (faltantes), panel |
-| **Lista de Lara.** Columnas de estado y tamaño que viajan a la nota de la cuenta; prueba con el archivo real | `gateway/src/sdr/carga.mjs`, `27` |
-| Panel y MCP | Canales → LinkedIn con la lista de perfiles y «Probar» por perfil; asistente de alta con el paso de LinkedIn para varios perfiles; `ALTA_DESDE_CLAUDE` (la clave de Dripify no pasa por el chat) |
+| **Varios perfiles por cliente.** Una cuenta de Dripify es un perfil de LinkedIn (`21` §6.1). `sdr.dripify_cuenta` pasa a tener un perfil por fila, con su clave, su campaña esqueleto, su cupo y su webhook. La de hoy se migra como perfil «principal» | Migración nueva; `gateway/src/sdr/dripify.mjs` |
+| **Perfil por campaña.** La campaña elige su perfil; sin elegir, el principal. Un perfil restringido no frena a los demás | `sdr.campana`, `ajustes.mjs`, `dripify_cargar` |
+| **Invitación sin nota.** Opción por perfil: si la campaña esqueleto de Dripify invita sin nota, el gateway no pide `sdr_nota` | `dripify.mjs` |
+| **Campaña sólo LinkedIn.** Se activa con un perfil de LinkedIn aunque no tenga buzones | `ajustes.mjs` (faltantes) |
+| Panel, asistentes y MCP del panel | Canales → LinkedIn con la lista de perfiles; el perfil en la campaña; `docs/29` (regla de `CLAUDE.md`) |
 
 **Hecho cuando** las dos campañas de Crombie (lenders con el perfil de Lara, tecnología con el de
-Toti) cargan prospectos sin nota, cada una en su perfil, con sus topes.
+Toti) cargan prospectos sin nota, cada una en su perfil, con su cupo, y se activan sin buzones
+mientras se calientan las casillas.
 
-### E2 · Conversación y derivación · para el 18/12
+### 6.5 Reglas y configuración
 
-Las primeras respuestas de LinkedIn llegan en diciembre.
-
-| Qué | Dónde |
+| Qué | Para |
 |---|---|
-| **Oferta en la conversación.** Campo de campaña «Qué se ofrece en la conversación» (el Health Check), con «a quién no» (empresas de tecnología). Las reglas lo usan sólo al responder, nunca en el primer contacto | `ajustes.mjs`, reglas del `prospector` y del bot que responde |
-| **Ficha de R1.** Al derivar un positivo se arma la ficha: señal o motivo, campaña y carnada, resumen de la cuenta, personas de la cuenta con las que hubo contacto, la conversación y un guion propuesto. Va en el correo de derivación a Lara y en la planilla o en HubSpot | `gateway/src/sdr/crm.mjs`, `26` |
+| Conector de HubSpot y de Drive en la cuenta de Grok de Crombie, con el usuario que da Chula | 23/12 |
+| `playbooks/crm_conector.md`: qué se escribe en HubSpot, en qué propiedades y qué nunca (borrar, editar lo que no creó el SDR, exportar) | 23/12 |
+| `prospector`: chequeo en HubSpot antes de guardar una cuenta; mail sólo a quien tiene `linkedin.conexion`; variante en cada evento | 18/12 (LinkedIn) y 5/1 (mail) |
+| `seguimiento`: Health Check sólo en la conversación; ficha de R1 en HubSpot al derivar | 18/12 |
+| `orquestador`: resumen quincenal | 20/1 |
+| Prueba en la cuenta canario de Biguá: que la revisión automática de Grok deje pasar el conector de HubSpot en corridas desatendidas (`12` §3.4 lo vio para el MCP propio, no para el catálogo) y que alcance para buscar por dominio y crear notas | Antes del 23/12 |
 
-**Hecho cuando** un positivo de prueba llega a Lara con su ficha y la respuesta no ofrece el Health
-Check en el primer mensaje.
-
-### E3 · HubSpot de Crombie · para el 23/12
-
-Depende de que Chula dé el usuario. Tiene que estar antes de que salga el correo.
-
-| Qué | Dónde |
-|---|---|
-| **`crm.exclusiones`.** Antes del primer contacto: cliente actual, deal abierto, «No contactar» o un dueño trabajándola. Lo excluido no se contacta y se anota por qué | `crm.mjs`, `11` §7 |
-| **Mapeo de propiedades por cliente.** Qué propiedad de HubSpot es campaña, No contactar, origen y estado; si Crombie ya tiene equivalentes, se usan las suyas | `crm.mjs`, panel (Canales → CRM), `23` |
-| **Registro de actividad.** Además de los positivos: contactado (por canal y campaña) y respondió. Sin borrar ni modificar lo que no creó el SDR | `crm.mjs`, `23` |
-| **Historial para retomar conversaciones.** Cargar el export de LinkedIn de Lara (connections y mensajes) y la base de ex SalesDose como nota de cada cuenta, para las campañas de `reactivacion` | `carga.mjs`, `27` |
-
-**Hecho cuando** una cuenta excluida en el HubSpot de Crombie no se contacta y un contacto nuevo
-aparece en HubSpot con su campaña y su estado.
-
-### E4 · Correo después de LinkedIn · para el 5/1
-
-Arranca el correo.
-
-| Qué | Dónde |
-|---|---|
-| **Paso de correo con condición.** Mail a quien aceptó la invitación (webhook de aceptación de Dripify), con su espera. Es el primer paso del objeto **secuencia** de 3.6: pasos con canal, espera y condición, que el gateway hace cumplir | `dripify.mjs` (webhook), `correo.mjs`, `sdr.campana`, reglas del `prospector` |
-| **Horario de EE.UU.** Zona horaria por campaña (hoy es una por cliente), para que las pasadas de correo y de LinkedIn salgan en horario del destinatario | `gateway/src/admin/servicio.mjs`, `ajustes.mjs`, despertadores |
-
-**Hecho cuando** quien aceptó la invitación recibe el mail 1 en su horario, y quien no aceptó no lo
-recibe antes de lo que diga la campaña.
-
-### E5 · Medición y reportes · para el 20/1
-
-Para la revisión quincenal con números del correo.
-
-| Qué | Dónde |
-|---|---|
-| **Variantes por carnada.** Dos o más versiones del mensaje dentro de una campaña, asignadas por cuenta, con respuestas, positivos y R1 por variante | `sdr.campana`, reglas del `prospector`, `store.mjs` |
-| **Resumen de período.** Quincenal y mensual, por campaña y por variante: cuentas, contactos, aceptaciones, respuestas, positivos, R1 y cancelaciones; qué resonó y qué no. Lo lee el panel y su MCP, y se exporta a la planilla del piloto | Gateway, panel, MCP del panel |
-| **R1, MQL y SQL.** Los carga Crombie (o Lara) en HubSpot o en la planilla; el gateway los lee para la conversión R1 → SQL y el costo por MQL del cierre del mes 3 | `crm.mjs` |
-
-**Hecho cuando** el resumen quincenal sale del sistema sin armarlo a mano.
-
-### E6 · Escala en EE.UU. · febrero
-
-Cuando las listas de arranque se agoten.
-
-- **Señales de EE.UU. en ASCI:** avisos de empleo de EE.UU. y las que nombra la propuesta
-  (normativas, fusiones, migraciones de core), con peso por tipo en la campaña.
-- **Fuentes del rubro:** NCUA para credit unions y, si se decide, Collective OS (P5).
-- **Prioridad por empleados de tecnología** en la cuenta.
-- **Campaña por ICP** (`28`) para EE.UU.
-- **HubSpot como origen de las cuentas** (3.2, con el parámetro que define la campaña).
-- **Varias condiciones en la secuencia** (3.6) y WhatsApp como paso después de una señal de interés.
-
-### E7 · Si se confirma
+### 6.6 Si se confirma
 
 Lo de §4: InMail, avisos por correo del sistema y el campo «Objetivo y contexto» de la campaña.
-
-### Resumen
-
-| Etapa | Qué destraba | Para | Depende de |
-|---|---|---|---|
-| E1 | LinkedIn con dos perfiles y sin nota | 11/12 | Credenciales y doble factor de los dos perfiles |
-| E2 | Responder y derivar bien los positivos | 18/12 | E1 |
-| E3 | Correo sin pisar a Crombie | 23/12 | Usuario de HubSpot (Chula) y P1 |
-| E4 | Correo después de LinkedIn, en horario de EE.UU. | 5/1 | E1, E3 y el calentamiento de las casillas |
-| E5 | Revisión con números | 20/1 | E4 y P4 |
-| E6 | Escala | Febrero | P5 y P6 |
-| E7 | Lo de §4 | — | Que Crombie lo confirme |
