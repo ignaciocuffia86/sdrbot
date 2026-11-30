@@ -215,9 +215,11 @@ const destinoDe = (ru) => { try { return new URL(ru).host; } catch { return ''; 
 const oculto = (k, v) => `<input type="hidden" name="${k}" value="${escapar(v)}">`;
 const cancelar = '<button class="secundario" name="paso" value="cancelar" formnovalidate>Cancelar</button>';
 
-function paginaIngreso(res, { pedido, cliente, ru, error, email }) {
-  return pagina(res, error ? 400 : 200, 'Conectar con el SDR', `
-<p><b>${escapar(cliente)}</b> quiere gestionar tu SDR de Biguá con tu usuario del panel.</p>
+function paginaIngreso(res, { pedido, cliente, ru, error, email, bots = false }) {
+  return pagina(res, error ? 400 : 200, bots ? 'Conectar los bots del SDR' : 'Conectar con el SDR', `
+<p>${bots
+    ? `<b>${escapar(cliente)}</b> quiere conectar los bots de Grok al SDR de Biguá. Entrá con tu usuario de Biguá: después elegís de qué cliente son.`
+    : `<b>${escapar(cliente)}</b> quiere gestionar tu SDR de Biguá con tu usuario del panel.`}</p>
 ${error ? `<p class="error">${escapar(error)}</p>` : ''}
 <form method="post" action="/oauth/login">
 ${oculto('pedido', pedido)}
@@ -229,6 +231,25 @@ ${oculto('pedido', pedido)}
 ${cancelar}
 </form>
 <p class="suave">Es tu usuario de sdrbot.bigua.lat/admin. Después de autorizar volvés a ${escapar(destinoDe(ru))}.</p>`);
+}
+
+// Un operador de Biguá conecta los bots de un cliente: elige el cliente (y, si el conector no dijo a
+// qué recurso va, también puede elegir el panel). El token sale a nombre del usuario bot de ese
+// cliente, que el gateway crea solo: sin contraseña y sin acceso al panel (docs/31 §3.1).
+function paginaElegirCliente(res, { pedido, login, cliente, ru, clientes, conPanel }) {
+  const opciones = clientes.map((k, i) => `<label style="display:flex;gap:8px;align-items:center;margin:8px 0">
+<input type="radio" name="destino" value="${escapar(k.id)}"${i === 0 && !conPanel ? ' checked' : ''} required> ${escapar(k.name)}</label>`).join('');
+  return pagina(res, 200, 'Conectar los bots', `
+<p><b>${escapar(cliente)}</b> va a usar el SDR como los bots de Grok del cliente que elijas: leer y mandar correo por sus
+buzones dentro de sus topes, las reglas, el registro, los pedidos y las aprobaciones, LinkedIn y WhatsApp. Sólo de ese cliente, y sin entrar al panel.</p>
+<form method="post" action="/oauth/login">
+${oculto('pedido', pedido)}${oculto('login', login)}
+${conPanel ? `<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="radio" name="destino" value="panel" required> El panel (todos los clientes, con tu usuario)</label>` : ''}
+${clientes.length ? opciones : '<p class="error">No hay clientes con el SDR activado.</p>'}
+<button class="primario" name="paso" value="autorizar">Conectar</button>
+${cancelar}
+</form>
+<p class="suave">La conexión se ve y se desconecta en el panel, en «Conexiones». Vence si no se usa en 30 días. Después volvés a ${escapar(destinoDe(ru))}.</p>`);
 }
 
 function paginaConsentimiento(res, { pedido, login, cliente, ru, user, alcance }) {
@@ -316,7 +337,7 @@ async function entrar(req, res) {
     return pagina(res, 400, 'El pedido venció', '<p>Pasaron más de 15 minutos desde que se abrió esta página. Volvé a conectar desde Claude.</p>');
   }
   const iss = emisor(req);
-  const ctx = { pedido, cliente: datos.n, ru: datos.ru };
+  const ctx = { pedido, cliente: datos.n, ru: datos.ru, bots: datos.rs === 'bots' };
   const ph = sha256(pedido).slice(0, 32);
   const paso = f.get('paso');
 
@@ -334,12 +355,20 @@ async function entrar(req, res) {
       console.error('[oauth]', e.message);
       return paginaIngreso(res, { ...ctx, email, error: 'No pudimos verificar el ingreso. Probá de nuevo en un rato.' });
     }
-    // Cada recurso con su usuario: el panel con el de una persona, los bots con el usuario bot.
-    if (datos.rs === 'bots' && user.role !== ROL_BOT) {
-      return paginaIngreso(res, { ...ctx, email, error: 'Este conector es el de los bots: entrá con el usuario bot del cliente (lo crea Biguá en Administración → Tokens de Grok Bot).' });
+    // Los bots los conecta Biguá (eligiendo el cliente) o el usuario bot del cliente; el panel, una
+    // persona con su usuario.
+    if (datos.rs === 'bots' && user.role === 'client_admin') {
+      return paginaIngreso(res, { ...ctx, email, error: 'Los bots de Grok los conecta Biguá: entrá con un usuario de Biguá.' });
     }
     if (datos.rs === 'panel' && user.role === ROL_BOT) {
       return paginaIngreso(res, { ...ctx, email, error: 'Este usuario es de los bots de Grok: no entra al panel. Para el panel, entrá con tu usuario.' });
+    }
+    if (user.role === 'bigua_admin' && datos.rs !== 'panel') {
+      const { rows: clientes } = await q(
+        `select c.id, c.name from mailgw.client c join sdr.cliente_config cc on cc.client_id = c.id order by c.name`);
+      const login = firmar({ t: 'login', uid: user.id, pv: user.pv, ph, exp: ahora() + VIDA_LOGIN_S });
+      log('ingreso', { cliente: datos.n, rol: user.role, bots: true });
+      return paginaElegirCliente(res, { ...ctx, login, clientes, conPanel: datos.rs !== 'bots' });
     }
     const alcance = user.role === 'bigua_admin'
       ? 'todos los clientes'
@@ -353,22 +382,47 @@ async function entrar(req, res) {
     const l = verificar(f.get('login') ?? '', 'login');
     if (!l || l.ph !== ph) return paginaIngreso(res, { ...ctx, error: 'Pasaron más de 10 minutos. Ingresá de nuevo.' });
     const code = crypto.randomBytes(32).toString('base64url');
+    const destino = String(f.get('destino') ?? '').trim();
     // El ingreso vale para la contraseña con la que se hizo: después de un reset hay que volver a
     // ingresar. El registro del usuario queda tomado hasta que el código está guardado, así un reset
     // que corre a la vez espera y después lo invalida.
     const r = await transaccion(async (c) => {
-      const { rows } = await c.query(`select active, password_hash from mailgw.admin_user where id = $1 for share`, [l.uid]);
+      const { rows } = await c.query(`select active, password_hash, role from mailgw.admin_user where id = $1 for share`, [l.uid]);
       if (!rows[0]?.active) return 'inactivo';
       if (!l.pv || versionClave(rows[0].password_hash) !== l.pv) return 'clave';
+      let userId = l.uid;
+      // Un operador de Biguá que eligió un cliente: el código sale a nombre del usuario bot de ese
+      // cliente (el que ya tiene, o uno nuevo sin contraseña).
+      if (rows[0].role === 'bigua_admin' && (destino ? destino !== 'panel' : datos.rs === 'bots')) {
+        if (!destino) return 'sin_destino';
+        const k = (await c.query(
+          `select c.id, c.name from mailgw.client c join sdr.cliente_config cc on cc.client_id = c.id where c.id = $1`, [destino])).rows[0];
+        if (!k) return 'sin_cliente';
+        userId = (await c.query(
+          `select id from mailgw.admin_user where client_id = $1 and role = 'bot' and active order by created_at limit 1`, [k.id])).rows[0]?.id;
+        if (!userId) {
+          userId = (await c.query(
+            `insert into mailgw.admin_user (email, name, role, client_id, created_by) values ($1, $2, 'bot', $3, $4)
+             on conflict (email) do nothing returning id`,
+            [`bots+${k.id}@sdrbot.bigua.lat`, `Bots de ${k.name}`, k.id, l.uid])).rows[0]?.id;
+          if (!userId) return 'sin_cliente'; // ese email existe y está desactivado: lo reactiva Biguá en el panel
+        }
+        await c.query(
+          `insert into mailgw.audit_log (client_id, actor_user_id, op, ok, detail) values ($1, $2, 'admin.bots.conectar', true, $3)`,
+          [k.id, l.uid, JSON.stringify({ cliente_oauth: datos.n })]);
+      }
       await c.query(
         `insert into mailgw.oauth_code (code_hash, client_id, cliente_nombre, user_id, redirect_uri, code_challenge, expires_at)
          values ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7))`,
-        [sha256(code), datos.cid, datos.n, l.uid, datos.ru, datos.cc, VIDA_CODIGO_S]);
+        [sha256(code), datos.cid, datos.n, userId, datos.ru, datos.cc, VIDA_CODIGO_S]);
       return 'ok';
     });
     if (r === 'inactivo') return paginaIngreso(res, { ...ctx, error: 'El usuario ya no está activo.' });
     if (r === 'clave') return paginaIngreso(res, { ...ctx, error: 'La contraseña cambió desde que ingresaste. Ingresá de nuevo.' });
-    log('autorizado', { cliente: datos.n });
+    if (r === 'sin_cliente' || r === 'sin_destino') {
+      return paginaIngreso(res, { ...ctx, error: r === 'sin_destino' ? 'Elegí de qué cliente son los bots.' : 'Ese cliente no tiene el SDR activado, o su usuario bot está desactivado.' });
+    }
+    log('autorizado', { cliente: datos.n, bots: destino && destino !== 'panel' ? destino : undefined });
     return redirigir(res, datos.ru, { code, state: datos.st, iss });
   }
 

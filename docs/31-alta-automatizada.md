@@ -35,8 +35,12 @@ alta de buzones en Infraforge y la importación del CSV (`30` §7).
 ### 3.1 Los bots se conectan con OAuth, no con un token pegado
 
 **Construida el 30/11/2026 (A1, migración `026`).** Lo que quedó: el rol `bot` en
-`mailgw.admin_user`; el usuario bot lo crea Biguá en Administración → Tokens de Grok Bot y lo activa
-con el enlace de siempre; no entra al panel (ni a la web ni a `/mcp/panel`). El servidor OAuth es el
+`mailgw.admin_user`, que no entra al panel (ni a la web ni a `/mcp/panel`). **En Grok, «Conectar»
+y un operador de Biguá entra con su usuario y elige el cliente**: el código sale a nombre del usuario
+bot de ese cliente, que el gateway crea solo la primera vez (`bots+<cliente>@sdrbot.bigua.lat`, sin
+contraseña), y queda en la auditoría quién lo conectó (`admin.bots.conectar`). También se puede crear
+un usuario bot con contraseña y entrar con él. Desactivar el usuario bot (Administración → Tokens de
+Grok Bot) desconecta a los bots. El servidor OAuth es el
 del panel y emite según el rol de quien entra: el usuario bot recibe un token `mgb_` que sólo sirve en
 `/mcp`, con `read`, `draft`, `send` y `sdr`; una persona, uno `mgp_` que sólo sirve en `/mcp/panel`.
 Si el cliente manda `resource` (RFC 8707), la página no deja entrar al recurso equivocado. El 401 de
