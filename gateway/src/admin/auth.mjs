@@ -132,8 +132,13 @@ export async function verificarCredenciales(email, password) {
   return { id: u.id, email: u.email, name: u.name, role: u.role, client_id: u.client_id, pv: versionClave(u.password_hash) };
 }
 
+// Un usuario bot (docs/31 §3.1) es de los bots de Grok: entra sólo al MCP de los bots, por OAuth.
+export const ROL_BOT = 'bot';
+export const noEntraAlPanel = () => authError('Este usuario es de los bots de Grok: no entra al panel. Se usa para conectar el MCP de los bots.');
+
 export async function login(email, password, meta) {
   const u = await verificarCredenciales(email, password);
+  if (u.role === ROL_BOT) throw noEntraAlPanel();
   const token = randomToken();
   await q(`insert into mailgw.admin_session (token_hash, user_id, expires_at, ip, user_agent)
            values ($1, $2, now() + make_interval(hours => $3), $4, $5)`,
@@ -172,7 +177,7 @@ export async function sessionUser(token) {
   const { rows } = await q(
     `update mailgw.admin_session s set last_seen_at = now()
        from mailgw.admin_user u
-      where s.token_hash = $1 and u.id = s.user_id and u.active
+      where s.token_hash = $1 and u.id = s.user_id and u.active and u.role <> 'bot'
         and s.expires_at > now() and s.last_seen_at > now() - make_interval(mins => $2)
       returning u.id, u.email, u.name, u.role, u.client_id`, [sha256(token), IDLE_MINUTES]);
   return rows[0] ?? null;

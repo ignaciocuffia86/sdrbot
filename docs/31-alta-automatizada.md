@@ -34,6 +34,16 @@ alta de buzones en Infraforge y la importación del CSV (`30` §7).
 
 ### 3.1 Los bots se conectan con OAuth, no con un token pegado
 
+**Construida el 30/11/2026 (A1, migración `026`).** Lo que quedó: el rol `bot` en
+`mailgw.admin_user`; el usuario bot lo crea Biguá en Administración → Tokens de Grok Bot y lo activa
+con el enlace de siempre; no entra al panel (ni a la web ni a `/mcp/panel`). El servidor OAuth es el
+del panel y emite según el rol de quien entra: el usuario bot recibe un token `mgb_` que sólo sirve en
+`/mcp`, con `read`, `draft`, `send` y `sdr`; una persona, uno `mgp_` que sólo sirve en `/mcp/panel`.
+Si el cliente manda `resource` (RFC 8707), la página no deja entrar al recurso equivocado. El 401 de
+`/mcp` anuncia `/.well-known/oauth-protected-resource/mcp`. El paso «Acceso de los bots al gateway»
+del alta queda hecho con una conexión viva del usuario bot o con un token. El token `mgw_` sigue
+andando igual. Queda por verificar lo de abajo: que Grok renueve solo en las routines.
+
 - `/mcp` (el MCP de los bots) acepta, además del token actual, el mismo OAuth que ya tiene el MCP
   del panel (`/mcp/panel`, `src/panel/oauth.mjs`).
 - El alta crea un **usuario bot** del cliente (rol nuevo `bot`, sin acceso al panel) con los

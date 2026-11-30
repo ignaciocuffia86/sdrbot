@@ -80,6 +80,11 @@ la persona**: en ASCI pone su email y recibe un código; acá usa su usuario y c
 
 ### 3.2 Metadata y 401
 
+> Desde la migración `026` (`31` §3.1) el mismo servidor sirve también a los bots: el recurso `/mcp`
+> (`/.well-known/oauth-protected-resource/mcp`, `scopes_supported: ["bot"]`) se conecta con el
+> usuario bot del cliente, que recibe un token `mgb_` que sólo sirve en `/mcp`. Lo de abajo es el
+> recurso del panel, que sigue igual.
+
 - **El 401** de `/mcp/panel` lleva
   `WWW-Authenticate: Bearer realm="sdrbot-panel", resource_metadata="https://sdrbot.bigua.lat/.well-known/oauth-protected-resource/mcp/panel"`.
   El origen sale de `OAUTH_ISSUER` o del pedido (`x-forwarded-proto` + `host`), para que ande en

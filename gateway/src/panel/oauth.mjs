@@ -1,7 +1,10 @@
-// Servidor de autorización OAuth del MCP del panel (docs/24 §3). La persona conecta Claude con su
-// usuario y su contraseña del panel; el token que sale de acá sólo sirve en /mcp/panel.
+// Servidor de autorización OAuth del MCP del panel (docs/24 §3) y del MCP de los bots (docs/31 §3.1).
+// Una persona conecta Claude con su usuario y su contraseña del panel: el token (mgp_) sirve sólo en
+// /mcp/panel. La cuenta de Grok de un cliente conecta sus bots con el usuario bot del cliente: el
+// token (mgb_) sirve sólo en /mcp. Qué token sale lo decide el rol del usuario que entra.
 //
-//   GET  /.well-known/oauth-protected-resource[/mcp/panel]   metadata del recurso (RFC 9728)
+//   GET  /.well-known/oauth-protected-resource[/mcp/panel]   metadata del recurso del panel (RFC 9728)
+//   GET  /.well-known/oauth-protected-resource/mcp           metadata del recurso de los bots
 //   GET  /.well-known/oauth-authorization-server             metadata del servidor (RFC 8414)
 //   POST /oauth/register     registro dinámico (RFC 7591), sin guardar nada
 //   GET  /oauth/authorize    valida el pedido y muestra la página de ingreso
@@ -24,6 +27,8 @@ import {
 } from './oauth_util.mjs';
 
 export const RUTA_MCP = '/mcp/panel';
+export const RUTA_MCP_BOTS = '/mcp';
+const ROL_BOT = 'bot';
 const VIDA_PEDIDO_S = 900;      // de abrir la página a autorizar
 const VIDA_LOGIN_S = 600;       // del ingreso a apretar «Autorizar»
 const VIDA_CODIGO_S = 300;
@@ -87,17 +92,29 @@ const leerJson = async (req) => {
 // ---------------------------------------------------------------- metadata
 
 // `resource` tiene que coincidir con la URL que cargó el usuario: los clientes piden la metadata
-// con el mismo sufijo. El recurso es /mcp/panel; el MCP de los bots (/mcp) no pasa por OAuth.
-export const urlMetadataRecurso = (req) => `${emisor(req)}/.well-known/oauth-protected-resource${RUTA_MCP}`;
+// con el mismo sufijo. Dos recursos: el panel (/mcp/panel) y los bots (/mcp).
+export const urlMetadataRecurso = (req, ruta = RUTA_MCP) => `${emisor(req)}/.well-known/oauth-protected-resource${ruta}`;
 
-function metadataRecurso(req) {
+function metadataRecurso(req, ruta = RUTA_MCP) {
   const base = emisor(req);
   return {
-    resource: `${base}${RUTA_MCP}`,
+    resource: `${base}${ruta}`,
     authorization_servers: [base],
     bearer_methods_supported: ['header'],
-    scopes_supported: ['panel'],
+    scopes_supported: [ruta === RUTA_MCP_BOTS ? 'bot' : 'panel'],
   };
+}
+
+// ¿A qué recurso apunta el pedido? Los clientes MCP mandan `resource` (RFC 8707). Sin él, decide el
+// rol de quien entra.
+function recursoPedido(valor) {
+  if (!valor) return null;
+  try {
+    const u = new URL(valor);
+    if (u.pathname.replace(/\/+$/, '') === RUTA_MCP_BOTS) return 'bots';
+    if (u.pathname.replace(/\/+$/, '') === RUTA_MCP) return 'panel';
+  } catch { /* un recurso que no es URL no cambia nada */ }
+  return null;
 }
 
 // Sin /.well-known/openid-configuration, a propósito: esto no es OpenID (en ASCI, publicarlo hizo
@@ -118,7 +135,7 @@ function metadataServidor(req) {
     token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
     revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
     authorization_response_iss_parameter_supported: true,
-    scopes_supported: ['panel', 'offline_access'],
+    scopes_supported: ['panel', 'bot', 'offline_access'],
   };
 }
 
@@ -215,6 +232,19 @@ ${cancelar}
 }
 
 function paginaConsentimiento(res, { pedido, login, cliente, ru, user, alcance }) {
+  if (user.role === ROL_BOT) {
+    return pagina(res, 200, 'Conectar los bots', `
+<p><b>${escapar(cliente)}</b> va a poder usar el SDR de <b>${escapar(alcance)}</b> como sus bots, con el usuario <b>${escapar(user.email)}</b>:</p>
+<ul class="suave"><li>leer y mandar correo por los buzones del cliente, dentro de sus topes;</li>
+<li>las reglas, el registro, los pedidos entre bots y pedir aprobaciones;</li><li>LinkedIn y WhatsApp por el gateway.</li></ul>
+<p class="suave">No entra al panel ni ve contraseñas. La conexión se ve y se desconecta en el panel, en «Conexiones». Vence si no se usa en 30 días.</p>
+<form method="post" action="/oauth/login">
+${oculto('pedido', pedido)}${oculto('login', login)}
+<button class="primario" name="paso" value="autorizar">Conectar</button>
+${cancelar}
+</form>
+<p class="suave">Después volvés a ${escapar(destinoDe(ru))}.</p>`);
+  }
   return pagina(res, 200, 'Autorizar la conexión', `
 <p><b>${escapar(cliente)}</b> va a poder ver y gestionar <b>${escapar(alcance)}</b> en nombre de <b>${escapar(user.email)}</b>:</p>
 <ul class="suave"><li>el resumen, la actividad y las campañas;</li><li>las aprobaciones que esperan;</li>
@@ -262,7 +292,8 @@ async function autorizar(req, res, p) {
   const challenge = p.get('code_challenge');
   if (!challenge || p.get('code_challenge_method') !== 'S256') return rechazar('invalid_request', 'PKCE con S256 es obligatorio.');
 
-  const pedido = firmar({ t: 'pedido', cid: clientId, n: cliente.n, ru, cc: challenge, st: state ?? null, exp: ahora() + VIDA_PEDIDO_S });
+  const pedido = firmar({ t: 'pedido', cid: clientId, n: cliente.n, ru, cc: challenge, st: state ?? null,
+    rs: recursoPedido(p.get('resource')), exp: ahora() + VIDA_PEDIDO_S });
   return paginaIngreso(res, { pedido, cliente: cliente.n, ru });
 }
 
@@ -303,6 +334,13 @@ async function entrar(req, res) {
       console.error('[oauth]', e.message);
       return paginaIngreso(res, { ...ctx, email, error: 'No pudimos verificar el ingreso. Probá de nuevo en un rato.' });
     }
+    // Cada recurso con su usuario: el panel con el de una persona, los bots con el usuario bot.
+    if (datos.rs === 'bots' && user.role !== ROL_BOT) {
+      return paginaIngreso(res, { ...ctx, email, error: 'Este conector es el de los bots: entrá con el usuario bot del cliente (lo crea Biguá en Administración → Tokens de Grok Bot).' });
+    }
+    if (datos.rs === 'panel' && user.role === ROL_BOT) {
+      return paginaIngreso(res, { ...ctx, email, error: 'Este usuario es de los bots de Grok: no entra al panel. Para el panel, entrá con tu usuario.' });
+    }
     const alcance = user.role === 'bigua_admin'
       ? 'todos los clientes'
       : (await q(`select name from mailgw.client where id = $1`, [user.client_id])).rows[0]?.name ?? user.client_id;
@@ -341,8 +379,11 @@ async function entrar(req, res) {
 
 const nuevo = (prefijo) => { const token = prefijo + crypto.randomBytes(32).toString('base64url'); return { token, hash: sha256(token) }; };
 
-async function emitir(c, { familia, clientId, nombre, userId }) {
-  const acceso = nuevo('mgp_');
+async function emitir(c, { familia, clientId, nombre, userId, rol }) {
+  // El usuario bot recibe un token de los bots (mgb_), que sólo sirve en /mcp; los demás, uno del
+  // panel (mgp_), que sólo sirve en /mcp/panel.
+  const bot = rol === ROL_BOT;
+  const acceso = nuevo(bot ? 'mgb_' : 'mgp_');
   const renovacion = nuevo('mgr_');
   await c.query(
     `insert into mailgw.oauth_token (token_hash, tipo, familia, client_id, cliente_nombre, user_id, expires_at)
@@ -351,7 +392,7 @@ async function emitir(c, { familia, clientId, nombre, userId }) {
     [acceso.hash, renovacion.hash, familia, clientId, nombre, userId, VIDA_ACCESO_S, VIDA_RENOVACION_S]);
   return {
     access_token: acceso.token, token_type: 'Bearer', expires_in: VIDA_ACCESO_S,
-    refresh_token: renovacion.token, scope: 'panel',
+    refresh_token: renovacion.token, scope: bot ? 'bot' : 'panel',
   };
 }
 
@@ -414,12 +455,12 @@ async function canjear(req, res) {
           `update mailgw.oauth_code o set used_at = now()
              from mailgw.admin_user u
             where o.code_hash = $1 and o.used_at is null and o.expires_at > now() and u.id = o.user_id and u.active
-            returning o.*`, [sha256(code)]);
+            returning o.*, u.role`, [sha256(code)]);
         const k = rows[0];
         const ru = f.get('redirect_uri');
         // El redirect_uri se compara si viene: OAuth 2.1 lo sacó del canje.
         if (!k || k.client_id !== cl.clientId || (ru != null && ru !== k.redirect_uri) || !pkceCoincide(verifier, k.code_challenge)) return null;
-        return emitir(c, { familia: crypto.randomUUID(), clientId: k.client_id, nombre: k.cliente_nombre, userId: k.user_id });
+        return emitir(c, { familia: crypto.randomUUID(), clientId: k.client_id, nombre: k.cliente_nombre, userId: k.user_id, rol: k.role });
       });
       if (!r) return invalido('El código no es válido, ya se usó o venció.');
       log('token', { grant, cliente: cl.nombre ?? cl.clientId.slice(0, 80) });
@@ -433,7 +474,7 @@ async function canjear(req, res) {
       // que otra renovación de la misma conexión.
       await tomarUsuario(c, `select user_id from mailgw.oauth_token where token_hash = $1 and tipo = 'renovacion'`, [sha256(rt)], 'no key update');
       const { rows } = await c.query(
-        `select t.*, u.active from mailgw.oauth_token t join mailgw.admin_user u on u.id = t.user_id
+        `select t.*, u.active, u.role from mailgw.oauth_token t join mailgw.admin_user u on u.id = t.user_id
           where t.token_hash = $1 and t.tipo = 'renovacion' for update of t`, [sha256(rt)]);
       const t = rows[0];
       if (!t || t.client_id !== cl.clientId) return { error: 'El token de renovación no es válido.' };
@@ -449,7 +490,7 @@ async function canjear(req, res) {
       await c.query(`update mailgw.oauth_token set used_at = now() where id = $1`, [t.id]);
       // Los accesos anteriores de la conexión dejan de servir: vale sólo el último par.
       await c.query(`update mailgw.oauth_token set revoked_at = now() where familia = $1 and tipo = 'acceso' and revoked_at is null`, [t.familia]);
-      return { ok: await emitir(c, { familia: t.familia, clientId: t.client_id, nombre: t.cliente_nombre, userId: t.user_id }) };
+      return { ok: await emitir(c, { familia: t.familia, clientId: t.client_id, nombre: t.cliente_nombre, userId: t.user_id, rol: t.role }) };
     });
     if (r.error) return invalido(r.error);
     log('token', { grant, cliente: cl.nombre ?? cl.clientId.slice(0, 80) });
@@ -490,11 +531,28 @@ export async function usuarioDeToken(token) {
     `update mailgw.oauth_token t set last_used_at = now()
        from mailgw.admin_user u
       where t.token_hash = $1 and t.tipo = 'acceso' and t.revoked_at is null and t.expires_at > now()
-        and u.id = t.user_id and u.active
+        and u.id = t.user_id and u.active and u.role <> 'bot'
       returning u.id, u.email, u.name, u.role, u.client_id, t.familia, t.cliente_nombre`, [sha256(token)]);
   if (!rows.length) return null;
   const { familia, cliente_nombre: clienteOauth, ...user } = rows[0];
   return { user, familia, clienteOauth };
+}
+
+// ---------------------------------------------------------------- el token en /mcp (los bots)
+
+// Los permisos de un usuario bot: los del token mgw_ que reemplaza (docs/15 §7), sin manage.
+export const PERMISOS_BOT = ['read', 'draft', 'send', 'sdr'];
+
+// El usuario bot de un token de acceso de los bots vigente, o null.
+export async function usuarioBotDeToken(token) {
+  if (!token || !token.startsWith('mgb_') || token.length > 200) return null;
+  const { rows } = await q(
+    `update mailgw.oauth_token t set last_used_at = now()
+       from mailgw.admin_user u
+      where t.token_hash = $1 and t.tipo = 'acceso' and t.revoked_at is null and t.expires_at > now()
+        and u.id = t.user_id and u.active and u.role = 'bot' and u.client_id is not null
+      returning u.id, u.email, u.client_id, t.familia, t.cliente_nombre`, [sha256(token)]);
+  return rows[0] ?? null;
 }
 
 // ---------------------------------------------------------------- despacho
@@ -503,6 +561,7 @@ export async function usuarioDeToken(token) {
 export async function handleOauth(req, res, path) {
   const rutas = {
     [`/.well-known/oauth-protected-resource${RUTA_MCP}`]: 'prm',
+    [`/.well-known/oauth-protected-resource${RUTA_MCP_BOTS}`]: 'prm-bots',
     '/.well-known/oauth-protected-resource': 'prm',
     '/.well-known/oauth-authorization-server': 'as',
     '/oauth/register': 'register',
@@ -542,6 +601,7 @@ export async function handleOauth(req, res, path) {
 
   const params = new URL(req.url ?? '/', 'http://local').searchParams;
   if (que === 'prm') json(res, 200, metadataRecurso(req));
+  else if (que === 'prm-bots') json(res, 200, metadataRecurso(req, RUTA_MCP_BOTS));
   else if (que === 'as') json(res, 200, metadataServidor(req));
   else if (que === 'register') await registrar(req, res);
   else if (que === 'authorize') await autorizar(req, res, params);

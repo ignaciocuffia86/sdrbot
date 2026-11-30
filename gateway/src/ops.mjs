@@ -431,7 +431,7 @@ export async function runOp(ctx, o, rawArgs) {
     const result = await o.handler(ctx, args);
     await store.audit({
       clientId: ctx.clientId, tokenId: ctx.tokenId, accountId: ctx.accountId, op: o.op, ok: true,
-      detail: { mailbox: args.mailbox ?? null, ms: Date.now() - started, ...(o.summary ? o.summary(result) : {}) },
+      detail: { mailbox: args.mailbox ?? null, ms: Date.now() - started, ...(ctx.oauth ? { via: ctx.tokenName } : {}), ...(o.summary ? o.summary(result) : {}) },
     });
     return result;
   } catch (e) {
@@ -439,7 +439,7 @@ export async function runOp(ctx, o, rawArgs) {
     if (!(e instanceof GatewayError)) console.error('[mailgw]', o.op, e);
     await store.audit({
       clientId: ctx.clientId, tokenId: ctx.tokenId, accountId: ctx.accountId, op: o.op, ok: false,
-      errorCode: err.code, detail: { mailbox: args.mailbox ?? null, ms: Date.now() - started },
+      errorCode: err.code, detail: { mailbox: args.mailbox ?? null, ms: Date.now() - started, ...(ctx.oauth ? { via: ctx.tokenName } : {}) },
     });
     throw err;
   }
