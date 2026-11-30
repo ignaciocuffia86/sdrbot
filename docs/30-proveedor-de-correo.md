@@ -1,6 +1,6 @@
 # Proveedor de los buzones de prospección
 
-Estado: **decidido el 26/11/2026; falta construir la credencial de Microsoft 365 en el gateway
+Estado: **decidido el 26/11/2026; piloto con Infraforge en marcha (§7); falta construir la credencial de Microsoft 365 en el gateway
 (§5).** Los precios y las condiciones de los proveedores salen de sus sitios de ayuda y de
 reseñas de terceros, que no siempre coinciden: están marcados **(verificar)** y hay que
 confirmarlos antes de contratar.
@@ -135,6 +135,23 @@ se pagan desde el primer día, sin prueba gratis.
 - Tope de 25 a 35 envíos por día por buzón después del calentamiento.
 - Costo aproximado: USD 20 a 25 por mes de licencias, unos USD 25 por año de dominios, más la red
   de calentamiento **(verificar)**.
+
+## 7. Piloto con Infraforge
+
+Dado de alta el 30/11/2026: **un dominio y 10 buzones en Infraforge**, calentándose con
+**Mailivery**.
+
+- **Conexión:** cada buzón se carga en el panel (Canales → Correo) como un buzón IMAP genérico,
+  con los servidores y puertos que da Infraforge. La contraseña se carga en el panel, nunca por el
+  chat. `buzon_probar` y la pestaña «Dominios» confirman la conexión, SPF, DKIM y DMARC.
+- **Los mails del calentamiento no entran a la memoria del correo:** el gateway sólo guarda lo
+  que se ata a un envío suyo, a un prospecto o a una cuenta en curso, o un pedido de baja
+  (`gateway/src/sdr/correo.mjs`). Mailivery puede seguir activo durante la campaña.
+- **El gateway no conoce lo que manda Mailivery.** El cupo del buzón cuenta sólo lo de la
+  campaña: se fija sumando los dos, arrancando en 10 por día por buzón y subiendo por semana si
+  los rebotes y las quejas están bien, sin pasar de unos 40 por día entre los dos.
+- **10 buzones en un dominio es más de lo recomendado** (2 o 3, §6): si el dominio se quema,
+  caen los 10. Sumar 2 o 3 dominios y repartir los buzones antes de terminar el calentamiento.
 
 ## Fuentes
 
