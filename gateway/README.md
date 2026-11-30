@@ -230,7 +230,7 @@ Desde Claude se gestiona además lo mismo que en el panel (`docs/24` §4.2): cam
 
 Desde la etapa M2, el cliente también aprueba sus mensajes (pestaña **Aprobaciones** del panel y `aprobacion_decidir` en Claude), según lo que Biguá elija por cliente en Administración → Configuración del SDR → «Quién aprueba los mensajes»: Biguá, el cliente o Biguá (vale la primera decisión), o sólo el cliente.
 
-El OAuth está en `src/panel/oauth.mjs` (metadata en `/.well-known/oauth-*`, y `/oauth/register`, `authorize`, `login`, `token` y `revoke`) y el MCP en `src/panel/mcp.mjs`. Necesita `OAUTH_FIRMA` en Vercel (`openssl rand -base64 32`); `OAUTH_ISSUER`, `OAUTH_REDIRECTS` y `OAUTH_CIMD_HOSTS` son opcionales.
+El OAuth está en `src/panel/oauth.mjs` (metadata en `/.well-known/oauth-*`, y `/oauth/register`, `authorize`, `login`, `token` y `revoke`) y el MCP en `src/panel/mcp.mjs`. El mismo OAuth conecta a los bots de Grok con `/mcp` (migración `026`, `docs/31` §3.1): el usuario bot del cliente (rol `bot`, se crea en Administración → Tokens de Grok Bot, no entra al panel) recibe un token `mgb_` que sólo sirve en `/mcp`, con `read`, `draft`, `send` y `sdr`; el 401 de `/mcp` anuncia `/.well-known/oauth-protected-resource/mcp`. El token `mgw_` sigue andando. Necesita `OAUTH_FIRMA` en Vercel (`openssl rand -base64 32`); `OAUTH_ISSUER`, `OAUTH_REDIRECTS` y `OAUTH_CIMD_HOSTS` son opcionales.
 
 ## Núcleo SDR (etapas 1 a 3 de `docs/09`)
 
@@ -295,7 +295,7 @@ node bin/admin.mjs playbooks-sql --version 2026.11.05-1 --canal canario > pub.sq
 node bin/admin.mjs sdr-config bairesqa < bairesqa.json                          # ajustes, bots activos, calibración
 ```
 
-Publicado en producción (30/11): `2026.11.30-1` en estable y en canario (campañas con voz propia: tono, casos, objeciones, exclusiones y derivación por campaña, y el pie CAN-SPAM; perfiles de LinkedIn por campaña e invitación sin nota, `docs/32` §6.4). Migraciones aplicadas y anotadas en `mailgw.migration`: todas las del repo, de la `001` a la `025` (con dos `015` y dos `019`). Si el SQL de `playbooks-sql` es demasiado grande para el MCP de Supabase, se puede publicar copiando de la versión anterior las secciones que no cambiaron (comparadas por `md5`) y mandando completas sólo las que cambiaron; después se comparan los `md5` de todas las secciones publicadas contra `playbooks/`. La guía de alta de un cliente y las pruebas en Grok están en `docs/13-etapa-1-y-pruebas.md`; lo de la etapa 2, en `docs/14-etapa-2-memoria-del-correo.md`.
+Publicado en producción (30/11): `2026.11.30-1` en estable y en canario (campañas con voz propia: tono, casos, objeciones, exclusiones y derivación por campaña, y el pie CAN-SPAM; perfiles de LinkedIn por campaña e invitación sin nota, `docs/32` §6.4). Migraciones aplicadas y anotadas en `mailgw.migration`: de la `001` a la `025` (con dos `015` y dos `019`). Si el SQL de `playbooks-sql` es demasiado grande para el MCP de Supabase, se puede publicar copiando de la versión anterior las secciones que no cambiaron (comparadas por `md5`) y mandando completas sólo las que cambiaron; después se comparan los `md5` de todas las secciones publicadas contra `playbooks/`. La guía de alta de un cliente y las pruebas en Grok están en `docs/13-etapa-1-y-pruebas.md`; lo de la etapa 2, en `docs/14-etapa-2-memoria-del-correo.md`.
 
 ## Envíos cortados
 

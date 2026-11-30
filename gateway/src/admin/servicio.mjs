@@ -87,6 +87,11 @@ const V = {
   user: validator({ type: 'object', required: ['email', 'name'], additionalProperties: false,
     properties: { email: { type: 'string', maxLength: 254, pattern: '^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$' },
       name: { type: 'string', minLength: 1, maxLength: 120 } } }),
+  // Un usuario de un cliente: una persona, o el usuario bot con el que se conectan sus bots de Grok
+  // por OAuth (docs/31 §3.1).
+  userCliente: validator({ type: 'object', required: ['email', 'name'], additionalProperties: false,
+    properties: { email: { type: 'string', maxLength: 254, pattern: '^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$' },
+      name: { type: 'string', minLength: 1, maxLength: 120 }, bot: { type: 'boolean' } } }),
   mailboxCreate: validator({ type: 'object', additionalProperties: false,
     required: ['email', 'password', 'imap_host', 'imap_port', 'imap_security', 'smtp_host', 'smtp_port', 'smtp_security'],
     properties: {
@@ -515,13 +520,13 @@ export const buzonEliminar = async ({ user, params }) => {
 
 export const usuarioClienteCrear = async ({ user, params, body }) => {
   requireBigua(user);
-  const b = V.user(body);
+  const b = V.userCliente(body);
   const exists = await asOwner((c) => c.query(`select 1 from mailgw.client where id = $1`, [params.client]));
   if (!exists.rowCount) throw notFound('No existe ese cliente.');
   const { user: created, setupToken } = await createUser({
-    email: b.email, name: b.name, role: 'client_admin', clientId: params.client, createdBy: user.id,
+    email: b.email, name: b.name, role: b.bot ? 'bot' : 'client_admin', clientId: params.client, createdBy: user.id,
   }).catch((e) => { throw /unique/.test(e.message) ? new GatewayError('conflict', 'Ya existe un usuario con ese email.', 409) : e; });
-  await asOwner((c) => audit(c, user, params.client, 'admin.user.create', { email: created.email }));
+  await asOwner((c) => audit(c, user, params.client, b.bot ? 'admin.user.bot' : 'admin.user.create', { email: created.email }));
   return { user: created, setup_token: setupToken };
 };
 
@@ -1046,7 +1051,7 @@ const OPS_PANEL = {
   'admin.sdr.config': 'configuración del SDR', 'admin.sdr.no_contactar': 'alta en no contactar',
   'admin.sdr.no_contactar.quitar': 'baja de no contactar', 'admin.sdr.whatsapp': 'reglas de WhatsApp',
   'admin.sdr.whatsapp.reanudar': 'WhatsApp reanudado', 'admin.domain.check': 'dominio verificado',
-  'admin.sdr.dripify': 'cuenta de Dripify', 'admin.sdr.despertador': 'despertador', 'admin.user.create': 'alta de usuario',
+  'admin.sdr.dripify': 'cuenta de Dripify', 'admin.sdr.despertador': 'despertador', 'admin.user.create': 'alta de usuario', 'admin.user.bot': 'alta del usuario bot',
   'admin.sdr.aprobacion': 'aprobación decidida en el panel',
   'admin.sdr.crm': 'conexión con el CRM', 'admin.sdr.crm.cargar': 'carga en el CRM pedida', 'admin.sdr.crm.reintentar': 'carga en el CRM reintentada',
   'admin.token.create': 'token generado', 'admin.token.revoke': 'token revocado',
@@ -1760,7 +1765,7 @@ export const PASOS_ALTA = [
   { etapa: 'Canales', clave: 'whatsapp', titulo: 'WhatsApp' },
   { etapa: 'Canales', clave: 'crm', titulo: 'CRM · HubSpot o planilla' },
   { etapa: 'Bots', clave: 'asci', titulo: 'Usuario de ASCI', manual: true },
-  { etapa: 'Bots', clave: 'token', titulo: 'Token del gateway' },
+  { etapa: 'Bots', clave: 'token', titulo: 'Acceso de los bots al gateway' },
   { etapa: 'Bots', clave: 'grok', titulo: 'Cuenta de Grok Bot', manual: true },
   { etapa: 'Bots', clave: 'routines', titulo: 'Routines', manual: true },
   { etapa: 'Bots', clave: 'despertadores', titulo: 'Despertadores' },
@@ -1789,10 +1794,15 @@ async function datosDelAlta(c, user, clientId) {
   const cfg = sdr.activo ? sdr.ajustes : {};
   const buzones = (await c.query(`select email, status, last_ok_at from mailgw.account where client_id = $1`, [clientId])).rows;
   const dominios = (await c.query(`select domain, status from mailgw.domain_check where client_id = $1`, [clientId])).rows;
-  const usuarios = (await c.query(`select count(*)::int as n from mailgw.admin_user where client_id = $1`, [clientId])).rows[0].n;
+  const usuarios = (await c.query(`select count(*)::int as n from mailgw.admin_user where client_id = $1 and role <> 'bot'`, [clientId])).rows[0].n;
+  // Los bots llegan al gateway con un token mgw_ vigente con sdr, o conectados por OAuth con el
+  // usuario bot (una conexión viva: su renovación vigente y sin usar).
   const tokens = (await c.query(
-    `select count(*)::int as n from mailgw.token where client_id = $1 and revoked_at is null
-        and (expires_at is null or expires_at > now()) and 'sdr' = any(scopes)`, [clientId])).rows[0].n;
+    `select (select count(*) from mailgw.token where client_id = $1 and revoked_at is null
+              and (expires_at is null or expires_at > now()) and 'sdr' = any(scopes))
+          + (select count(distinct t.familia) from mailgw.oauth_token t join mailgw.admin_user u on u.id = t.user_id
+              where u.client_id = $1 and u.role = 'bot' and u.active and t.tipo = 'renovacion'
+                and t.revoked_at is null and t.used_at is null and t.expires_at > now()) as n`, [clientId])).rows[0].n;
   const crmCx = (await c.query(`select proveedor, estado, token_enc, planilla_id, planilla_verificada_at from sdr.crm_conexion where client_id = $1`, [clientId])).rows[0];
   const titulos = Object.fromEntries(sdr.campos.map((x) => [x.clave, x.titulo]));
   const faltanCampos = (claves) => claves.filter((k) => titulos[k] && vacio(cfg[k])).map((k) => titulos[k]);
@@ -1821,7 +1831,8 @@ async function datosDelAlta(c, user, clientId) {
     : { hecho: false, falta: crm.conectada(crmCx) ? `La conexión está ${crmCx.estado}.`
       : crmCx?.proveedor === 'sheets' && crmCx.planilla_id ? 'Falta verificar la planilla: la pestaña con el código que muestra el panel.'
         : 'Ni HubSpot ni una planilla de Google Sheets están conectados.' };
-  out.token = tokens ? { hecho: true } : { hecho: false, falta: 'No hay un token vigente con el permiso sdr.' };
+  out.token = Number(tokens) ? { hecho: true }
+    : { hecho: false, falta: 'Los bots no están conectados: ni con el usuario bot por OAuth («Conectar» en Grok) ni con un token vigente con el permiso sdr.' };
   const conAviso = (sdr.tecnico?.bots_activos ?? []).filter((b) => BOTS_CON_AVISO.includes(b));
   const sinDespertador = conAviso.filter((b) => !sdr.despertadores?.[b]);
   out.despertadores = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
@@ -1934,7 +1945,8 @@ export const ALTA_DESDE_CLAUDE = {
   whatsapp: { como: 'datos', con: 'whatsapp' },
   crm: { como: 'fuera', motivo: 'El token de HubSpot es un secreto, y la planilla se verifica en el panel: Canales → CRM.' },
   asci: { como: 'marcar' },
-  token: { como: 'fuera', motivo: 'El token mgw_ de los bots se ve una sola vez: se genera en Administración → Tokens.' },
+  token: { como: 'fuera', motivo: 'Los bots se conectan en Grok con «Conectar» y el usuario bot del cliente, que crea Biguá en ' +
+    'Administración → Tokens de Grok Bot (su enlace de activación es una credencial); o con un token mgw_, que se ve una sola vez.' },
   grok: { como: 'marcar' },
   routines: { como: 'marcar' },
   despertadores: { como: 'fuera', motivo: 'La clave del webhook de cada routine es un secreto: se carga en Administración.' },

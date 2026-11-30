@@ -2069,12 +2069,44 @@ function newUserDialog(title, path, reload) {
 
 function usersView(data, reload) {
   const add = h('button', { class: 'primary', onclick: () => newUserDialog(`Nuevo usuario de ${data.client.name}`, `/clients/${enc(data.client.id)}/users`, reload) }, 'Agregar usuario');
+  // El usuario bot (de los bots de Grok) está en Tokens de Grok Bot.
+  const personas = data.users.filter((u) => u.role !== 'bot');
   return h('div', {},
     h('div', { class: 'row spread' }, h('p', { class: 'muted small' },
       'Los usuarios de un cliente sólo ven y administran los buzones de ese cliente.'), add),
-    data.users.length
-      ? h('table', {}, h('thead', {}, h('tr', {}, ['Usuario', 'Estado', 'Último ingreso', ''].map((t) => h('th', {}, t)))), h('tbody', {}, userRows(data.users, reload)))
+    personas.length
+      ? h('table', {}, h('thead', {}, h('tr', {}, ['Usuario', 'Estado', 'Último ingreso', ''].map((t) => h('th', {}, t)))), h('tbody', {}, userRows(personas, reload)))
       : h('div', { class: 'card empty' }, 'Sin usuarios todavía.'));
+}
+
+// El usuario bot (docs/31 §3.1): con él la cuenta de Grok conecta sus bots al gateway por OAuth,
+// tocando «Conectar» en el conector https://sdrbot.bigua.lat/mcp, sin pegar un token.
+function botsOauthCard(data, reload) {
+  const cid = data.client.id;
+  const bots = data.users.filter((u) => u.role === 'bot');
+  const crear = h('button', { class: bots.length ? '' : 'primary', onclick: () => {
+    openDialog('Usuario bot para Grok', h('div', {},
+      h('p', { class: 'small muted' }, 'Es el usuario con el que la cuenta de Grok del cliente conecta sus bots. No entra al panel.'),
+      field('Nombre', h('input', { name: 'name', required: true, maxlength: 120, value: `Bots de ${data.client.name}` })),
+      field('Email', h('input', { name: 'email', type: 'email', required: true, placeholder: `bots+${cid}@bigua.lat` }),
+        'Uno que no use nadie más: sirve sólo para entrar al conectar.')), {
+      submitLabel: 'Crear',
+      submit: async (fd) => {
+        const r = await api('POST', `/clients/${enc(cid)}/users`, { name: fd.get('name').trim(), email: fd.get('email').trim(), bot: true });
+        reload();
+        setTimeout(() => showSecret(`Enlace de activación de ${r.user.email}`, activationLink(r.setup_token),
+          'Abrilo vos y elegí la contraseña. Después, en Grok, en el conector https://sdrbot.bigua.lat/mcp, tocá «Conectar» y entrá con este email y esa contraseña. Sirve 24 horas y una sola vez.'), 0);
+        return true;
+      },
+    });
+  } }, bots.length ? 'Otro usuario bot' : 'Crear usuario bot');
+  return h('div', { class: 'card' },
+    h('div', { class: 'row spread' }, h('h2', { class: 'first' }, 'Conectar los bots con OAuth'), crear),
+    h('p', { class: 'muted small' }, 'Recomendado. En la cuenta de Grok del cliente se agrega el conector https://sdrbot.bigua.lat/mcp, se toca «Conectar» ',
+      'y se entra con el usuario bot: no hay token que copiar ni que renovar cada 120 días. Las conexiones se ven y se desconectan en «Conexiones».'),
+    bots.length
+      ? h('table', {}, h('thead', {}, h('tr', {}, ['Usuario bot', 'Estado', 'Último ingreso', ''].map((t) => h('th', {}, t)))), h('tbody', {}, userRows(bots, reload)))
+      : h('p', { class: 'small muted' }, 'Todavía no tiene usuario bot.'));
 }
 
 // ----- tokens
@@ -2114,12 +2146,13 @@ function tokensView(data, reload) {
           submit: async () => { await api('POST', `/clients/${enc(cid)}/tokens/${enc(t.id)}/revoke`); reload(); return true; },
         }) }, 'Revocar')));
   });
-  return h('div', {},
+  return h('div', { class: 'stack' }, botsOauthCard(data, reload), h('div', {},
+    h('h2', {}, 'Tokens'),
     h('div', { class: 'row spread' }, h('p', { class: 'muted small' },
-      'El token es lo que usa la cuenta de Grok Bot del cliente para llegar a sus buzones. Sólo ve los buzones de este cliente.'), add),
+      'La otra forma: un token que se pega en la cabecera del conector (Authorization: Bearer). Sólo ve los buzones de este cliente.'), add),
     rows.length
       ? h('table', {}, h('thead', {}, h('tr', {}, ['Token', 'Permisos', 'Estado', 'Vigencia', ''].map((x) => h('th', {}, x)))), h('tbody', {}, rows))
-      : h('div', { class: 'card empty' }, 'Sin tokens todavía.'));
+      : h('div', { class: 'card empty' }, 'Sin tokens todavía.')));
 }
 
 // ----- dominios
@@ -2225,7 +2258,7 @@ async function domainsView(clientId, reload) {
 const OPS = {
   'admin.mailbox.create': 'alta de buzón', 'admin.mailbox.update': 'edición de buzón', 'admin.mailbox.password': 'cambio de contraseña',
   'admin.mailbox.check': 'prueba de conexión', 'admin.mailbox.pause': 'pausa', 'admin.mailbox.activate': 'reactivación',
-  'admin.mailbox.delete': 'baja de buzón', 'admin.client.create': 'alta del cliente', 'admin.user.create': 'alta de usuario',
+  'admin.mailbox.delete': 'baja de buzón', 'admin.client.create': 'alta del cliente', 'admin.user.create': 'alta de usuario', 'admin.user.bot': 'alta del usuario bot',
   'admin.token.create': 'token generado', 'admin.token.revoke': 'token revocado',
   'admin.domain.check': 'verificación de dominio', 'admin.domain.selectors': 'selectores DKIM',
   'admin.sdr.ajustes': 'cambio de ajustes del SDR', 'admin.sdr.campana.crear': 'campaña creada',
@@ -2403,7 +2436,7 @@ const GUIA_ALTA = {
   whatsapp: 'Sólo para seguir conversaciones con quien ya respondió: número, horario y tope del día.',
   crm: 'Dónde entran solos los positivos: en HubSpot (el token de la app privada, la propiedad de origen y el dueño) o, si no tiene CRM, en una planilla de Google Sheets (la URL, compartida como Editor con el mail de la cuenta de servicio y verificada con una pestaña que lleva el código del panel). Después, «Probar conexión» y la vista previa.',
   asci: 'El usuario de ASCI con el que el prospector busca cuentas y decisores.',
-  token: 'El token con el que la cuenta de Grok del cliente llega al gateway.',
+  token: 'Cómo llega la cuenta de Grok del cliente al gateway: el usuario bot por OAuth («Conectar» en Grok), o un token.',
   grok: 'La cuenta de Grok Bot del cliente: los bots, los conectores y la revisión automática.',
   routines: 'Las routines de los tres bots, creadas por el orquestador.',
   despertadores: 'La URL y la clave del webhook de cada routine con despertador, copiadas desde la app de Grok.',
@@ -2541,8 +2574,9 @@ async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
     case 'buzones': return h('section', { class: 'card' }, mailboxesView(data, reload));
     case 'dominios': return h('section', { class: 'card' }, await domainsView(clientId, reload));
     case 'token':
-      return h('section', { class: 'card' }, h('p', { class: 'small' }, 'Nombre «GrokBot <Cliente>», permisos read, draft, send y sdr (sin manage), 120 días. ',
-        'Se pega directo en el conector de Grok del paso «Cuenta de Grok Bot».'), tokensView(data, reload));
+      return h('section', { class: 'card' }, h('p', { class: 'small' }, 'Lo más simple: un usuario bot, y en Grok «Conectar» en el conector ',
+        'https://sdrbot.bigua.lat/mcp con ese usuario. Si no, un token «GrokBot <Cliente>» con read, draft, send y sdr (sin manage), 120 días, ',
+        'que se pega en la cabecera del conector.'), tokensView(data, reload));
     case 'linkedin': return sdr.activo ? dripifyPerfiles(clientId, sdr, reload) : faltaSdr(base);
     case 'whatsapp': {
       if (!sdr.activo) return faltaSdr(base);

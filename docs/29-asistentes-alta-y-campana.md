@@ -31,7 +31,7 @@ esté completa, el Resumen muestra «Alta: N de 14 pasos listos».
 | | WhatsApp | Está activado | Sí |
 | | CRM · HubSpot o planilla | La conexión está activa: HubSpot con token o una planilla de Google Sheets verificada (`23` §14) | Sí |
 | Bots | Usuario de ASCI | Se marca hecho (se hace fuera del panel) | |
-| | Token del gateway | Hay un token vigente con el permiso `sdr` | |
+| | Acceso de los bots al gateway | Los bots están conectados por OAuth con el usuario bot del cliente (`31` §3.1), o hay un token vigente con el permiso `sdr` | |
 | | Cuenta de Grok Bot | Se marca hecho (se hace fuera del panel) | |
 | | Routines | Se marca hecho (se hace fuera del panel) | |
 | | Despertadores | Están los de los bots activos que los usan | |
@@ -112,7 +112,7 @@ mismas operaciones; `alta_ver` muestra los 14 pasos como acá. Sólo para Biguá
 |---|---|
 | Con la ficha | Activar el SDR, Usuario del cliente, Quién es, A quién no escribirle nunca (con No contactar), WhatsApp (las reglas del turno). El tono, el idioma, los casos, las objeciones, las exclusiones y quién toma a los interesados van en la `campana` de la ficha |
 | Se marca listo a mano | Usuario de ASCI, Cuenta de Grok Bot, Routines |
-| No pasa por el chat | Buzones (contraseña; de a uno o con «Importar archivo», la exportación del proveedor en CSV o Excel), Dominios (después de los buzones; después se verifican con `dominio_verificar`), LinkedIn (API key), CRM (token o planilla), Token del gateway, Despertadores (clave del webhook) |
+| No pasa por el chat | Buzones (contraseña; de a uno o con «Importar archivo», la exportación del proveedor en CSV o Excel), Dominios (después de los buzones; después se verifican con `dominio_verificar`), LinkedIn (API key), CRM (token o planilla), Acceso de los bots (el enlace de activación del usuario bot, o el token), Despertadores (clave del webhook) |
 
 Cualquier paso se puede dejar «esperando una definición» o «no aplica», y cualquier campo de Empresa
 esperando, como acá. La primera campaña se crea en borrador; después se sigue con su asistente.

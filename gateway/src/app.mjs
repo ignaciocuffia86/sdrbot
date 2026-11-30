@@ -4,7 +4,7 @@
 //   GET  /health            sin token: vivo y versión
 //   GET  /v1/mailboxes      atajo de POST /v1/mailboxes
 //   POST /v1/<op>           una operación (ver src/ops.mjs), cuerpo JSON
-//   POST /mcp               MCP de los bots (streamable HTTP, sin sesión), con token mgw_
+//   POST /mcp               MCP de los bots (streamable HTTP, sin sesión), con token mgw_ o con OAuth del usuario bot
 //   POST /mcp/panel         MCP del panel, para personas, con token OAuth (src/panel/mcp.mjs)
 //   /.well-known/oauth-*, /oauth/*   el OAuth del MCP del panel (src/panel/oauth.mjs)
 //   POST /cron/correo       el reloj (pg_cron en Supabase): lee los buzones y despierta a seguimiento
@@ -19,7 +19,7 @@ import { limits, VERSION } from './config.mjs';
 import { opByName, runOp } from './ops.mjs';
 import { handleMcp } from './mcp.mjs';
 import { handleAdminApi } from './admin/api.mjs';
-import { handleOauth } from './panel/oauth.mjs';
+import { handleOauth, urlMetadataRecurso, RUTA_MCP_BOTS } from './panel/oauth.mjs';
 import { handleMcpPanel } from './panel/mcp.mjs';
 import { readFile } from 'node:fs/promises';
 import crypto from 'node:crypto';
@@ -149,7 +149,8 @@ export async function handle(req, res) {
       try {
         ctx = await authenticate(req);
       } catch (e) {
-        res.setHeader('WWW-Authenticate', 'Bearer realm="sdrbot-mail-gateway"');
+        // resource_metadata: con eso un cliente MCP (Grok, Claude) descubre el OAuth de los bots solo.
+        res.setHeader('WWW-Authenticate', `Bearer realm="sdrbot-mail-gateway", resource_metadata="${urlMetadataRecurso(req, RUTA_MCP_BOTS)}"`);
         return send(res, 401, { jsonrpc: '2.0', error: { code: -32001, message: e.message }, id: null });
       }
       const body = await readBody(req);
