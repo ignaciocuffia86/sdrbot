@@ -1773,9 +1773,12 @@ async function adminView({ clientId, data, base, reload }, sub) {
 
 function mailboxesView(data, reload) {
   const cid = data.client.id;
-  const add = h('button', { class: 'primary', onclick: () => mailboxDialog(cid, null, reload) }, 'Agregar buzón');
+  const add = h('div', { class: 'actions' },
+    h('button', { onclick: () => importarBuzonesDialog(cid, reload) }, 'Importar archivo'),
+    h('button', { class: 'primary', onclick: () => mailboxDialog(cid, null, reload) }, 'Agregar buzón'));
   if (!data.mailboxes.length) {
-    return h('div', {}, h('div', { class: 'card empty' }, h('p', {}, 'Este cliente todavía no tiene buzones.'), add));
+    return h('div', {}, h('div', { class: 'card empty' }, h('p', {}, 'Este cliente todavía no tiene buzones.'),
+      h('p', { class: 'small muted' }, 'Se cargan de a uno o todos juntos con el archivo que exporta el proveedor (Infraforge, Instantly, Mailivery).'), add));
   }
   const rows = data.mailboxes.map((m) => h('tr', {},
     h('td', {}, h('strong', {}, m.email), m.display_name ? h('div', { class: 'small muted' }, m.display_name) : null,
@@ -1867,6 +1870,80 @@ function mailboxDialog(clientId, m, reload) {
         await api('PATCH', `/clients/${enc(clientId)}/mailboxes/${enc(m.email)}`, payload);
         toast('Cambios guardados.');
       }
+      reload();
+      return true;
+    },
+  });
+}
+
+// Buzones desde la exportación del proveedor (Infraforge, Instantly, Mailivery, Smartlead): vista
+// previa sin contraseñas y, con el OK, se cargan los nuevos. Los que ya están no se tocan.
+const ESTADO_IMPORTACION = { nuevo: ['se carga', 'b-ok'], ya_existe: ['ya está: no se toca', 'b-mute'], error: ['no se carga', 'b-err'] };
+
+function importarBuzonesDialog(clientId, reload) {
+  let estado = null; // { archivo, nombre, previa }
+  const archivo = h('input', { type: 'file', accept: '.csv,.txt,.xlsx,text/csv' });
+  const tope = h('input', { name: 'daily_send_cap', type: 'number', min: 0, max: 1000, required: true, value: 10 });
+  const copia = h('input', { name: 'append_sent', type: 'checkbox', checked: true });
+  const vista = h('div', { class: 'stack' });
+  const errLocal = h('p', { class: 'err', role: 'alert' });
+  const opciones = () => ({ daily_send_cap: Number(tope.value), append_sent: copia.checked });
+
+  function pintar(p) {
+    const t = p.totales;
+    const filas = p.filas.map((f) => {
+      const [label, cls] = ESTADO_IMPORTACION[f.estado];
+      return h('tr', {},
+        h('td', { class: 'small' }, String(f.renglon)),
+        h('td', {}, h('strong', {}, f.email ?? '—'), f.display_name ? h('div', { class: 'small muted' }, f.display_name) : null),
+        h('td', { class: 'small' }, f.estado === 'error' ? '—' : [
+          h('div', {}, `IMAP ${f.imap_host}:${f.imap_port} (${f.imap_security})`),
+          h('div', {}, `SMTP ${f.smtp_host}:${f.smtp_port} (${f.smtp_security})`)]),
+        h('td', { class: 'small' }, h('span', { class: `badge ${cls}` }, label),
+          f.error ? h('div', { class: 'err' }, f.error) : null,
+          f.avisos?.length ? h('div', { class: 'muted' }, f.avisos.join('; ')) : null));
+    });
+    vista.replaceChildren(
+      h('p', {}, `${plural(t.filas, 'fila', 'filas')} en «${p.nombre}»: `,
+        h('strong', {}, plural(t.nuevos, 'buzón nuevo', 'buzones nuevos')),
+        t.ya_existen ? `, ${plural(t.ya_existen, 'ya cargado', 'ya cargados')}` : '',
+        t.errores ? `, ${plural(t.errores, 'con error', 'con errores')}` : '', '.'),
+      h('table', {}, h('thead', {}, h('tr', {}, ['Renglón', 'Buzón', 'Servidores', 'Qué pasa'].map((x) => h('th', {}, x)))),
+        h('tbody', {}, filas)));
+  }
+
+  async function previa() {
+    errLocal.textContent = '';
+    vista.replaceChildren(h('p', { class: 'muted small' }, 'Leyendo el archivo…'));
+    try {
+      estado.previa = await api('POST', `/clients/${enc(clientId)}/mailboxes/importar/previa`,
+        { archivo: estado.archivo, nombre: estado.nombre, ...opciones() });
+      pintar(estado.previa);
+    } catch (e) { estado.previa = null; vista.replaceChildren(); errLocal.textContent = e.message; }
+  }
+
+  archivo.addEventListener('change', async () => {
+    const f = archivo.files?.[0];
+    if (!f) return;
+    if (f.size > MAX_ARCHIVO) { errLocal.textContent = 'El archivo pasa los 3 MB.'; return; }
+    estado = { archivo: aBase64(await f.arrayBuffer()), nombre: f.name, previa: null };
+    await previa();
+  });
+
+  openDialog('Importar buzones', h('div', { class: 'stack' },
+    h('p', { class: 'muted' }, 'El archivo que exporta el proveedor de los buzones (Infraforge, Instantly, Mailivery, Smartlead), en CSV o Excel, con columnas como Email, First Name, Last Name, IMAP Username, IMAP Password, IMAP Host, IMAP Port, SMTP Host y SMTP Port. Los que ya están cargados no se tocan.'),
+    field('Archivo', archivo, 'Las contraseñas se cifran al cargar y no se vuelven a mostrar. Después de cargar, borrá el archivo de tu computadora.'),
+    h('div', { class: 'cols2' },
+      field('Tope de envíos por día', tope, 'Para todos los buzones del archivo. Bajo mientras se calientan; se cambia después en cada uno.'),
+      h('label', { class: 'check' }, copia, 'Guardar copia de lo enviado en la carpeta de enviados')),
+    errLocal, vista), {
+    submitLabel: 'Cargar buzones',
+    submit: async () => {
+      if (!estado?.previa) throw new Error('Elegí el archivo y revisá la vista previa.');
+      if (!estado.previa.totales.nuevos) throw new Error('No hay ningún buzón nuevo para cargar.');
+      const r = await api('POST', `/clients/${enc(clientId)}/mailboxes/importar`,
+        { archivo: estado.archivo, nombre: estado.nombre, huella: estado.previa.huella, ...opciones() });
+      toast(`${plural(r.creados.length, 'buzón cargado', 'buzones cargados')}. Probá la conexión de cada uno.`);
       reload();
       return true;
     },
@@ -2285,7 +2362,7 @@ const GUIA_ALTA = {
   usuario: 'Quién del cliente entra al panel. Recibe un enlace de un solo uso para elegir su contraseña.',
   empresa: 'Cómo se presenta la empresa y qué hace en general, su dirección postal si va a escribirle a EE.UU. (CAN-SPAM la pide al pie de cada mail), y la firma de los buzones que no tengan una propia. Cómo habla, los casos, las objeciones, a quién se evita y quién toma a los interesados se definen en cada campaña: una campaña en inglés y otra en español, o un responsable por vertical, no comparten nada de eso.',
   exclusiones: 'Las empresas o personas puntuales a las que no se les escribe nunca, desde ninguna campaña (clientes actuales, competidores, bajas), y si se escribe a mails deducidos. Los tipos de empresa y cargos a evitar van en cada campaña.',
-  buzones: 'Las casillas de los dominios secundarios, cada una a nombre de una persona real del equipo del cliente, con su firma. Se prueban acá mismo.',
+  buzones: 'Las casillas de los dominios secundarios, cada una a nombre de una persona real del equipo del cliente, con su firma. Se cargan de a una o todas juntas con «Importar archivo» (la exportación de Infraforge, Instantly o Mailivery), y se prueban acá mismo.',
   dominios: 'SPF, DKIM y DMARC de cada dominio de envío: deciden si los mails llegan a la bandeja. Si algo está mal, la ayuda dice qué registro cargar.',
   linkedin: 'Si se suma LinkedIn: la API key de Dripify del cliente, la prueba de conexión y la URL del webhook para su campaña.',
   whatsapp: 'Sólo para seguir conversaciones con quien ya respondió: número, horario y tope del día.',

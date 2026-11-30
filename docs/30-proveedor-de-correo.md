@@ -141,9 +141,12 @@ se pagan desde el primer día, sin prueba gratis.
 Dado de alta el 30/11/2026: **un dominio y 10 buzones en Infraforge**, calentándose con
 **Mailivery**.
 
-- **Conexión:** cada buzón se carga en el panel (Canales → Correo) como un buzón IMAP genérico,
-  con los servidores y puertos que da Infraforge. La contraseña se carga en el panel, nunca por el
-  chat. `buzon_probar` y la pestaña «Dominios» confirman la conexión, SPF, DKIM y DMARC.
+- **Conexión:** los buzones se cargan en el panel como buzones IMAP genéricos, todos juntos con
+  **Canales → Correo → Importar archivo**: se sube el CSV que exporta Infraforge (el mismo formato
+  de Instantly, Mailivery y Smartlead, o un Excel con esos encabezados), se ve una vista previa sin
+  contraseñas y se confirma. Los que ya están no se tocan; las filas con error se informan y no se
+  cargan. La importación no pasa por el MCP del panel (`SIN_MCP`): el archivo trae contraseñas.
+  `buzon_probar` y la pestaña «Dominios» confirman la conexión, SPF, DKIM y DMARC.
 - **Los mails del calentamiento no entran a la memoria del correo:** el gateway sólo guarda lo
   que se ata a un envío suyo, a un prospecto o a una cuenta en curso, o un pedido de baja
   (`gateway/src/sdr/correo.mjs`). Mailivery puede seguir activo durante la campaña.

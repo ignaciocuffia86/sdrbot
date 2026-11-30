@@ -30,6 +30,7 @@ import * as dripify from '../sdr/dripify.mjs';
 import * as crm from '../sdr/crm.mjs';
 import * as campanas from '../sdr/campanas.mjs';
 import * as carga from '../sdr/carga.mjs';
+import { leerBuzones } from './buzones_csv.mjs';
 import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.mjs';
 
 const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false });
@@ -95,6 +96,16 @@ const V = {
       timezone: { ...mailboxFields.timezone, default: 'America/Argentina/Buenos_Aires' },
       daily_send_cap: { ...mailboxFields.daily_send_cap, default: 40 },
       append_sent: { type: 'boolean', default: true },
+    } }),
+  // Buzones desde un archivo (Infraforge, Instantly…): el archivo en base64, como en las cargas.
+  buzonesImportar: validator({ type: 'object', required: ['archivo', 'nombre'], additionalProperties: false,
+    properties: {
+      archivo: { type: 'string', minLength: 1, maxLength: 4_200_000 },
+      nombre: { type: 'string', minLength: 1, maxLength: 300 },
+      daily_send_cap: { ...mailboxFields.daily_send_cap, default: 10 },
+      append_sent: { type: 'boolean', default: true },
+      timezone: { ...mailboxFields.timezone, default: 'America/Argentina/Buenos_Aires' },
+      huella: { type: 'string', maxLength: 64 },
     } }),
   mailboxUpdate: validator({ type: 'object', additionalProperties: false, minProperties: 1, properties: mailboxFields }),
   mailboxPassword: validator({ type: 'object', required: ['password'], additionalProperties: false,
@@ -346,6 +357,64 @@ export const buzonCrear = async ({ user, params, body }) => {
     if (!rows.length) throw new GatewayError('conflict', `Ya existe el buzón ${email} en este cliente.`, 409);
     await audit(c, user, params.client, 'admin.mailbox.create', { mailbox: email }, rows[0].id);
     return { mailbox: rows[0] };
+  });
+};
+
+// ----- buzones desde un archivo (docs/30 §7): la vista previa no devuelve contraseñas; la carga
+// crea los que no existen, con la misma validación y el mismo cifrado que el alta de uno.
+
+async function planImportacion(c, clientId, b) {
+  const exists = await c.query(`select 1 from mailgw.client where id = $1`, [clientId]);
+  if (!exists.rowCount) throw notFound('No existe ese cliente.');
+  checkTimezone(b.timezone);
+  const lectura = leerBuzones(Buffer.from(b.archivo, 'base64'));
+  const emails = lectura.filas.filter((f) => f.buzon).map((f) => f.buzon.email);
+  const ya = new Set((await c.query(`select email from mailgw.account where client_id = $1 and email = any($2)`,
+    [clientId, emails])).rows.map((r) => r.email));
+  const filas = lectura.filas.map((f) => {
+    if (f.error) return { renglon: f.renglon, email: f.email, estado: 'error', error: f.error };
+    const { password: _p, avisos, ...x } = f.buzon;
+    return { renglon: f.renglon, ...x, estado: ya.has(x.email) ? 'ya_existe' : 'nuevo', avisos };
+  });
+  const totales = { filas: filas.length, nuevos: 0, ya_existen: 0, errores: 0 };
+  for (const f of filas) totales[{ nuevo: 'nuevos', ya_existe: 'ya_existen', error: 'errores' }[f.estado]]++;
+  return { lectura, filas, totales, huella: lectura.huella };
+}
+
+export const buzonesImportarPrevia = async ({ user, params, body }) => {
+  const b = V.buzonesImportar(body);
+  return scoped(user, params.client, async (c) => {
+    const p = await planImportacion(c, params.client, b);
+    return { nombre: nombreArchivo(b.nombre), filas: p.filas, totales: p.totales, huella: p.huella,
+      daily_send_cap: b.daily_send_cap, append_sent: b.append_sent };
+  });
+};
+
+export const buzonesImportar = async ({ user, params, body }) => {
+  const b = V.buzonesImportar(body);
+  return scoped(user, params.client, async (c) => {
+    const p = await planImportacion(c, params.client, b);
+    if (b.huella !== p.huella) {
+      throw new GatewayError('carga_cambio', 'El archivo cambió desde la vista previa: volvé a verla antes de cargar.', 409);
+    }
+    const nuevos = p.lectura.filas.filter((f) => f.buzon && p.filas.find((x) => x.renglon === f.renglon).estado === 'nuevo');
+    if (!nuevos.length) throw errors.invalid('No hay ningún buzón nuevo para cargar en el archivo.');
+    const creados = [];
+    for (const { buzon: x } of nuevos) {
+      const { rows } = await c.query(
+        `insert into mailgw.account (client_id, email, display_name, username, secret_enc,
+            imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, timezone, daily_send_cap, append_sent)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         on conflict (client_id, email) do nothing
+         returning id, email`,
+        [params.client, x.email, x.display_name, x.username, encryptSecret(x.password, aadFor(params.client, x.email)),
+          x.imap_host, x.imap_port, x.imap_security, x.smtp_host, x.smtp_port, x.smtp_security,
+          b.timezone, b.daily_send_cap, b.append_sent]);
+      if (!rows.length) continue;
+      await audit(c, user, params.client, 'admin.mailbox.create', { mailbox: x.email, archivo: nombreArchivo(b.nombre) }, rows[0].id);
+      creados.push(rows[0].email);
+    }
+    return { creados, ya_existian: p.totales.ya_existen, con_error: p.filas.filter((f) => f.estado === 'error').map(({ renglon, email, error }) => ({ renglon, email, error })) };
   });
 };
 
@@ -1834,7 +1903,7 @@ export const ALTA_DESDE_CLAUDE = {
     nota: 'El usuario se crea sin mostrar su enlace de activación en el chat: se genera en el panel (Usuarios → Nuevo enlace) y se manda por un canal seguro.' },
   empresa: { como: 'datos', con: 'empresa' },
   exclusiones: { como: 'datos', con: 'empresa y no_contactar', nota: 'Se marca listo con pasos cuando está completo.' },
-  buzones: { como: 'fuera', motivo: 'La contraseña de cada buzón es un secreto: se carga en el panel (Canales → Correo), nunca por el chat.' },
+  buzones: { como: 'fuera', motivo: 'La contraseña de cada buzón es un secreto: se carga en el panel (Canales → Correo, de a uno o con «Importar archivo»), nunca por el chat.' },
   dominios: { como: 'fuera', motivo: 'Se verifican después de cargar los buzones; dominios_ver dice qué publicar en el DNS.' },
   linkedin: { como: 'fuera', motivo: 'La API key de Dripify es un secreto: se carga en Administración → LinkedIn.' },
   whatsapp: { como: 'datos', con: 'whatsapp' },

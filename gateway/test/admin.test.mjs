@@ -846,3 +846,41 @@ test('asistente de campaña: el cliente pausa pasos y campos de sus campañas, n
   assert.equal((await cli.call('PUT', `/clients/adm-b/asistente/${amb}/audiencia`, { estado: null })).status, 200);
   assert.equal((await cli.call('GET', `/clients/adm-b/asistente/${amb}`)).body.data.pasos.length, 1);
 });
+
+test('buzones desde un archivo: vista previa sin contraseñas, carga los nuevos y conectan', async () => {
+  const r0 = await ctx.bigua.call('POST', '/clients', { id: 'adm-imp', name: 'Importación' });
+  assert.equal(r0.status, 200, JSON.stringify(r0.body));
+  const fila = (email, clave) => `${email},Prueba,Uno,${email},${clave},${HOST},${PORTS.imaps},TLS,${email},${clave},${HOST},${PORTS.smtps},TLS`;
+  const csv = ['Email,First Name,Last Name,IMAP Username,IMAP Password,IMAP Host,IMAP Port,IMAP Security,SMTP Username,SMTP Password,SMTP Host,SMTP Port,SMTP Security',
+    fila('carla@cliente.test', USERS['carla@cliente.test']), fila('dario@cliente.test', USERS['dario@cliente.test']), 'roto,,,,,,,,,,,,'].join('\n');
+  const body = { archivo: Buffer.from(csv).toString('base64'), nombre: 'Mailbox_list.csv', daily_send_cap: 7 };
+  const path = '/clients/adm-imp/mailboxes/importar';
+
+  const p = await ctx.bigua.call('POST', `${path}/previa`, body);
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  assert.deepEqual(p.body.data.totales, { filas: 3, nuevos: 2, ya_existen: 0, errores: 1 });
+  assert.ok(!JSON.stringify(p.body).includes(USERS['carla@cliente.test']), 'la vista previa no devuelve contraseñas');
+  assert.equal((await ctx.bigua.call('GET', '/clients/adm-imp')).body.data.mailboxes.length, 0, 'la vista previa no carga nada');
+
+  assert.equal((await ctx.bigua.call('POST', path, { ...body, huella: 'otra' })).status, 409, 'sin la huella de la vista previa no carga');
+  const r = await ctx.bigua.call('POST', path, { ...body, huella: p.body.data.huella });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.data.creados.sort(), ['carla@cliente.test', 'dario@cliente.test']);
+  assert.equal(r.body.data.con_error.length, 1);
+
+  const d = await ctx.bigua.call('GET', '/clients/adm-imp');
+  assert.deepEqual(d.body.data.mailboxes.map((m) => m.daily_send_cap), [7, 7]);
+  assert.ok(!JSON.stringify(d.body).includes(USERS['dario@cliente.test']));
+  const chk = await ctx.bigua.call('POST', `/clients/adm-imp/mailboxes/${encodeURIComponent('dario@cliente.test')}/check`);
+  assert.equal(chk.body.data.imap, 'ok', 'la contraseña quedó bien cifrada');
+  assert.equal(chk.body.data.smtp, 'ok');
+
+  // Otra vez el mismo archivo: los que ya están no se tocan y no hay nada para cargar.
+  const p2 = await ctx.bigua.call('POST', `${path}/previa`, body);
+  assert.equal(p2.body.data.totales.ya_existen, 2);
+  assert.equal((await ctx.bigua.call('POST', path, { ...body, huella: p2.body.data.huella })).status, 400);
+
+  // Un usuario de otro cliente no puede importar en este.
+  const otro = await usuarioDeOtroCliente();
+  assert.equal((await otro.call('POST', `${path}/previa`, body)).status, 404);
+});
