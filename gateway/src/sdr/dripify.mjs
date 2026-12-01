@@ -702,17 +702,30 @@ export async function reanudar(clientId, prospectoId, meta) {
 }
 
 // Los frenos que dejó el correo (respuesta o baja por mail): ver aplicarEvento en store.mjs.
+// Reparto justo (Vercel Security Review, hallazgo 35): primero los que nunca se intentaron y después
+// los que hace más que no se intentan, así un perfil roto o una persona que Dripify rechaza no tapan
+// las bajas nuevas de los demás. Cada vuelta intenta hasta FRENOS_POR_VUELTA; los de un perfil que
+// ya falló en esta vuelta no gastan intento, pero quedan anotados para pasar al final de la fila.
+const FRENOS_POR_VUELTA = 20;
 export async function frenarPendientes(clientId, { hasta = Date.now() + 20_000 } = {}) {
   const { rows } = await asClient(clientId, (c) => c.query(
-    `select * from sdr.prospecto where client_id = $1 and dripify->'freno'->>'pendiente' = 'true' order by actualizado_at limit 20`, [clientId]));
+    `select * from sdr.prospecto where client_id = $1 and dripify->'freno'->>'pendiente' = 'true'
+      order by (dripify->'freno'->>'intento_at')::timestamptz nulls first, actualizado_at limit 500`, [clientId]));
   if (!rows.length) return [];
+  const vistos = [];
+  const anotarIntentos = () => (vistos.length ? asClient(clientId, (c) => c.query(
+    `update sdr.prospecto set dripify = jsonb_set(dripify, '{freno,intento_at}', to_jsonb(now()))
+      where client_id = $1 and id = any($2::uuid[]) and dripify ? 'freno'`, [clientId, vistos])).catch(() => {}) : null);
+  let intentos = 0;
   const conectar = conexiones(clientId);
   const cortados = new Set(); // perfiles sin cupo o con la key rechazada: no se insiste en esta vuelta
   const out = [];
   for (const p of rows) {
-    if (Date.now() > hasta) break;
+    if (Date.now() > hasta || intentos >= FRENOS_POR_VUELTA) break;
     const perfil = perfilDe(p);
+    vistos.push(p.id);
     if (cortados.has(perfil)) continue;
+    intentos += 1;
     const motivo = p.dripify.freno.motivo ?? 'respondió por otro canal';
     try {
       const cx = await conectar(perfil);
@@ -743,6 +756,7 @@ export async function frenarPendientes(clientId, { hasta = Date.now() + 20_000 }
       }
     }
   }
+  await anotarIntentos();
   return out;
 }
 

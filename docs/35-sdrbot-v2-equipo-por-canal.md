@@ -488,6 +488,9 @@ Dos cosas que cambiaron al construir:
   vuelta, sea por una baja, por «No contactar» o por el pase a correo. En el pase a correo, si
   Dripify rechaza a esa persona por más de un día, además queda marcado para que el bot la pause por
   la web; lo que confirme primero, la API o el bot, libera el correo.
+- **Los reintentos de frenos rotan:** cada vuelta del reloj intenta primero los que nunca se
+  intentaron y después los que hace más que no se intentan. Así un perfil roto, o una persona que
+  Dripify rechaza, no tapan las bajas nuevas de los demás.
 - **El pedido de pausa por web sale por el fallo y no por `capacidades.pausar_api`**, que llega con
   la entrega 3. Cuando esté, el pedido sale de entrada y no después de un día.
 

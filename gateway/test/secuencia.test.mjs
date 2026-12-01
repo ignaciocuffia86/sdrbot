@@ -271,3 +271,38 @@ test('quien responde sale de la secuencia; y con un bot por canal el redactor es
   const dos = await ok(tok.s, 'mensaje_guardar', { prospecto_id: P.ana.id, paso: 'mail-2', texto: 'Ana, retomo.', ...REDACTOR });
   assert.equal(dos.mensaje.estado, 'listo');
 });
+
+test('los frenos que fallan no tapan a los nuevos: una baja en un perfil sano se aplica aunque haya muchos trabados', async () => {
+  // Veinticinco personas a las que Dripify no deja frenar, con su freno pendiente desde antes.
+  for (let i = 0; i < 25; i++) {
+    const slug = `trabado-${i}-sec`;
+    const p = (await ok(tok.s, 'registro_guardar_prospecto', { nombre: `Trabado ${i}`, linkedin_url: `https://www.linkedin.com/in/${slug}`, ...PROSPECTOR })).prospecto;
+    const lead = { id: mock.s.proximo++, publicId: slug, linkedinProfileUrl: `https://www.linkedin.com/in/${slug}/` };
+    mock.s.leads.set(slug, lead);
+    mock.s.rechaza.add(lead.id);
+    await sql(`update sdr.prospecto set estado = 'en_contacto', actualizado_at = now() - interval '2 days',
+                      dripify = jsonb_build_object('estado', 'cargado', 'perfil', 'principal', 'freno', jsonb_build_object('pendiente', true, 'motivo', 'pidió la baja', 'desde', now() - interval '2 days'))
+                where id = $1`, [p.id]);
+  }
+  // Y una baja nueva, de alguien a quien Dripify sí deja frenar.
+  const sano = (await ok(tok.s, 'registro_guardar_prospecto', { nombre: 'Sano', email: 'sano@lender.test', linkedin_url: 'https://www.linkedin.com/in/sano-sec', ...PROSPECTOR })).prospecto;
+  const lead = { id: mock.s.proximo++, publicId: 'sano-sec', linkedinProfileUrl: 'https://www.linkedin.com/in/sano-sec/' };
+  mock.s.leads.set('sano-sec', lead);
+  await sql(`update sdr.prospecto set estado = 'en_contacto', dripify = '{"estado":"cargado","perfil":"principal"}'::jsonb where id = $1`, [sano.id]);
+  await ok(tok.s, 'registro_evento', { tipo: 'baja', prospecto_id: sano.id, canal: 'mail', ...SEGUIMIENTO });
+
+  // La primera vuelta se va en veinte de los trabados; la segunda ya llega a los que no se intentaron.
+  // (El cupo de pedidos por minuto a Dripify se pone en cero entre vueltas: acá pasan en milisegundos.)
+  const sinCupoUsado = () => sql(`delete from sdr.dripify_uso where client_id = $1`, [S]);
+  await sinCupoUsado();
+  await dripify.frenarPendientes(S);
+  assert.ok(!mock.s.blacklist.has(lead.id), 'la primera vuelta no llega a la baja nueva');
+  await sinCupoUsado();
+  await dripify.frenarPendientes(S);
+  assert.ok(mock.s.blacklist.has(lead.id), 'la baja nueva se aplica en la segunda vuelta');
+  assert.equal((await persona(sano.id)).dripify.estado, 'frenado');
+  // Los trabados siguen pendientes, y rotan: ninguno se intenta dos veces antes que otro una.
+  const { rows } = await sql(`select count(*)::int as n, count(dripify->'freno'->>'intento_at')::int as intentados
+                                from sdr.prospecto where client_id = $1 and nombre like 'Trabado %' and dripify->'freno'->>'pendiente' = 'true'`, [S]);
+  assert.deepEqual(rows[0], { n: 25, intentados: 25 });
+});
