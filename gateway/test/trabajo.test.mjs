@@ -9,6 +9,8 @@ import * as store from '../src/store.mjs';
 import { newToken } from '../src/crypto.mjs';
 import { startServer } from '../src/server.mjs';
 import { gw } from './helpers.mjs';
+import { cargarPlaybooks } from '../src/sdr/playbooks.mjs';
+import path from 'node:path';
 import { faltanEnLaCadena, BOTS } from '../src/sdr/bots.mjs';
 import { faltantesParaActivar, TIPOS } from '../src/sdr/ajustes.mjs';
 import { sdrConfig } from '../src/admin/servicio.mjs';
@@ -229,4 +231,23 @@ test('catálogo: la cadena de cada campaña y lo que falta para activarla', asyn
   const user = { role: 'bigua_admin', email: 'op@bigua.test', id: 1 };
   await assert.rejects(sdrConfig({ user, params: { client: A }, body: { bots_activos: ['orquestador', 'contactos_asci', 'redactor', 'scraper_apify'] } }),
     /«Campaña avisos» necesita buscador_avisos/);
+});
+
+test('catálogo: cada bot tiene sus reglas y sus routines, y cada uno toma de la etapa que dice', () => {
+  const pb = cargarPlaybooks(path.resolve('../playbooks'));
+  for (const bot of BOTS) {
+    assert.ok(pb.secciones.some((s) => s.bot === bot && s.tarea === '*'), `${bot} no tiene _bot.md`);
+    assert.ok(pb.rutinas.some((r) => r.bot === bot), `${bot} no tiene routines`);
+  }
+  for (const [bot, etapa] of [['contactos_asci', 'candidata'], ['redactor', 'con_contactos'], ['documentador_crm', 'crm']]) {
+    const texto = pb.secciones.filter((s) => s.bot === bot).map((s) => s.contenido).join('\n');
+    assert.match(texto, new RegExp(`trabajo_tomar\\(etapa: "${etapa}"`), `${bot} toma de ${etapa}`);
+    assert.match(texto, /trabajo_dejar/);
+  }
+  for (const bot of ['buscador_avisos', 'scraper_apify', 'segmentador_hubspot']) {
+    const texto = pb.secciones.filter((s) => s.bot === bot).map((s) => s.contenido).join('\n');
+    assert.match(texto, /etapa: "candidata"/, `${bot} deja candidatas`);
+  }
+  const apify = pb.secciones.filter((s) => s.bot === 'scraper_apify').map((s) => s.contenido).join('\n');
+  assert.match(apify, /fuente_corrida/);
 });

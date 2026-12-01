@@ -1,6 +1,6 @@
 # Bots modulares: un bot, una tarea, el mismo en todos los clientes
 
-Estado: **diseño acordado con Biguá el 01/12/2026**; B1 (el gateway) construida, ver §11. Reemplaza al `prospector` de
+Estado: **diseño acordado con Biguá el 01/12/2026**; B1 (el gateway) y B2 (las reglas) construidas, ver §11 y §12. Reemplaza al `prospector` de
 `09` (que hace de punta a punta: buscar cuentas, elegir a quién, revelar, escribir y mandar) por un
 catálogo de bots de tarea única. Cada cliente arma su combo.
 
@@ -183,3 +183,31 @@ activa necesita. El panel muestra qué hace cada bot en Administración → Oper
 
 Lo que no cambia: el `prospector` y su flujo siguen igual (una cuenta sin etapa no entra en la
 cola). Sus reglas para Apify ya registran cada corrida con `fuente_corrida`.
+
+## 12. Lo construido en B2
+
+Una carpeta por bot en `playbooks/`, con su rol (`_bot.md`), su tarea y sus routines (`rutinas.json`),
+en la hora del cliente como §7:
+
+| Bot | Tarea | Routine | Qué hace |
+|---|---|---|---|
+| `buscador_avisos` | `diaria` | «SDR · candidatas», 6:00 | `avisos_recientes` con la señal de la campaña; deja candidatas con la señal, la tesis y el `job_id`, y anota a quien publicó (sin revelar) |
+| `scraper_apify` | `diaria` | «SDR · candidatas», 6:00 | `fuente_corrida` antes de cada corrida, el actor con la entrada tal cual, candidatas con su ítem |
+| `segmentador_hubspot` | `diaria` | «SDR · candidatas», 6:10 | Lee el segmento del detalle (sólo lee); candidatas con señal `segmento` y los contactos que ya tiene el cliente |
+| `contactos_asci` | `diaria` | «SDR · contactos», 7:30 | Toma candidatas; elige quien publicó y quien decide, revela y las deja con contactos (o descartadas). También completa las cuentas de una Lista del cliente |
+| `redactor` | `diaria`, `ejecutar_aprobados` | «SDR · primer contacto», 9:15; «SDR · aprobados», 11:30 y 15:30 | Toma cuentas con contactos; mail y LinkedIn con un ángulo por persona, calibración, carga en Dripify; las deja en contacto. Los seguimientos por mail (mail 2 y 3) |
+| `documentador_crm` | `diaria` | «SDR · CRM», 18:00 | Toma personas con novedades; contacto y empresa si faltan (busca antes) y una nota con lo que pasó; no cambia lo que el cliente tiene |
+
+Cambios en lo que ya estaba:
+
+- `comun.md`: el catálogo en «Quiénes somos» y la sección nueva «La cola de trabajo».
+- `orquestador/diaria`: con bots de tarea única no hay pedidos de cuentas; sección «Las colas»
+  (`trabajo_colas`, etapas sin trabajo, reservas trabadas, listas terminadas).
+- `orquestador/alta`: la regla personalizada de HubSpot según esté o no el `documentador_crm`
+  (con él, crear contactos, empresas, notas y asociaciones va sin preguntar).
+- `rutina.md`: la routine puede usar los conectores que nombran sus reglas (ASCI, Apify, HubSpot).
+- El `prospector` no cambia (salvo `fuente_corrida`): lo siguen usando los clientes que no pasaron
+  a los bots de tarea única, hasta B6.
+
+Pendiente para B3: cómo quiere el cliente que se documente en su CRM (propiedades, propietario,
+pipeline). Hoy el `documentador_crm` hace lo mínimo y no cambia nada de lo que el cliente ya tiene.

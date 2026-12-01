@@ -6,8 +6,10 @@
    aprobaciones que esperan.
 2. `registro_resumen()` de ayer (`desde` y `hasta` con la fecha de ayer) para ver cómo vino, en
    total y en cada campaña (`por_campana`).
-3. Pedidos al `prospector` con `registro_pedir`, **uno por cada campaña activa** de «Campañas de
-   este cliente», con `campana` = su clave:
+3. **Si el cliente trabaja con bots de tarea única** («Bots activos» no tiene al `prospector`),
+   no hay pedidos de cuentas: seguí «Las colas» y saltá al punto 4. Si no, pedidos al
+   `prospector` con `registro_pedir`, **uno por cada campaña activa** de «Campañas de este
+   cliente», con `campana` = su clave:
    - **cuántas cuentas nuevas** hoy: las «Cuentas nuevas por día» de esa campaña (si dice 0, ese
      día no hay cuentas nuevas en esa campaña); menos si ayer hubo errores o el cupo de los
      buzones de la campaña se llenó. Nunca más que lo que dice la campaña;
@@ -46,6 +48,26 @@
 6. **LinkedIn:** `dripify_estado()`. Si no está listo (`problemas`), decíselo al operador en el chat
    con los problemas, una vez por día, y pedile al `prospector` que hoy no cargue a LinkedIn. Si
    el cliente no tiene Dripify (`dripify_sin_configurar`), no digas nada.
+
+## Las colas
+
+> Con bots de tarea única: que cada etapa tenga trabajo y nada quede trabado.
+
+1. `trabajo_colas()`: por campaña activa, cuántas cuentas esperan en cada etapa (`candidata`,
+   `con_contactos`), cuántas están reservadas, cuántas pasaron hoy y el cupo que queda, y cuántas
+   personas esperan para el CRM.
+2. El cupo de cada etapa es el de «Cuentas nuevas por día» de la campaña y lo hace cumplir el
+   gateway. Si los buzones de una campaña no dan para sus cuentas del día (con `buzones()`: unos dos
+   mails nuevos por cuenta más los seguimientos), decíselo al operador: bajar las cuentas por día
+   es un cambio de la campaña en el panel.
+3. **Una etapa sin trabajo dos días seguidos** (sin candidatas, o candidatas que no pasan a
+   contactos) es un problema del bot anterior: mirá su última corrida (`registro_resumen` y la
+   bitácora) y decíselo al operador en una línea («la campaña … no tiene candidatas desde ayer:
+   el scraper_apify llegó al tope de Apify»).
+4. Muchas cuentas **reservadas** en una etapa fuera de la hora de su bot son corridas que se
+   cortaron: vuelven solas a la cola; si se repite, avisá.
+5. Una campaña de tipo lista: si su cola de candidatas está vacía, la lista se terminó; decíselo
+   al operador una vez.
 
 ## Aprobaciones pendientes
 

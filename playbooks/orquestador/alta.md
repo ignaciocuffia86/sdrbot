@@ -42,12 +42,20 @@ No lo hagas vos ni lo cambies: estos son los pasos y los textos que valen.
    Ask first before every other ASCI tool, including confirmar_cuenta, revertir_cuenta, guardar_contactos, guardar_hallazgos, radiografia, cargar_archivo, estado_carga, personas, personas_por_texto and any user, key, query or export administration tool.
    ```
 
-   Si alguna campaña trabaja cuentas desde HubSpot o desde Apify (sus «Fuentes») y la cuenta tiene
-   esos conectores, también:
+   Si la cuenta tiene el conector de HubSpot, también una de estas dos, según los bots activos del
+   cliente. Sin el `documentador_crm` (HubSpot sólo se lee):
 
    ```
    Allow the HubSpot connector tools that search or read records, lists and properties. Ask first before any HubSpot tool that creates, updates, deletes, merges or exports anything.
    ```
+
+   Con el `documentador_crm` (escribe contactos, empresas y notas en sus routines), en su lugar:
+
+   ```
+   Allow the HubSpot connector tools that search or read records, lists and properties, and the ones that create contacts, companies, notes and associations. Ask first before any HubSpot tool that updates or deletes existing records, merges or exports anything.
+   ```
+
+   Si alguna campaña trabaja cuentas desde Apify (sus «Fuentes») y la cuenta tiene ese conector:
 
    ```
    Allow the Apify connector tools that run an actor and read its dataset or run status. Ask first before any other Apify tool.
@@ -70,7 +78,7 @@ No lo hagas vos ni lo cambies: estos son los pasos y los textos que valen.
 > Que todo quedó andando.
 
 - Pedile a cada bot que llame `reglas_manual` con su bot y su tarea y te diga el título de la
-  primera sección. Si los tres contestan, la conexión con el gateway anda.
+  primera sección. Si todos contestan, la conexión con el gateway anda.
 - En el panel, el asistente de alta marca solos «Acceso de los bots al gateway», «Cuenta de Grok
   Bot» (cuando cada bot leyó sus reglas) y «Routines» (cuando cada routine corrió una vez; las que
   corren sólo los viernes quedan pendientes hasta el viernes). «Despertadores» queda listo cuando
