@@ -167,6 +167,17 @@ async function tomarCrm(c, clientId, k, n, meta) {
     `select e.prospecto_id, e.tipo, e.canal, e.datos, e.at from sdr.evento e join sdr.prospecto p on p.client_id = e.client_id and p.id = e.prospecto_id
       where e.client_id = $1 and e.prospecto_id = any($2) and not e.interno
         and e.at > coalesce(p.crm_documentado_at, '-infinity') order by e.id`, [clientId, ids]);
+  // Para documentar cada persona (docs/35 §8.2): por dónde se la tocó y con qué perfil o buzón, y qué
+  // respondió según la clasificación. Toda su historia, no sólo lo nuevo.
+  const { rows: toques } = await c.query(
+    `select e.prospecto_id, e.tipo, e.canal, e.at, e.datos->>'perfil' as perfil, lower(e.datos->>'buzon') as buzon
+       from sdr.evento e where e.client_id = $1 and e.prospecto_id = any($2)
+        and e.tipo in ('linkedin.cargado', 'linkedin.invitacion', 'linkedin.conexion', 'linkedin.mensaje', 'mail.enviado', 'whatsapp.enviado') order by e.id`, [clientId, ids]);
+  const { rows: respuestas } = await c.query(
+    `select prospecto_id, 'mail' as canal, clasificacion, creado_at as at from sdr.correo where client_id = $1 and prospecto_id = any($2) and tipo = 'respuesta'
+     union all
+     select prospecto_id, 'linkedin', clasificacion, creado_at from sdr.linkedin_respuesta where client_id = $1 and prospecto_id = any($2)
+     order by at`, [clientId, ids]);
   const { rows: [{ en_cola }] } = await c.query(
     `select count(*)::int as en_cola from sdr.prospecto p where p.client_id = $1 and ${SQL_CRM} and ${SQL_LIBRE('prospecto', 'p')}`, [clientId]);
   return {
@@ -175,6 +186,11 @@ async function tomarCrm(c, clientId, k, n, meta) {
     items: personas.map(({ cuenta_nombre: cn, cuenta_dominio: cd, ...p }) => ({
       tipo: 'prospecto', campana: p.campana, prospecto: p, cuenta: p.cuenta_id ? { id: p.cuenta_id, nombre: cn, dominio: cd } : null,
       desde_la_ultima_vez: eventos.filter((e) => e.prospecto_id === p.id).slice(-30).map(({ prospecto_id: _p, ...e }) => e),
+      perfil_linkedin: toques.find((t) => t.prospecto_id === p.id && t.perfil)?.perfil ?? null,
+      toques: toques.filter((t) => t.prospecto_id === p.id).slice(-30)
+        .map((t) => ({ canal: t.canal, tipo: t.tipo, at: t.at, ...(t.perfil ? { perfil: t.perfil } : {}), ...(t.buzon ? { buzon: t.buzon } : {}) })),
+      respuestas: respuestas.filter((r) => r.prospecto_id === p.id).slice(-10)
+        .map((r) => ({ canal: r.canal, clasificacion: r.clasificacion ?? 'sin_clasificar', at: r.at })),
     })),
     en_cola,
     ...(personas.length ? {} : { aviso: 'El CRM está al día: no hay personas con novedades.' }),

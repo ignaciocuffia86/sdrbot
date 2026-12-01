@@ -183,10 +183,10 @@ export async function guardar(clientId, a, meta) {
       await insertarEvento(c, clientId, { tipo: 'aprobacion.pedida', prospecto_id: p.id, datos: { aprobacion, tipo: 'calibracion_mail' } }, { ...meta, version });
     }
     const { rows } = await c.query(
-      `insert into sdr.mensaje (client_id, campana_id, prospecto_id, canal, paso, asunto, texto, linkedin, estado, aprobacion_id, escrito_por, corrida, version_reglas)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning *`,
+      `insert into sdr.mensaje (client_id, campana_id, prospecto_id, canal, paso, asunto, texto, linkedin, estado, aprobacion_id, escrito_por, corrida, version_reglas, carnada)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning *`,
       [clientId, k.id, p.id, canal, a.paso, nuevo.asunto, nuevo.texto, nuevo.linkedin ? JSON.stringify(nuevo.linkedin) : null,
-        aprobacion ? 'para_aprobar' : 'listo', aprobacion, meta.bot, meta.corrida ?? null, version]);
+        aprobacion ? 'para_aprobar' : 'listo', aprobacion, meta.bot, meta.corrida ?? null, version, k.ajustes?.carnada ?? null]);
     return {
       repetido: false, mensaje: publico(rows[0]),
       nota: aprobacion

@@ -15,6 +15,7 @@ import * as trabajo from './trabajo.mjs';
 import * as mensajes from './mensajes.mjs';
 import * as secuencia from './secuencia.mjs';
 import * as ncSync from './no_contactar_sync.mjs';
+import { CLASIFICACIONES } from './metricas.mjs';
 import { ETAPAS_TOMAR } from './bots.mjs';
 import { errors } from '../errors.mjs';
 
@@ -293,6 +294,7 @@ export const SDR_OPS = [
     op: 'registro_resumen', mcp: 'registro_resumen', scope: 'sdr',
     description: 'Números de un día o de un período (por defecto hoy): eventos por tipo (mails enviados, revelados, ' +
       'respuestas, positivos…), corridas por bot y estado, prospectos por estado y cómo va la calibración. Para el resumen. ' +
+      '«desglose» abre lo mismo por campaña, carnada, canal, perfil de LinkedIn y buzón, con las respuestas por clasificación. ' +
       'Sin campana trae los del cliente y el detalle de cada campaña (por_campana); con campana (la clave), sólo los de esa campaña.',
     schema: obj({ desde: fecha, hasta: fecha, campana, ...META }),
     handler: (ctx, a) => sdr.resumen(ctx.clientId, a),
@@ -449,11 +451,14 @@ export const SDR_OPS = [
   {
     op: 'correo_atendido', mcp: 'correo_atendido', scope: 'sdr',
     description: 'Marca correos de correo_revisar como atendidos, con lo que se hizo en una línea (por ejemplo ' +
-      '«positivo: respuesta pedida para aprobación», «fuera de oficina hasta el 18/11: próximo paso movido»). Lo que ' +
-      'no marques vuelve en la próxima revisión.',
+      '«positivo: respuesta pedida para aprobación», «fuera de oficina hasta el 18/11: próximo paso movido») y, con ' +
+      'clasificacion, qué fue con un valor fijo. Lo que no marques vuelve en la próxima revisión.',
     schema: obj({
       ids: { type: 'array', items: { type: 'integer', minimum: 1 }, minItems: 1, maxItems: 50 },
-      resultado: { type: 'string', minLength: 3, maxLength: 1000 }, ...META,
+      resultado: { type: 'string', minLength: 3, maxLength: 1000 },
+      clasificacion: { enum: CLASIFICACIONES, description: 'Qué fue la respuesta, con un valor fijo: es lo que cuentan las métricas. Todos los ids de la llamada llevan la misma. ' +
+        '«baja» registra la baja y «no_interesa» deja a la persona en negativo; un positivo se cuenta por su evento «positivo».' },
+      ...META,
     }, ['ids', 'resultado']),
     handler: delCanal('atiende', 'mail', 'Atender el correo', (ctx, a) => correo.atendido(ctx.clientId, a, meta(a))),
     summary: (r) => ({ atendidos: r.atendidos.length }),
@@ -568,7 +573,10 @@ export const SDR_OPS = [
       'marques vuelve en la próxima revisión.',
     schema: obj({
       ids: { type: 'array', items: { type: 'integer', minimum: 1 }, minItems: 1, maxItems: 50 },
-      resultado: { type: 'string', minLength: 3, maxLength: 1000 }, ...META,
+      resultado: { type: 'string', minLength: 3, maxLength: 1000 },
+      clasificacion: { enum: CLASIFICACIONES, description: 'Qué fue la respuesta, con un valor fijo: es lo que cuentan las métricas. Todos los ids de la llamada llevan la misma. ' +
+        '«baja» registra la baja y «no_interesa» deja a la persona en negativo; un positivo se cuenta por su evento «positivo».' },
+      ...META,
     }, ['ids', 'resultado']),
     handler: delCanal('atiende', 'linkedin', 'Atender las respuestas de LinkedIn', (ctx, a) => dripify.atendido(ctx.clientId, a, meta(a))),
     summary: (r) => ({ atendidos: r.atendidos.length }),

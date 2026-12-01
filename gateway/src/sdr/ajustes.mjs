@@ -90,6 +90,9 @@ const DEF = {
     ayuda: 'Como máximo, cuántas veces por día se corre el actor de Apify para esta campaña (cada corrida cuesta). El gateway rechaza las de más. Vacío: 1.' },
   enriquecimiento: { titulo: 'De dónde salen los contactos', tipo: 'parrafo', max: 1000, cliente: false,
     ayuda: 'Cómo se encuentra a quién escribirle y sus datos. Vacío: ASCI (tomadores de decisión y revelar). Si se suma otra fuente, cuál y para qué, por ejemplo «ASCI; si no tiene el mail, Apollo».' },
+  // La carnada (docs/35 §8.4): con qué propuesta sale esta campaña, para medirla aparte.
+  carnada: { titulo: 'Carnada', tipo: 'texto', max: 40, cliente: false,
+    ayuda: 'El nombre corto de la propuesta con la que sale esta campaña, por ejemplo «solucion» o «capacidad». Las métricas se abren por carnada: dos campañas con la misma se suman. La carga Biguá.' },
   // La secuencia de canales (docs/35 §5). La configura Biguá.
   secuencia_canales: { titulo: 'Secuencia de canales', tipo: 'opcion', opciones: ['juntos', 'linkedin_primero'], cliente: false,
     etiquetas: { juntos: 'Correo y LinkedIn juntos', linkedin_primero: 'LinkedIn primero; correo si no acepta o no responde' },
@@ -149,6 +152,7 @@ export const HEREDABLES = ['acepta_mails_extrapolados'];
 
 export const CAMPOS_CAMPANA = armar([
   ['propuesta', 'propuesta'],
+  ['carnada', 'propuesta'],
   ['prueba_social', 'propuesta'],
   ['icp', 'audiencia'],
   ['roles_objetivo', 'audiencia'],

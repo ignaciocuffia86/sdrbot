@@ -12,6 +12,7 @@ import * as enCampana from './en_campana.mjs';
 import { esProductor, produce, productoresDe } from './bots.mjs';
 import * as mensajes from './mensajes.mjs';
 import * as secuencia from './secuencia.mjs';
+import * as metricas from './metricas.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -915,9 +916,11 @@ export async function resumen(clientId, { desde, hasta, campana }) {
         calibracion: cfg ? await calib(k) : null,
       });
     }
+    // Los mismos números abiertos por carnada, canal, perfil de LinkedIn y buzón (docs/35 §8.4).
+    const desglose = await metricas.calcularEn(c, clientId, { desde: d, hasta: h, campanaId: sola?.id ?? null });
     if (sola) {
       const [k] = detalle;
-      return { desde: d, hasta: h, campana: { clave: k.clave, nombre: k.nombre, tipo: k.tipo, estado: k.estado, cuentas_por_dia: k.cuentas_por_dia },
+      return { desde: d, hasta: h, desglose, campana: { clave: k.clave, nombre: k.nombre, tipo: k.tipo, estado: k.estado, cuentas_por_dia: k.cuentas_por_dia },
         eventos: k.eventos, corridas, prospectos_por_estado: k.prospectos_por_estado, calibracion: k.calibracion };
     }
     // La calibración del cliente es la de su «principal» (la que fija Administración).
@@ -929,6 +932,7 @@ export async function resumen(clientId, { desde, hasta, campana }) {
       prospectos_por_estado: sumar(estados, 'estado'),
       calibracion: principal?.calibracion ?? null,
       por_campana: detalle,
+      desglose,
     };
   });
 }

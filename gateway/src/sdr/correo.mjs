@@ -303,12 +303,37 @@ export async function pendientes(clientId, limite) {
   });
 }
 
-export async function atendido(clientId, { ids, resultado }, meta) {
+// Lo que una clasificación implica, para que no dependa de que el bot se acuerde (docs/35 §7.7): una
+// baja queda registrada como baja (con su supresión y su freno) y un «no me interesa» deja a la persona
+// en negativo. Un positivo no: se cuenta por su evento «positivo», que registra el bot al pedir la respuesta.
+export async function alClasificar(c, clientId, filas, clasificacion, canal, meta) {
+  const ids = [...new Set(filas.map((r) => r.prospecto_id).filter(Boolean))];
+  if (!ids.length) return;
+  if (clasificacion === 'baja') {
+    const { rows } = await c.query(`select id from sdr.prospecto where client_id = $1 and id = any($2) and estado <> 'baja'`, [clientId, ids]);
+    const version = rows.length ? await versionActual(c, clientId) : null;
+    for (const p of rows) {
+      const ev = { tipo: 'baja', canal, prospecto_id: p.id, datos: { por: 'clasificación de la respuesta' } };
+      await insertarEvento(c, clientId, ev, { ...meta, version });
+      await aplicarEvento(c, clientId, ev);
+    }
+  }
+  if (clasificacion === 'no_interesa') {
+    await c.query(`update sdr.prospecto set estado = 'negativo', proximo_paso = null, proximo_canal = null, proximo_fecha = null, actualizado_at = now()
+                    where client_id = $1 and id = any($2) and estado in ('respondio', 'en_contacto', 'sin_respuesta', 'en_pausa')`, [clientId, ids]);
+  }
+}
+
+export async function atendido(clientId, { ids, resultado, clasificacion }, meta) {
   return asClient(clientId, async (c) => {
+    // Sin clasificación del bot, un rebote, una baja o una respuesta automática ya dicen lo que son.
     const { rows } = await c.query(
-      `update sdr.correo set estado = 'atendido', atendido_at = now(), atendido_por = $3, resultado = $4
-        where client_id = $1 and id = any($2) and estado = 'nuevo' returning id`,
-      [clientId, ids, meta.bot ?? null, resultado]);
+      `update sdr.correo set estado = 'atendido', atendido_at = now(), atendido_por = $3, resultado = $4,
+              clasificacion = coalesce($5, case tipo when 'rebote' then 'rebote' when 'rebote_temporal' then 'rebote' when 'baja' then 'baja'
+                                                     when 'automatica' then 'fuera_de_oficina' end)
+        where client_id = $1 and id = any($2) and estado = 'nuevo' returning id, prospecto_id`,
+      [clientId, ids, meta.bot ?? null, resultado, clasificacion ?? null]);
+    await alClasificar(c, clientId, rows, clasificacion, 'mail', meta);
     return { atendidos: rows.map((r) => Number(r.id)), ya_atendidos_o_inexistentes: ids.filter((i) => !rows.some((r) => Number(r.id) === i)) };
   });
 }

@@ -1010,11 +1010,13 @@ export async function pendientes(clientId, limite = 20) {
   });
 }
 
-export async function atendido(clientId, { ids, resultado }, meta) {
+export async function atendido(clientId, { ids, resultado, clasificacion }, meta) {
   return asClient(clientId, async (c) => {
     const { rows } = await c.query(
-      `update sdr.linkedin_respuesta set estado = 'atendido', atendido_at = now(), atendido_por = $3, resultado = $4
-        where client_id = $1 and id = any($2) and estado = 'nuevo' returning id`, [clientId, ids, meta.bot ?? null, resultado]);
+      `update sdr.linkedin_respuesta set estado = 'atendido', atendido_at = now(), atendido_por = $3, resultado = $4, clasificacion = $5
+        where client_id = $1 and id = any($2) and estado = 'nuevo' returning id, prospecto_id`, [clientId, ids, meta.bot ?? null, resultado, clasificacion ?? null]);
+    // Import dinámico: correo.mjs ya importa este módulo.
+    await (await import('./correo.mjs')).alClasificar(c, clientId, rows, clasificacion, 'linkedin', meta);
     return { atendidos: rows.map((r) => Number(r.id)), ya_atendidos_o_inexistentes: ids.filter((i) => !rows.some((r) => Number(r.id) === i)) };
   });
 }

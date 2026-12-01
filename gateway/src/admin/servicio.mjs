@@ -34,6 +34,7 @@ import { leerBuzones } from './buzones_csv.mjs';
 import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.mjs';
 import * as mensajes from '../sdr/mensajes.mjs';
 import * as ncSync from '../sdr/no_contactar_sync.mjs';
+import * as metricas from '../sdr/metricas.mjs';
 import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena, rosterIncoherente, sinReglas } from '../sdr/bots.mjs';
 
 const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false });
@@ -1452,6 +1453,18 @@ export const campanaMensajesVer = async ({ user, params }) => {
   await scoped(user, params.client, (c) => clienteExiste(c, params.client));
   if (!UUID.test(String(params.id))) throw notFound('No existe esa campaña.');
   return mensajes.deCampana(params.client, params.id);
+};
+
+// Las métricas del SDR abiertas por campaña, carnada, canal, perfil y buzón (docs/35 §8.4). Sin
+// fechas, los últimos 30 días. Es una lectura; va por POST sólo para llevar el período en el cuerpo.
+V.metricas = validator({ type: 'object', additionalProperties: false, properties: {
+  desde: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, hasta: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+  campana: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,40}$' } } });
+export const metricasVer = async ({ user, params, body }) => {
+  const b = V.metricas(body ?? {});
+  await scoped(user, params.client, (c) => clienteExiste(c, params.client));
+  if (b.desde && b.hasta && b.desde > b.hasta) throw errors.invalid('El período empieza después de terminar.');
+  return metricas.calcular(params.client, b);
 };
 
 // Cómo viene la lista de una campaña: cuántas cuentas cargadas quedan sin trabajar. Con el rol de

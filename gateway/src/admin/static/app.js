@@ -375,6 +375,31 @@ async function aprobacionesView(v) {
 
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
+// Los números de los últimos 30 días abiertos por campaña y carnada, perfil de LinkedIn y buzón
+// (docs/35 §8.4). Sin actividad en el período, no se muestra.
+const CLASIFICACION = { positivo: 'positivas', pregunta: 'preguntas', objecion: 'objeciones', mas_adelante: 'más adelante', derivo: 'derivó',
+  no_interesa: 'no interesa', baja: 'bajas', fuera_de_oficina: 'fuera de oficina', rebote: 'rebotes', otro: 'otras', sin_clasificar: 'sin clasificar' };
+async function metricasCard(clientId) {
+  const m = await api('POST', `/clients/${enc(clientId)}/sdr/metricas`, {});
+  const t = m.total;
+  if (!(t.cargados + t.correos + t.respuestas + t.positivos)) return null;
+  const clases = (o) => Object.entries(o ?? {}).map(([k, n]) => `${n} ${CLASIFICACION[k] ?? k}`).join(' · ') || '—';
+  const tabla = (titulo, primera, filas, nombre, columnas) => (filas.length ? h('div', {},
+    h('h3', {}, titulo),
+    h('table', {}, h('thead', {}, h('tr', {}, [primera, ...columnas.map(([, x]) => x), 'Respuestas, por qué fueron'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, filas.map((f) => h('tr', {}, h('td', {}, nombre(f)), columnas.map(([k]) => h('td', {}, String(f[k]))),
+        h('td', { class: 'small' }, clases(f.respuestas_por_clasificacion))))))) : null);
+  const li = [['cargados', 'Cargados'], ['invitaciones', 'Invitaciones'], ['aceptaciones', 'Aceptaron'], ['mensajes', 'Mensajes'], ['respuestas', 'Respuestas'], ['positivos', 'Positivos']];
+  const todo = [['cargados', 'LinkedIn'], ['aceptaciones', 'Aceptaron'], ['correos', 'Correos'], ['respuestas', 'Respuestas'], ['positivos', 'Positivos'], ['derivados', 'Derivados']];
+  return h('section', { class: 'card' },
+    h('h2', { class: 'first' }, 'Métricas'),
+    h('p', { class: 'small muted' }, `Del ${m.desde} al ${m.hasta}. Un positivo cuenta cuando el bot lo registra, no cuando llega la respuesta. Las reuniones las registra el cliente.`),
+    tabla('Por campaña', 'Campaña', m.por_campana, (f) => h('span', {}, f.nombre ?? f.campana ?? '—', f.carnada ? h('span', { class: 'small muted' }, ` · ${f.carnada}`) : null), todo),
+    m.por_carnada.length > 1 ? tabla('Por carnada', 'Carnada', m.por_carnada, (f) => f.carnada, todo) : null,
+    tabla('Por perfil de LinkedIn', 'Perfil', m.por_perfil, (f) => f.perfil, li),
+    tabla('Por buzón', 'Buzón', m.por_buzon, (f) => h('span', { class: 'mono' }, f.buzon), [['correos', 'Correos'], ['respuestas', 'Respuestas'], ['positivos', 'Positivos'], ['derivados', 'Derivados']]));
+}
+
 async function resumenView({ clientId, bigua, base }) {
   const [r, alta] = await Promise.all([api('GET', `/clients/${enc(clientId)}/resumen`),
     bigua ? api('GET', `/clients/${enc(clientId)}/asistente/alta`) : Promise.resolve(null)]);
@@ -484,7 +509,8 @@ async function resumenView({ clientId, bigua, base }) {
           h('td', {}, String(k.semana.respuestas)), h('td', {}, String(k.semana.positivos)),
           h('td', {}, calibTexto(k.calibracion)));
       })))) : null;
-  return h('div', { class: 'stack' }, atencion, semana, campanas, h('h2', {}, 'Canales'), canales);
+  const metricas = r.sdr_activo ? await metricasCard(clientId) : null;
+  return h('div', { class: 'stack' }, atencion, semana, campanas, metricas, h('h2', {}, 'Canales'), canales);
 }
 
 // ----- empresa: los ajustes que leen los bots

@@ -1,7 +1,7 @@
 # SDRBot v2: un canal activo por persona y un equipo de bots por canal
 
 Estado: **diseño del 01/12/2026, con las decisiones de §3 confirmadas por Biguá ese día. Entregas 1,
-2, 5 y 6 construidas (§15 a §18); el resto, sin construir.** Sale de dos documentos de Biguá del mismo día,
+2, 5, 6 y 7 construidas (§15 a §19); el resto, sin construir.** Sale de dos documentos de Biguá del mismo día,
 «Integraciones · Grok Bots, SDRBot y plataformas satélite» (a dónde hay que llegar) y «Requerimiento
 técnico para acomodar la plataforma al diseño del piloto Crombie» (el delta, cambios G1 a G10), y del
 tablero «Crombie · Equipo de Grok Bots». El requerimiento se escribió mirando la base y el playbook
@@ -544,3 +544,38 @@ la del Director de no pedir cargas con la lista atrasada. Qué listas o propieda
 definen base instalada, pipeline abierto y «No contactar» se acuerda con Crombie.
 
 Pruebas: `gateway/test/no_contactar_sync.test.mjs`.
+
+## 19. Lo construido en la entrega 7
+
+Migración `031_clasificacion_y_carnada.sql` y `gateway/src/sdr/metricas.mjs`.
+
+| Qué | Cómo quedó |
+|---|---|
+| Clasificación de las respuestas | `correo_atendido` y `linkedin_atendido` aceptan `clasificacion`, con los diez valores de §7. Es opcional: los equipos de hoy siguen igual. Se adelantó de la entrega 3 porque las métricas y la cola del CRM la necesitan y no depende de Dripify |
+| Lo que implica | `baja` registra la baja (supresión, «No contactar», freno en Dripify) y `no_interesa` deja a la persona en negativo. `positivo` no cuenta nada: el positivo lo cuenta su evento |
+| Sin clasificación del bot | Un rebote, una baja o una respuesta automática que ya detectó el gateway quedan clasificados como lo que son al atenderlos |
+| Carnada | Ajuste de campaña, en «Qué ofrecemos», que carga Biguá. Cada mensaje guardado lleva la carnada de su campaña al escribirse |
+| Métricas | `registro_resumen` suma `desglose`: el total y lo mismo por campaña, carnada, canal, perfil de LinkedIn y buzón. Indicadores: cargados, invitaciones, aceptaciones, mensajes, correos, respuestas (con `respuestas_por_clasificacion`), positivos y derivados |
+| Panel y MCP del panel | Tarjeta «Métricas» en el Resumen, con los últimos 30 días; desde Claude, `metricas_ver`, con período y campaña opcionales |
+| Cola del CRM (G5) | Cada ítem de `trabajo_tomar("crm")` suma `perfil_linkedin`, `toques` (canal, tipo, fecha, perfil o buzón) y `respuestas` (canal y clasificación), de toda la historia de la persona |
+
+Cómo se atribuye cada número:
+
+- **Perfil:** el del evento; si no lo trae, el perfil por el que se cargó a la persona.
+- **Buzón:** el del mail enviado. Una respuesta, un positivo o una derivación van al buzón del hilo
+  de esa persona.
+- **Dos campañas con la misma carnada se suman.** Una campaña sin carnada figura como «sin carnada».
+- **Una respuesta nuestra dentro de un hilo no cuenta como correo de la secuencia.**
+- **Una respuesta sin clasificar** figura como `sin_clasificar`.
+
+No está, a propósito:
+
+- **Reuniones.** El SDR no las ve: las registra Crombie en su CRM o en la planilla del piloto. Si se
+  quiere el número acá, hace falta decidir quién lo carga y dónde.
+- **Clasificación obligatoria.** Con un bot por canal debería exigirse; hoy es opcional para no
+  romper a `seguimiento`. Se cierra con las reglas (entrega 4).
+
+Sobre G5: sin conexión de CRM en el gateway, un positivo aprobado ya entraba a la cola `crm` como
+cualquier novedad; no hizo falta cambiarlo.
+
+Pruebas: `gateway/test/metricas.test.mjs`.

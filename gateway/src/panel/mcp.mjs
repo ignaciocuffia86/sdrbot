@@ -171,6 +171,17 @@ const TOOLS = [
     run: async (user, a) => S.resumenVer(await ctxDe(user, a)),
   },
   {
+    name: 'metricas_ver',
+    description: 'Los números del SDR de un cliente abiertos por campaña, carnada, canal, perfil de LinkedIn y buzón: cargados en LinkedIn, '
+      + 'invitaciones, aceptaciones, mensajes, correos, respuestas (y qué fueron, por clasificación), positivos y derivados. Sin fechas, los '
+      + 'últimos 30 días. Los positivos se cuentan por su evento, no por la llegada de una respuesta; las reuniones no están (las registra el cliente).',
+    inputSchema: obj({ cliente: CLIENTE, desde: texto(10, 'AAAA-MM-DD.'), hasta: texto(10, 'AAAA-MM-DD.'), campana: texto(41, 'La clave de una campaña, para ver sólo ésa.') }),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      return S.metricasVer({ ...ctx, body: { ...(a.desde ? { desde: a.desde } : {}), ...(a.hasta ? { hasta: a.hasta } : {}), ...(a.campana ? { campana: a.campana } : {}) } });
+    },
+  },
+  {
     name: 'actividad',
     description: 'Lo que pasó hoy: cada canal con su modo y la línea de tiempo del día (envíos, respuestas, cambios en el panel).',
     inputSchema: obj({ cliente: CLIENTE }),

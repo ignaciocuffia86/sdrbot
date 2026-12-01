@@ -131,6 +131,7 @@ route('GET', '/clients/:client/cargas', S.cargasListar);
 route('GET', '/clients/:client/cargas/:id/informe', S.cargaInforme);
 route('POST', '/clients/:client/cargas/:id/deshacer', S.cargaDeshacer);
 route('GET', '/clients/:client/resumen', S.resumenVer);
+route('POST', '/clients/:client/sdr/metricas', S.metricasVer);
 route('GET', '/clients/:client/domains', S.dominiosVer);
 route('POST', '/clients/:client/domains/check', S.dominiosVerificar);
 route('PUT', '/clients/:client/domains/:domain/selectors', S.dominioSelectores);
