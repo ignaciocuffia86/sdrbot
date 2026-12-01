@@ -23,7 +23,6 @@ import {
 import { extraAjustes, renderAjustes, pedir as pedirABot, setConfig } from '../sdr/store.mjs';
 import * as registro from '../sdr/store.mjs';
 import * as noContactar from '../sdr/no_contactar.mjs';
-import * as whatsapp from '../sdr/whatsapp.mjs';
 import * as monitor from '../sdr/monitor.mjs';
 import { configurarDespertador, verDespertador, BOTS_CON_AVISO } from '../sdr/correo.mjs';
 import * as dripify from '../sdr/dripify.mjs';
@@ -68,21 +67,6 @@ const mailboxFields = {
   sent_folder: { type: ['string', 'null'], maxLength: 200 },
   drafts_folder: { type: ['string', 'null'], maxLength: 200 },
   firma: { type: ['string', 'null'], maxLength: 600 },
-};
-
-// Las reglas del turno de WhatsApp (docs/22): las mismas en el panel, en whatsapp_configurar y en la
-// ficha de alta_cargar.
-export const WHATSAPP_PROPS = {
-  activo: { type: 'boolean', description: 'Si el bot de WhatsApp trabaja.' },
-  numero: { type: ['string', 'null'], pattern: '^\\+?[0-9 ]{6,20}$', description: 'El número desde el que escribe, con código de país.' },
-  hora_desde: { type: 'integer', minimum: 0, maximum: 23, description: 'Desde qué hora (de la zona del cliente).' },
-  hora_hasta: { type: 'integer', minimum: 1, maximum: 24, description: 'Hasta qué hora.' },
-  dias: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'integer', minimum: 1, maximum: 7 }, description: 'Días: 1 es lunes, 7 domingo.' },
-  pausa_min_seg: { type: 'integer', minimum: 5, maximum: 600, description: 'Pausa mínima entre mensajes, en segundos.' },
-  pausa_max_seg: { type: 'integer', minimum: 5, maximum: 1800, description: 'Pausa máxima entre mensajes, en segundos.' },
-  tope_contacto_dia: { type: 'integer', minimum: 1, maximum: 50, description: 'Mensajes por día a una misma persona.' },
-  tope_dia: { type: 'integer', minimum: 1, maximum: 500, description: 'Mensajes por día en total.' },
-  aprobar_primero: { type: 'boolean', description: 'Si cada mensaje espera una aprobación antes de salir.' },
 };
 
 const V = {
@@ -164,8 +148,6 @@ const V = {
       valores: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object', required: ['valor'], additionalProperties: false,
         properties: { valor: { type: 'string', maxLength: 300 }, motivo: { type: 'string', maxLength: 200 } } } },
     } }),
-  whatsapp: validator({ type: 'object', additionalProperties: false, minProperties: 1,
-    properties: { ...WHATSAPP_PROPS, reanudar: { type: 'boolean' } } }),
   carga: validator({ type: 'object', required: ['archivo', 'nombre'], additionalProperties: false,
     properties: {
       // El archivo en base64: hasta 3 MB (carga.MAX_BYTES), que en base64 son unos 4 millones de caracteres.
@@ -644,7 +626,6 @@ async function leerSdr(c, user, clientId) {
     for (const b of BOTS_CON_AVISO) out.despertadores[b] = await verDespertador(c, clientId, b);
     out.dripify = await dripify.ver(c, clientId);
     out.dripify_perfiles = await dripify.perfiles(c, clientId);
-    out.whatsapp = await whatsapp.ver(c, clientId);
   }
   return out;
 }
@@ -897,38 +878,6 @@ export const crmReintentar = async ({ user, params }) => {
   return { carga, ...(await verCrm(params.client)) };
 };
 
-// ----- WhatsApp: las reglas del turno (docs/22). Las carga Biguá; el cliente ve el estado.
-
-// Lo que se valida contra lo que ya está guardado (actual: la fila de sdr.whatsapp_config o null).
-function controlarWhatsapp(b, actual) {
-  const desde = b.hora_desde ?? actual?.hora_desde ?? 8;
-  const hasta = b.hora_hasta ?? actual?.hora_hasta ?? 24;
-  if (desde >= hasta) throw errors.invalid('La hora de inicio tiene que ser anterior a la de fin.');
-  if ((b.pausa_min_seg ?? actual?.pausa_min_seg ?? 20) > (b.pausa_max_seg ?? actual?.pausa_max_seg ?? 60)) {
-    throw errors.invalid('La pausa mínima no puede ser mayor que la máxima.');
-  }
-}
-
-export const whatsappGuardar = async ({ user, params, body, simular = false }) => {
-  requireBigua(user);
-  const b = V.whatsapp(body);
-  const exists = await asOwner((c) => c.query(`select 1 from sdr.cliente_config where client_id = $1`, [params.client]));
-  if (!exists.rowCount) throw notFound('El SDR no está activado para este cliente.');
-  const actual = await asOwner((c) => whatsapp.ver(c, params.client));
-  controlarWhatsapp(b, actual);
-  if (simular) {
-    const cambios = Object.keys(WHATSAPP_PROPS).filter((k) => b[k] !== undefined && JSON.stringify(b[k]) !== JSON.stringify(actual?.[k] ?? null))
-      .map((k) => ({ campo: k, antes: actual?.[k] ?? null, despues: b[k] }));
-    const reanuda = Boolean(b.reanudar && actual?.pausado);
-    return { vista_previa: true, aviso: cambios.length || reanuda ? AVISO_CONFIRMAR : 'No cambia nada: ya está así.', cambios, reanuda,
-      ...(actual?.pausado ? { pausado: { motivo: actual.pausa_motivo, desde: actual.pausado_at } } : {}) };
-  }
-  await whatsapp.configurar(params.client, b);
-  await asOwner((c) => audit(c, user, params.client, b.reanudar ? 'admin.sdr.whatsapp.reanudar' : 'admin.sdr.whatsapp',
-    Object.fromEntries(Object.entries(b).filter(([k]) => k !== 'numero'))));
-  return { sdr: await asOwner((c) => leerSdr(c, user, params.client)) };
-};
-
 // ----- campañas (docs/21 §3.2 y §6.2; etapa C1)
 //
 // Las dos clases de usuario usan las mismas rutas: qué campo puede tocar cada uno según el modo del
@@ -1081,8 +1030,8 @@ const OPS_PANEL = {
   'admin.mailbox.check': 'prueba de buzón', 'admin.mailbox.pause': 'buzón pausado', 'admin.mailbox.activate': 'buzón reactivado',
   'admin.mailbox.delete': 'buzón eliminado', 'admin.sdr.ajustes': 'ajustes cambiados', 'admin.sdr.restaurar': 'ajustes vueltos atrás',
   'admin.sdr.config': 'configuración del SDR', 'admin.sdr.no_contactar': 'alta en no contactar',
-  'admin.sdr.no_contactar.quitar': 'baja de no contactar', 'admin.sdr.no_contactar.sync': 'bajas de una sincronización aceptadas', 'admin.sdr.whatsapp': 'reglas de WhatsApp',
-  'admin.sdr.whatsapp.reanudar': 'WhatsApp reanudado', 'admin.domain.check': 'dominio verificado',
+  'admin.sdr.no_contactar.quitar': 'baja de no contactar', 'admin.sdr.no_contactar.sync': 'bajas de una sincronización aceptadas', 
+  'admin.domain.check': 'dominio verificado',
   'admin.sdr.dripify': 'cuenta de Dripify', 'admin.sdr.despertador': 'despertador', 'admin.user.create': 'alta de usuario', 'admin.user.bot': 'alta del usuario bot',
   'admin.sdr.aprobacion': 'aprobación decidida en el panel',
   'admin.sdr.crm': 'conexión con el CRM', 'admin.sdr.crm.cargar': 'carga en el CRM pedida', 'admin.sdr.crm.reintentar': 'carga en el CRM reintentada',
@@ -1113,7 +1062,7 @@ export const monitorVer = async ({ user, params }) => {
     ahora: new Date().toISOString(),
     zona_horaria: base.cfg?.zona_horaria ?? 'America/Argentina/Buenos_Aires',
     sdr_activo: Boolean(base.cfg),
-    canales: m ? monitor.canales({ cfg: base.cfg, calibracion: m.calibracion, buzones: base.buzones, dripify: m.dripify, wa: m.wa }) : [],
+    canales: m ? monitor.canales({ cfg: base.cfg, calibracion: m.calibracion, buzones: base.buzones, dripify: m.dripify }) : [],
     esperando_ok: m?.esperando_ok ?? 0,
     eventos,
   };
@@ -1626,7 +1575,6 @@ export const resumenVer = async ({ user, params }) => {
             order by inicio desc limit 5`, [params.client])).rows : undefined,
       };
     }));
-    out.whatsapp = await whatsapp.estado(params.client);
     out.crm = await crm.estado(params.client);
     // «No contactar» desde el CRM (docs/35 §8.1): atrasada o con bajas esperando, necesita atención.
     out.no_contactar_sync = (await ncSync.estado(params.client)).filter((s) => s.atrasada || s.estado === 'sospechosa')
@@ -1855,7 +1803,6 @@ export const PASOS_ALTA = [
   { etapa: 'Correo', clave: 'buzones', titulo: 'Buzones' },
   { etapa: 'Correo', clave: 'dominios', titulo: 'Dominios: SPF, DKIM y DMARC' },
   { etapa: 'Canales', clave: 'linkedin', titulo: 'LinkedIn · Dripify' },
-  { etapa: 'Canales', clave: 'whatsapp', titulo: 'WhatsApp' },
   { etapa: 'Canales', clave: 'crm', titulo: 'CRM · HubSpot o planilla' },
   { etapa: 'Bots', clave: 'asci', titulo: 'Usuario de ASCI', manual: true },
   { etapa: 'Bots', clave: 'token', titulo: 'Acceso de los bots al gateway' },
@@ -1919,7 +1866,6 @@ async function datosDelAlta(c, user, clientId) {
   const d = sdr.dripify;
   out.linkedin = d?.api_key && d?.ultimo_ok_at && !d?.ultimo_error ? { hecho: true }
     : { hecho: false, falta: !d?.api_key ? 'Sin la API key de Dripify.' : d.ultimo_error ? `Error: ${d.ultimo_error}` : 'Falta probar la conexión.' };
-  out.whatsapp = sdr.whatsapp?.activo ? { hecho: true } : { hecho: false, falta: 'WhatsApp no está activado.' };
   out.crm = crm.conectada(crmCx) && crmCx.estado === 'activa' ? { hecho: true }
     : { hecho: false, falta: crm.conectada(crmCx) ? `La conexión está ${crmCx.estado}.`
       : crmCx?.proveedor === 'sheets' && crmCx.planilla_id ? 'Falta verificar la planilla: la pestaña con el código que muestra el panel.'
@@ -2060,7 +2006,6 @@ export const ALTA_DESDE_CLAUDE = {
   buzones: { como: 'fuera', motivo: 'La contraseña de cada buzón es un secreto: se carga en el panel (Canales → Correo, de a uno o con «Importar archivo»), nunca por el chat.' },
   dominios: { como: 'fuera', motivo: 'Se verifican después de cargar los buzones; dominios_ver dice qué publicar en el DNS.' },
   linkedin: { como: 'fuera', motivo: 'La API key de Dripify es un secreto: se carga en Administración → LinkedIn.' },
-  whatsapp: { como: 'datos', con: 'whatsapp' },
   crm: { como: 'fuera', motivo: 'El token de HubSpot es un secreto, y la planilla se verifica en el panel: Canales → CRM.' },
   asci: { como: 'marcar' },
   token: { como: 'fuera', motivo: 'Se hace en Grok: «Conectar» en el conector SDRBOT, entrando con un usuario de Biguá y eligiendo ' +
@@ -2120,7 +2065,6 @@ export function esquemaFichaAlta() {
     no_contactar: { type: 'array', maxItems: 500, items: objeto({ valor: { type: 'string', maxLength: 300 }, motivo: { type: 'string', maxLength: 200 } }, ['valor']),
       description: 'Dominios, mails o empresas por nombre a los que no se les escribe nunca.' },
     campana: campana,
-    whatsapp: objeto(WHATSAPP_PROPS, [], { description: 'Las reglas del turno de WhatsApp (Administración → WhatsApp): número, horario, días, pausas y topes.' }),
     pasos: objeto(Object.fromEntries(PASOS_ALTA.map((p) => [p.clave, PASO_MARCA])), [],
       { description: 'Para marcar un paso: listo (sólo los que se hacen a mano), no_aplica, o esperando una definición (con qué falta y quién lo define).' }),
     campos_pendientes: objeto(Object.fromEntries(CAMPOS_EMPRESA.map((c) => [c.clave, objeto({ que: { type: 'string', maxLength: 500 }, quien: { type: 'string', maxLength: 120 } }, ['que'])])), [],
@@ -2144,7 +2088,7 @@ async function planDelAlta(user, f) {
   const errores = [];
   const prueba = (que, fn) => { try { return fn(); } catch (e) { errores.push(`${que}: ${e.message}`); return undefined; } };
   const id = f.cliente.id;
-  const { existe, cfg, nombre, usuarios, campanasExistentes, wa } = await asOwner(async (c) => {
+  const { existe, cfg, nombre, usuarios, campanasExistentes } = await asOwner(async (c) => {
     const cl = (await c.query(`select name from mailgw.client where id = $1`, [id])).rows[0];
     return {
       existe: Boolean(cl), nombre: cl?.name,
@@ -2152,7 +2096,6 @@ async function planDelAlta(user, f) {
       usuarios: (await c.query(`select email, client_id from mailgw.admin_user where email = any($1::text[])`,
         [(f.usuarios ?? []).map((u) => String(u.email).trim().toLowerCase())])).rows,
       campanasExistentes: (await c.query(`select nombre from sdr.campana where client_id = $1`, [id])).rows.map((r) => r.nombre),
-      wa: await whatsapp.ver(c, id),
     };
   });
   if (!existe) plan.push({ paso: 'cliente', que: `Crear el cliente ${id} («${f.cliente.nombre}»).` });
@@ -2199,13 +2142,6 @@ async function planDelAlta(user, f) {
       if (ok) plan.push({ paso: 'campana', que: `Crear la campaña «${cols.nombre}» (${TIPOS[cols.tipo ?? 'prospeccion'].titulo}) en borrador.` });
     }
   }
-  if (f.whatsapp && Object.keys(f.whatsapp).length) {
-    const ok = prueba('WhatsApp', () => { controlarWhatsapp(V.whatsapp(f.whatsapp), wa); return true; });
-    if (ok) {
-      const w = f.whatsapp;
-      plan.push({ paso: 'whatsapp', que: `WhatsApp: ${Object.keys(w).join(', ')}${w.activo === true ? ' (queda activo)' : w.activo === false ? ' (queda apagado)' : ''}.` });
-    }
-  }
   for (const [clave, m] of Object.entries(f.pasos ?? {})) {
     const p = PASOS_ALTA.find((x) => x.clave === clave);
     if (m.estado === 'listo' && !p.manual) { errores.push(`Paso «${p.titulo}»: queda listo solo, cuando los datos están completos; no se marca a mano.`); continue; }
@@ -2248,10 +2184,6 @@ export const altaCargar = async ({ user, body }) => {
       const { ajustes: aj = {}, ...cols } = f.campana;
       await campanaCrear({ user, params, body: { tipo: 'prospeccion', ...cols, ajustes: aj, nota: 'Creada desde Claude (alta)' } });
       hecho.push('campana');
-    }
-    if (f.whatsapp && Object.keys(f.whatsapp).length) {
-      await whatsappGuardar({ user, params, body: f.whatsapp });
-      hecho.push('whatsapp');
     }
     for (const [clave, m] of Object.entries(f.pasos ?? {})) {
       await asistentePasoGuardar({ user, params: { client: id, ambito: 'alta', paso: clave }, body: m });

@@ -109,7 +109,6 @@ route('POST', '/clients/:client/crm/probar', S.crmProbar);
 route('POST', '/clients/:client/crm/vista-previa', S.crmVistaPrevia);
 route('POST', '/clients/:client/crm/cargar', S.crmCargar);
 route('POST', '/clients/:client/crm/cargas/:id/reintentar', S.crmReintentar);
-route('PUT', '/clients/:client/sdr/whatsapp', S.whatsappGuardar);
 route('GET', '/clients/:client/sdr/campanas', S.campanasListar);
 route('POST', '/clients/:client/sdr/campanas', S.campanaCrear);
 route('GET', '/clients/:client/sdr/campanas/:id', S.campanaVer);

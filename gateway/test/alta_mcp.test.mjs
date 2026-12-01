@@ -31,7 +31,7 @@ const FICHA = {
       tono: 'Cercano, técnico, sin exagerar.', idioma: 'Español, de vos',
       responsable_positivos: 'Ana Pérez', responsable_email: 'ana@altamcp.test',
       prueba_social: ['Banca: regresión de 5 días a 6 horas (caso publicado)'], excluir: ['Consultoras de testing'] } },
-  pasos: { asci: { estado: 'listo' }, whatsapp: { estado: 'no_aplica' }, crm: { estado: 'esperando', que: 'Si usan HubSpot o planilla', quien: 'el cliente' } },
+  pasos: { asci: { estado: 'listo' }, crm: { estado: 'esperando', que: 'Si usan HubSpot o planilla', quien: 'el cliente' } },
   campos_pendientes: { firma: { que: 'La firma de los buzones nuevos', quien: 'Ana' } },
 };
 
@@ -40,7 +40,7 @@ test('la vista previa arma el plan y no crea nada', async () => {
   assert.equal(r.vista_previa, true);
   assert.match(r.confirmar, /confirmar: true/);
   const pasos = r.plan.map((p) => p.paso);
-  for (const p of ['cliente', 'sdr', 'empresa', 'usuario', 'exclusiones', 'campana', 'asci', 'whatsapp', 'crm', 'campo']) {
+  for (const p of ['cliente', 'sdr', 'empresa', 'usuario', 'exclusiones', 'campana', 'asci', 'crm', 'campo']) {
     assert.ok(pasos.includes(p), `el plan no dice nada de ${p}`);
   }
   assert.equal((await q(`select count(*)::int as n from mailgw.client where id = $1`, [ID])).rows[0].n, 0);
@@ -88,11 +88,9 @@ test('con confirmar carga lo mismo que el asistente y dice lo que no pasa por el
   assert.equal(pasos.empresa.estado, 'esperando', 'la firma quedó pendiente, y es de «Quién es»');
   assert.equal(pasos.interesados, undefined, 'quién toma a los interesados se carga en la campaña');
   assert.equal(pasos.asci.estado, 'listo');
-  assert.equal(pasos.whatsapp.estado, 'no_aplica');
   assert.equal(pasos.crm.estado, 'esperando');
   assert.equal(pasos.crm.quien, 'el cliente');
   assert.ok(r.fuera_del_chat.some((x) => x.paso === 'Buzones' && /contraseña/.test(x.motivo)));
-  assert.ok(!r.fuera_del_chat.some((x) => x.paso === 'WhatsApp'), 'lo que no aplica no queda como pendiente');
   // El asistente del panel ve lo mismo.
   const panel = await S.altaVer({ user: op, params: { client: ID } });
   assert.equal(panel.listos, r.alta.listos);

@@ -241,7 +241,7 @@ function paginaElegirCliente(res, { pedido, login, cliente, ru, clientes, conPan
 <input type="radio" name="destino" value="cliente:${escapar(k.id)}"${i === 0 && !conPanel ? ' checked' : ''} required> ${escapar(k.name)}</label>`).join('');
   return pagina(res, 200, 'Conectar los bots', `
 <p><b>${escapar(cliente)}</b> va a usar el SDR como los bots de Grok del cliente que elijas: leer y mandar correo por sus
-buzones dentro de sus topes, las reglas, el registro, los pedidos y las aprobaciones, LinkedIn y WhatsApp. Sólo de ese cliente, y sin entrar al panel.</p>
+buzones dentro de sus topes, las reglas, el registro, los pedidos y las aprobaciones, y LinkedIn. Sólo de ese cliente, y sin entrar al panel.</p>
 <form method="post" action="/oauth/login">
 ${oculto('pedido', pedido)}${oculto('login', login)}
 ${conPanel ? `<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="radio" name="destino" value="panel" required> El panel (todos los clientes, con tu usuario)</label>` : ''}
@@ -257,7 +257,7 @@ function paginaConsentimiento(res, { pedido, login, cliente, ru, user, alcance }
     return pagina(res, 200, 'Conectar los bots', `
 <p><b>${escapar(cliente)}</b> va a poder usar el SDR de <b>${escapar(alcance)}</b> como sus bots, con el usuario <b>${escapar(user.email)}</b>:</p>
 <ul class="suave"><li>leer y mandar correo por los buzones del cliente, dentro de sus topes;</li>
-<li>las reglas, el registro, los pedidos entre bots y pedir aprobaciones;</li><li>LinkedIn y WhatsApp por el gateway.</li></ul>
+<li>las reglas, el registro, los pedidos entre bots y pedir aprobaciones;</li><li>LinkedIn por el gateway.</li></ul>
 <p class="suave">No entra al panel ni ve contraseñas. La conexión se ve y se desconecta en el panel, en «Conexiones». Vence si no se usa en 30 días.</p>
 <form method="post" action="/oauth/login">
 ${oculto('pedido', pedido)}${oculto('login', login)}

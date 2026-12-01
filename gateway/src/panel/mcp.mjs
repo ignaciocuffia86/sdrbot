@@ -4,7 +4,7 @@
 // y un operador de Biguá ve todos. El MCP de los bots (/mcp, src/mcp.mjs) no cambia.
 //
 // M1: lectura. M2: decidir aprobaciones (aprobacion_decidir). M3: gestionar (campañas, Empresa, No
-// contactar, listas, buzones, dominios, WhatsApp). M4: el alta desde Claude (alta_cargar).
+// contactar, listas, buzones, dominios). M4: el alta desde Claude (alta_cargar).
 //
 // Todo lo que cambia algo tiene vista previa: sin confirmar corre la misma operación del panel y la
 // deshace (servicio.mjs, simulable), así que la vista previa valida lo mismo que el cambio de verdad.
@@ -166,7 +166,7 @@ const TOOLS = [
   {
     name: 'resumen',
     description: 'Cómo va el SDR de un cliente: la semana (mails, LinkedIn, respuestas, positivos) en total y por campaña, '
-      + 'la calibración, las aprobaciones pendientes, el correo y LinkedIn sin atender, buzones, dominios, Dripify y WhatsApp.',
+      + 'la calibración, las aprobaciones pendientes, el correo y LinkedIn sin atender, buzones, dominios y Dripify.',
     inputSchema: obj({ cliente: CLIENTE }),
     run: async (user, a) => S.resumenVer(await ctxDe(user, a)),
   },
@@ -596,22 +596,6 @@ const TOOLS = [
         return { vista_previa: true, aviso: AVISO_CONFIRMAR, dominio: d, antes: actual.dkim_selectors ?? [], despues: (a.selectores ?? []).map((x) => String(x).toLowerCase()) };
       }
       return S.dominioSelectores({ ...ctx, params: { ...ctx.params, domain: d }, body: { selectors: a.selectores ?? [] } });
-    },
-  },
-  {
-    name: 'whatsapp_configurar', soloBigua: true, escribe: true,
-    description: 'Las reglas del turno de WhatsApp de un cliente (docs/22), como en Administración → WhatsApp: si está activo, el número, '
-      + 'el horario y los días, las pausas entre mensajes, los topes y si cada mensaje espera aprobación. Con reanudar: true lo saca de '
-      + 'una pausa automática. Pasá sólo lo que cambia. Primero sin confirmar (antes y después), después con confirmar: true.',
-    get inputSchema() {
-      return obj({ cliente: CLIENTE, ...S.WHATSAPP_PROPS, reanudar: { type: 'boolean', description: 'Sacarlo de una pausa automática.' },
-        confirmar: CONFIRMAR });
-    },
-    run: async (user, a) => {
-      const { cliente: _c, confirmar, ...body } = a;
-      const ctx = await ctxDe(user, a);
-      const r = await S.whatsappGuardar({ ...ctx, body, simular: !confirmar });
-      return r.vista_previa ? r : { whatsapp: r.sdr.whatsapp };
     },
   },
   {

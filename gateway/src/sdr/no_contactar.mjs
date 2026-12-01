@@ -1,7 +1,7 @@
 // La lista de no contactar del cliente (docs/21 §3.3 y docs/27 §2): dominios, mails y empresas por
 // nombre a los que el SDR no les escribe nunca. Este módulo normaliza lo que se carga en el panel y
 // busca coincidencias; los que la hacen cumplir son el registro (cuentas y personas), el envío de
-// mails, WhatsApp y la carga en Dripify.
+// mails y la carga en Dripify.
 //
 // Una empresa por nombre se guarda por su clave (sdr.empresa_clave, en la base: minúsculas, sin
 // tildes ni puntuación ni forma societaria) y se compara con la clave del nombre de la cuenta.
@@ -64,7 +64,7 @@ export function leerCsv(texto) {
 
 // Qué chocan con la lista, o con una semilla del ICP (docs/27 §2: una cuenta modelo que cargó el
 // cliente y a la que no se le escribe; Vercel 01M73616907NW21T3B4WY6VAD3). Así el alta de personas,
-// el envío y la respuesta de mails, Dripify y WhatsApp, que ya preguntan acá, frenan también a las
+// el envío y la respuesta de mails y Dripify, que ya preguntan acá, frenan también a las
 // semillas: por su cuenta, por su dominio (y subdominios) o por el mail de una persona de ella.
 // valores: mails o dominios; un dominio de la lista cubre también sus
 // subdominios («empresa.com» frena a «ana@ventas.empresa.com»). Las empresas por nombre se comparan

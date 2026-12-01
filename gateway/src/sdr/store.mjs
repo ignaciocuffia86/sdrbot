@@ -17,7 +17,7 @@ import * as metricas from './metricas.mjs';
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
 export const INTERNOS = new Set(['pedido', 'decision']);
-const SALIENTES = new Set(['mail.enviado', 'linkedin.cargado', 'linkedin.invitacion', 'linkedin.mensaje', 'whatsapp.enviado']);
+const SALIENTES = new Set(['mail.enviado', 'linkedin.cargado', 'linkedin.invitacion', 'linkedin.mensaje']);
 const FINALES = ['descartado', 'baja', 'negativo', 'en_crm'];
 
 export const errorsSdr = {
@@ -1045,7 +1045,7 @@ export async function pedirAprobacion(clientId, a, meta) {
 //
 // Los mensajes los puede decidir el cliente si su configuración lo deja (aprueba); el resto, sólo
 // Biguá. Con aprueba = 'cliente', Biguá puede rechazar un mensaje pero no aprobarlo.
-export const TIPOS_MENSAJE = ['calibracion_mail', 'respuesta_positivo', 'whatsapp_primero'];
+export const TIPOS_MENSAJE = ['calibracion_mail', 'respuesta_positivo'];
 
 // Una persona que respondió positivo sigue siéndolo cuando el CRM la carga (en_crm): la carga corre
 // sola apenas se aprueba la respuesta, antes de que la respuesta salga. Contestarle pide aprobación
@@ -1112,7 +1112,7 @@ async function controlarCopia(c, clientId, cfg, p, cc) {
   }
   if (p.email && cc.includes(p.email)) throw new GatewayError('copia_no_permitida', 'El prospecto no va en copia: ya es el destinatario.', 422);
 }
-const SQL_MENSAJE = `a.tipo in ('calibracion_mail', 'respuesta_positivo', 'whatsapp_primero')`;
+const SQL_MENSAJE = `a.tipo in ('calibracion_mail', 'respuesta_positivo')`;
 const SQL_APRUEBA = `coalesce((select cc.aprueba from sdr.cliente_config cc where cc.client_id = a.client_id), 'bigua')`;
 // Lo que Biguá tiene para decidir (aprobar o rechazar): lo que el orquestador le presenta.
 export const SQL_BIGUA_DECIDE = `(not ${SQL_MENSAJE} or ${SQL_APRUEBA} <> 'cliente')`;

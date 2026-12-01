@@ -304,7 +304,7 @@ async function renderClient(clientId, tab, sub, resto = []) {
 // Biguá lo habilitó (Administración → Operación); si no, los ve y los decide Biguá en el chat.
 
 const TIPO_APROBACION = {
-  calibracion_mail: 'Primer contacto', respuesta_positivo: 'Respuesta a un positivo', whatsapp_primero: 'Primer WhatsApp',
+  calibracion_mail: 'Primer contacto', respuesta_positivo: 'Respuesta a un positivo',
   crm_mapeo: 'Mapeo del CRM', crm_cambio: 'Cambio en el CRM', otro: 'Otra',
 };
 const QUIEN_APRUEBA = {
@@ -440,7 +440,6 @@ async function resumenView({ clientId, bigua, base }) {
       aviso('err', `CRM: ${r.crm.proveedor === 'sheets' ? 'el gateway no puede escribir en la planilla' : 'HubSpot rechazó el token'}. Las cargas esperan en cola.${r.crm.ultimo_error ? ` ${r.crm.ultimo_error}` : ''}`, `${base}/canales`, 'Reconectar');
     }
     if (r.crm?.con_problema) aviso('err', `${plural(r.crm.con_problema, 'positivo no se pudo', 'positivos no se pudieron')} cargar en el CRM.`, `${base}/canales`, 'Ver');
-    if (r.whatsapp?.pausado) aviso('err', `WhatsApp en pausa: ${r.whatsapp.pausa_motivo ?? 'bloqueo'}.`, bigua ? `${base}/admin/integraciones` : `${base}/canales`, bigua ? 'Revisar y reanudar' : 'Ver');
     for (const s of r.no_contactar_sync ?? []) {
       if (s.estado === 'sospechosa') aviso('err', `La sincronización de «No contactar» desde ${s.origen} habría quitado demasiadas entradas de una vez y no quitó ninguna.`, `${base}/empresa#no-contactar`, 'Revisar');
       else aviso('err', `«No contactar» no se sincroniza desde ${s.origen} hace más de 48 horas${s.ultima_at ? ` (última: ${fmtDate(s.ultima_at)})` : ''}: los bots no cargan personas nuevas.`, `${base}/empresa#no-contactar`, 'Ver');
@@ -721,7 +720,7 @@ function pistaColumna(c, d) {
   if (c.clave === 'dripify_campana_id' && d.dripify_defecto !== undefined) {
     return d.dripify_defecto
       ? `Vacío: usa la campaña por defecto de la cuenta de Dripify (${d.dripify_defecto}). Se cambia sólo si esta campaña va a otra campaña de Dripify.`
-      : 'La cuenta de Dripify no tiene campaña por defecto (Administración → LinkedIn y WhatsApp): sin una acá, esta campaña no carga a nadie en LinkedIn.';
+      : 'La cuenta de Dripify no tiene campaña por defecto (Administración → LinkedIn): sin una acá, esta campaña no carga a nadie en LinkedIn.';
   }
   return null;
 }
@@ -1300,7 +1299,7 @@ async function noContactarCard(clientId) {
 // ----- canales
 
 // Canales (docs/29 §Pestañas): lo que el cliente conecta y ve. El correo y el CRM se cargan acá; de
-// LinkedIn y WhatsApp se ve el estado, y su configuración técnica es de Biguá (Administración).
+// LinkedIn se ve el estado, y su configuración técnica es de Biguá (Administración).
 async function canalesView({ clientId, data, bigua, base, reload }) {
   const resumen = await api('GET', `/clients/${enc(clientId)}/resumen`);
   const configurar = bigua ? h('a', { class: 'btn', href: `${base}/admin/integraciones` }, 'Configurar') : null;
@@ -1317,21 +1316,13 @@ async function canalesView({ clientId, data, bigua, base, reload }) {
   const pronto = (titulo, texto) => h('div', { class: 'card' },
     h('div', { class: 'row spread' }, h('strong', {}, titulo), h('span', { class: 'badge b-mute' }, 'próximamente')),
     h('p', { class: 'small muted' }, texto));
-  const w = resumen.whatsapp;
-  const wa = h('section', { class: 'card' },
-    h('div', { class: 'row spread' }, h('h2', { class: 'first' }, 'WhatsApp'), h('div', { class: 'row' }, whatsappBadge(w), configurar?.cloneNode(true) ?? null)),
-    h('p', { class: 'small muted' }, 'Sólo para seguir una conversación con quien ya respondió o ya tiene chat con nosotros: nunca a números fríos. ' +
-      (bigua ? 'El horario, las pausas y los topes se configuran en Administración.' : 'Lo activa Biguá.')),
-    w?.activo ? h('p', { class: 'small' }, `Horario ${w.horario} · ${w.hoy.enviados} de ${w.hoy.tope_dia} mensajes hoy`) : null,
-    w?.pausado ? h('p', { class: 'small err' }, w.pausa_motivo ?? 'En pausa.') : null);
   return h('div', { class: 'stack' },
     h('section', { class: 'stack' }, h('h2', { class: 'first' }, 'Correo'), mailboxesView(data, reload),
       h('h3', {}, 'Dominios'), await domainsView(clientId, reload)),
     h('section', { class: 'stack' }, h('h2', {}, 'CRM'), resumen.sdr_activo
       ? await crmView(clientId, bigua, reload)
       : pronto('CRM · HubSpot o planilla', 'Se conecta cuando el SDR esté activado: los positivos aprobados se cargan solos en HubSpot o en una planilla de Google Sheets.')),
-    h('section', { class: 'stack' }, h('h2', {}, 'LinkedIn'), linkedin),
-    h('section', { class: 'stack' }, h('h2', {}, 'WhatsApp'), wa));
+    h('section', { class: 'stack' }, h('h2', {}, 'LinkedIn'), linkedin));
 }
 
 // ----- CRM (docs/23): la conexión con HubSpot o con una planilla de Google Sheets (§14), la cola
@@ -1612,62 +1603,6 @@ function crmCargasCards(clientId, d, pintar) {
   return [sinCargar, cargas];
 }
 
-function whatsappBadge(w) {
-  if (!w?.activo) return h('span', { class: 'badge b-mute' }, 'no activado');
-  if (w.pausado) return h('span', { class: 'badge b-err' }, 'en pausa');
-  return h('span', { class: 'badge b-ok' }, w.en_horario ? 'activo' : 'activo · fuera de horario');
-}
-
-// Las reglas del turno de WhatsApp (docs/22): las hace cumplir el gateway, no el bot.
-function whatsappCard(clientId, sdr, w, reload) {
-  const c = sdr.whatsapp ?? {};
-  const num = (name, v, min, max) => h('input', { name, type: 'number', min, max, required: true, value: v });
-  const form = h('form', { class: 'card' },
-    h('div', { class: 'row spread' }, h('h2', { class: 'first' }, 'WhatsApp · seguimiento'), whatsappBadge(w)),
-    h('p', { class: 'muted small' }, 'El bot whatsapp manda desde WhatsApp Web, en el navegador de su asiento de Grok. Antes de cada mensaje le pide ' +
-      'el turno al gateway, que sólo se lo da dentro del horario, con una pausa al azar entre envíos, sin pasar los topes, a contactos ' +
-      'tibios (ya respondieron o ya tienen chat) y sin repetir un texto en 24 horas. Si WhatsApp avisa un bloqueo, todo queda en pausa.'),
-    w?.pausado ? h('div', { class: 'note' }, h('strong', {}, 'En pausa. '), w.pausa_motivo ?? '', ` (${fmtDate(w.pausado_at)}). `,
-      'Revisá la sesión de WhatsApp Web en el asiento antes de reanudar.') : null,
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'activo', checked: Boolean(c.activo) }), 'WhatsApp activado para este cliente'),
-    h('div', { class: 'cols2' },
-      field('Número de la sesión', h('input', { name: 'numero', value: c.numero ?? '', placeholder: '+54 9 11 5555 5555' }), 'Sólo para mostrar.'),
-      field('Primer mensaje a cada persona', h('label', { class: 'check' },
-        h('input', { type: 'checkbox', name: 'aprobar_primero', checked: c.aprobar_primero ?? true }), 'Con el OK del operador'))),
-    h('div', { class: 'cols2' },
-      field('Desde (hora del cliente)', num('hora_desde', c.hora_desde ?? 8, 0, 23)),
-      field('Hasta', num('hora_hasta', c.hora_hasta ?? 24, 1, 24))),
-    h('label', {}, 'Días'),
-    h('div', { class: 'row' }, DIAS.map((x, i) => h('label', { class: 'check' },
-      h('input', { type: 'checkbox', name: 'dia', value: i + 1, checked: (c.dias ?? [1, 2, 3, 4, 5, 6, 7]).includes(i + 1) }), x))),
-    h('div', { class: 'cols2' },
-      field('Pausa entre envíos: mínimo (segundos)', num('pausa_min_seg', c.pausa_min_seg ?? 20, 5, 600)),
-      field('Máximo (segundos)', num('pausa_max_seg', c.pausa_max_seg ?? 60, 5, 1800))),
-    h('div', { class: 'cols2' },
-      field('Mensajes por persona por día', num('tope_contacto_dia', c.tope_contacto_dia ?? 8, 1, 50)),
-      field('Mensajes por día en total', num('tope_dia', c.tope_dia ?? 60, 1, 500))));
-  const err = h('p', { class: 'err', role: 'alert' });
-  const btn = h('button', { type: 'submit', class: 'primary' }, 'Guardar');
-  const reanudar = w?.pausado ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('PUT', `/clients/${enc(clientId)}/sdr/whatsapp`, { reanudar: true }), err);
-    if (r) { toast('WhatsApp reanudado.'); reload(); }
-  } }, 'Reanudar') : null;
-  form.append(err, h('div', { class: 'row' }, btn, reanudar));
-  form.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(form);
-    const body = {
-      activo: fd.get('activo') === 'on', aprobar_primero: fd.get('aprobar_primero') === 'on',
-      numero: String(fd.get('numero') ?? '').trim() || null, dias: fd.getAll('dia').map(Number),
-      ...Object.fromEntries(['hora_desde', 'hora_hasta', 'pausa_min_seg', 'pausa_max_seg', 'tope_contacto_dia', 'tope_dia']
-        .map((k) => [k, Number(fd.get(k))])),
-    };
-    const r = await busy(btn, () => api('PUT', `/clients/${enc(clientId)}/sdr/whatsapp`, body), err);
-    if (r) { toast('Reglas de WhatsApp guardadas.'); reload(); }
-  });
-  return form;
-}
-
 // ----- administración (sólo Biguá)
 
 function sdrTecnico(clientId, sdr, reload) {
@@ -1698,7 +1633,7 @@ function sdrTecnico(clientId, sdr, reload) {
       [['bigua', 'Biguá, en el chat del orquestador'], ['cliente_y_bigua', 'El cliente o Biguá: vale la primera decisión'],
         ['cliente', 'Sólo el cliente: Biguá puede rechazar, no aprobar']].map(([x, label]) => h('label', { class: 'check' },
         h('input', { type: 'radio', name: 'aprueba', value: x, checked: (t?.aprueba ?? 'cliente_y_bigua') === x }), label)),
-      h('p', { class: 'small muted' }, 'Vale para los mails de primer contacto, las respuestas a positivos y el primer WhatsApp. Lo del CRM lo aprueba siempre Biguá.')),
+      h('p', { class: 'small muted' }, 'Vale para los mails de primer contacto, y las respuestas a positivos. Lo del CRM lo aprueba siempre Biguá.')),
     t?.version_fija ? h('p', { class: 'note' }, `Este cliente está fijado a la versión ${t.version_fija} de las reglas (se cambia por la CLI).`) : null);
   const err = h('p', { class: 'err', role: 'alert' });
   const btn = h('button', { type: 'submit', class: 'primary' }, t ? 'Guardar configuración' : 'Activar el SDR');
@@ -1868,7 +1803,7 @@ function dripifyCard(clientId, d, reload, { nuevo = false, cancelar = null } = {
   return form;
 }
 
-const ADMIN = [['operacion', 'Operación'], ['bots', 'Bots y despertadores'], ['integraciones', 'LinkedIn y WhatsApp'], ['usuarios', 'Usuarios'], ['tokens', 'Tokens de Grok Bot']];
+const ADMIN = [['operacion', 'Operación'], ['bots', 'Bots y despertadores'], ['integraciones', 'LinkedIn'], ['usuarios', 'Usuarios'], ['tokens', 'Tokens de Grok Bot']];
 
 async function adminView({ clientId, data, base, reload }, sub) {
   if (!ADMIN.some(([k]) => k === sub)) sub = 'operacion';
@@ -1885,13 +1820,13 @@ async function adminView({ clientId, data, base, reload }, sub) {
         sdrTecnico(clientId, sdr, reload));
     } else if (!sdr.activo) {
       contenido = h('div', { class: 'card empty' }, sub === 'integraciones'
-        ? 'Activá el SDR en Operación para configurar LinkedIn y WhatsApp.' : 'Activá el SDR en Operación para configurar los bots.');
+        ? 'Activá el SDR en Operación para configurar LinkedIn.' : 'Activá el SDR en Operación para configurar los bots.');
     } else if (sub === 'integraciones') {
       // Lo técnico de los canales que opera Biguá (docs/29 §Pestañas); el cliente ve su estado en Canales.
       const r = await api('GET', `/clients/${enc(clientId)}/resumen`);
       contenido = h('div', { class: 'stack' },
-        h('p', { class: 'small muted' }, 'La configuración técnica de LinkedIn y WhatsApp. El cliente ve el estado de cada uno en Canales.'),
-        dripifyPerfiles(clientId, sdr, reload), whatsappCard(clientId, sdr, r.whatsapp, reload));
+        h('p', { class: 'small muted' }, 'La configuración técnica de LinkedIn. El cliente ve su estado en Canales.'),
+        dripifyPerfiles(clientId, sdr, reload));
     } else {
       const activos = sdr.tecnico.bots_activos;
       contenido = h('div', { class: 'stack' },
@@ -2361,7 +2296,6 @@ const OPS = {
   'admin.sdr.despertador.apagar': 'despertador apagado',
   'admin.sdr.dripify': 'cuenta de Dripify', 'admin.sdr.dripify.webhook': 'URL del webhook de Dripify',
   'admin.sdr.no_contactar': 'alta en no contactar', 'admin.sdr.no_contactar.quitar': 'baja de no contactar',
-  'admin.sdr.whatsapp': 'reglas de WhatsApp', 'admin.sdr.whatsapp.reanudar': 'WhatsApp reanudado',
   'admin.sdr.crm': 'conexión con el CRM', 'admin.sdr.crm.cargar': 'carga en el CRM pedida',
   'admin.sdr.crm.reintentar': 'carga en el CRM reintentada',
 };
@@ -2527,7 +2461,6 @@ const GUIA_ALTA = {
   buzones: 'Las casillas de los dominios secundarios, cada una a nombre de una persona real del equipo del cliente, con su firma. Se cargan de a una o todas juntas con «Importar archivo» (la exportación de Infraforge, Instantly o Mailivery), y se prueban acá mismo.',
   dominios: 'SPF, DKIM y DMARC de cada dominio de envío: deciden si los mails llegan a la bandeja. Si algo está mal, la ayuda dice qué registro cargar.',
   linkedin: 'Si se suma LinkedIn: por cada perfil (una cuenta de Dripify), su API key, si invita sin nota, la prueba de conexión y la URL del webhook para su campaña.',
-  whatsapp: 'Sólo para seguir conversaciones con quien ya respondió: número, horario y tope del día.',
   crm: 'Dónde entran solos los positivos: en HubSpot (el token de la app privada, la propiedad de origen y el dueño) o, si no tiene CRM, en una planilla de Google Sheets (la URL, compartida como Editor con el mail de la cuenta de servicio y verificada con una pestaña que lleva el código del panel). Después, «Probar conexión» y la vista previa.',
   asci: 'El usuario de ASCI con el que el prospector busca cuentas y decisores.',
   token: 'Cómo llega la cuenta de Grok del cliente al gateway: «Conectar» en Grok con tu usuario de Biguá, eligiendo este cliente, o un token.',
@@ -2552,7 +2485,7 @@ const LISTA_ALTA = {
   ],
 };
 // Los pasos que un cliente puede no usar.
-const PUEDE_NO_APLICAR = new Set(['usuario', 'exclusiones', 'linkedin', 'whatsapp', 'crm']);
+const PUEDE_NO_APLICAR = new Set(['usuario', 'exclusiones', 'linkedin', 'crm']);
 
 function navAlta(alta, base, actual) {
   const nav = h('nav', { class: 'sidenav pasos', 'aria-label': 'Pasos del alta' },
@@ -2672,11 +2605,6 @@ async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
         'tu usuario de Biguá → este cliente. Si no, un token «GrokBot <Cliente>» con read, draft, send y sdr (sin manage), 120 días, ',
         'que se pega en la cabecera del conector.'), tokensView(data, reload));
     case 'linkedin': return sdr.activo ? dripifyPerfiles(clientId, sdr, reload) : faltaSdr(base);
-    case 'whatsapp': {
-      if (!sdr.activo) return faltaSdr(base);
-      const r = await api('GET', `/clients/${enc(clientId)}/resumen`);
-      return whatsappCard(clientId, sdr, r.whatsapp, reload);
-    }
     case 'crm': return sdr.activo ? crmView(clientId, true, reload) : faltaSdr(base);
     case 'despertadores': {
       if (!sdr.activo) return faltaSdr(base);

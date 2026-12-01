@@ -29,7 +29,6 @@ export const CATALOGO = {
   redactor: { etapa: 'primer_contacto', toma: ['con_contactos'], deja: 'en_contacto',
     descripcion: 'El primer mail y los textos de LinkedIn de cada persona, con un solo ángulo; pide aprobación en calibración y manda.' },
   seguimiento: { etapa: 'conversacion', atiende: ['mail', 'linkedin'], descripcion: 'Respuestas, positivos y derivación.' },
-  whatsapp: { etapa: 'conversacion', descripcion: 'El turno de WhatsApp.' },
   documentador_crm: { etapa: 'crm', toma: ['crm'], descripcion: 'Escribe en el CRM del cliente lo que dice su regla: contactados, respuestas, positivos.' },
   // El equipo por canal (docs/35).
   senales: { etapa: 'senales', equipo: 'canal', sinReglas: true, origenes: ['apify'], toma: ['candidata'], deja: 'con_contactos',

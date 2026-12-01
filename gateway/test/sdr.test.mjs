@@ -248,7 +248,6 @@ test('agenda: lo que toca hoy, sin los cerrados', async () => {
   const ag = await ok(tok.a, 'registro_agenda', { bot: 'orquestador' });
   assert.ok(ag.prospectos.some((x) => x.id === ids.laura));
   assert.ok(!ag.prospectos.some((x) => x.id === p.prospecto.id));
-  assert.equal((await ok(tok.a, 'registro_agenda', { canal: 'whatsapp' })).prospectos.length, 0);
 });
 
 test('pedidos entre bots: pendientes, resolución y escalado después de tres idas y vueltas', async () => {

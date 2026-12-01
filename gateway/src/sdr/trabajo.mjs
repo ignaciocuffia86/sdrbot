@@ -172,7 +172,7 @@ async function tomarCrm(c, clientId, k, n, meta) {
   const { rows: toques } = await c.query(
     `select e.prospecto_id, e.tipo, e.canal, e.at, e.datos->>'perfil' as perfil, lower(e.datos->>'buzon') as buzon
        from sdr.evento e where e.client_id = $1 and e.prospecto_id = any($2)
-        and e.tipo in ('linkedin.cargado', 'linkedin.invitacion', 'linkedin.conexion', 'linkedin.mensaje', 'mail.enviado', 'whatsapp.enviado') order by e.id`, [clientId, ids]);
+        and e.tipo in ('linkedin.cargado', 'linkedin.invitacion', 'linkedin.conexion', 'linkedin.mensaje', 'mail.enviado') order by e.id`, [clientId, ids]);
   const { rows: respuestas } = await c.query(
     `select prospecto_id, 'mail' as canal, clasificacion, creado_at as at from sdr.correo where client_id = $1 and prospecto_id = any($2) and tipo = 'respuesta'
      union all

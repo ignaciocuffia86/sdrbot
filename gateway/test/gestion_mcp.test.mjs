@@ -242,7 +242,7 @@ test('lista de cuentas pegada: vista previa con huella, carga, y deshacer con vi
     (e) => e.code === 'invalid_request' && /panel/.test(e.message));
 });
 
-// ---------------------------------------------------------------- buzones, dominios y WhatsApp
+// ---------------------------------------------------------------- buzones y dominios
 
 test('buzones: pausar y reactivar con vista previa; probar no muestra la contraseña', async () => {
   const previa = await tool(cli, 'buzon_estado', { buzon: `hola@${C}.test`, estado: 'paused' });
@@ -263,25 +263,3 @@ test('dominios: los selectores DKIM con vista previa; verificar sólo los domini
   await assert.rejects(tool(cli, 'dominio_verificar', { dominio: 'ajeno.test' }), (e) => e.code === 'not_found');
 });
 
-test('WhatsApp: sólo Biguá, con vista previa de antes y después y las mismas validaciones', async () => {
-  assert.ok(!toolsPara(cli).some((t) => t.name === 'whatsapp_configurar'));
-  const previa = await tool(op, 'whatsapp_configurar', { cliente: C, activo: true, numero: '+54 9 11 5555 0000', hora_desde: 9, hora_hasta: 18 });
-  assert.equal(previa.vista_previa, true);
-  assert.deepEqual(previa.cambios.map((x) => x.campo).sort(), ['activo', 'hora_desde', 'hora_hasta', 'numero']);
-  assert.equal(await cuenta(`select count(*)::int as n from sdr.whatsapp_config where client_id = $1`, [C]), 0);
-  await assert.rejects(tool(op, 'whatsapp_configurar', { cliente: C, hora_desde: 20, hora_hasta: 10 }), (e) => e.code === 'invalid_request');
-  const r = await tool(op, 'whatsapp_configurar', { cliente: C, activo: true, numero: '+54 9 11 5555 0000', hora_desde: 9, hora_hasta: 18, confirmar: true });
-  assert.equal(r.whatsapp.hora_desde, 9);
-  assert.equal((await tool(op, 'whatsapp_configurar', { cliente: C, hora_desde: 9 })).cambios.length, 0);
-});
-
-test('alta_cargar: WhatsApp llega con la ficha', async () => {
-  const ficha = { cliente: { id: 'gest-wa', nombre: 'Gest WA' }, whatsapp: { activo: true, numero: '+5491155550001', dias: [1, 2, 3, 4, 5] } };
-  const previa = await tool(op, 'alta_cargar', { ficha });
-  assert.ok(previa.plan.some((p) => p.paso === 'whatsapp' && /queda activo/.test(p.que)), JSON.stringify(previa.plan));
-  const mala = await tool(op, 'alta_cargar', { ficha: { ...ficha, whatsapp: { pausa_min_seg: 300, pausa_max_seg: 60 } } });
-  assert.ok(mala.errores.some((e) => /WhatsApp/.test(e)));
-  const r = await tool(op, 'alta_cargar', { ficha, confirmar: true });
-  assert.ok(r.hecho.includes('whatsapp'));
-  assert.equal(r.alta.pasos.find((p) => p.clave === 'whatsapp').estado, 'listo');
-});

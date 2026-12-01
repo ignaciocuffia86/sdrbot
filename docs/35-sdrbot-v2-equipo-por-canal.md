@@ -579,3 +579,23 @@ Sobre G5: sin conexión de CRM en el gateway, un positivo aprobado ya entraba a 
 cualquier novedad; no hizo falta cambiarlo.
 
 Pruebas: `gateway/test/metricas.test.mjs`.
+
+## 20. Sin legacy: sólo el diseño v2
+
+Decidido por Biguá el 01/12/2026: nada de lo que había estuvo productivo (BairesQA incluida), todo
+es parte del esqueleto. No se mantiene compatibilidad con equipos, clientes ni caminos anteriores.
+Esto reemplaza la regla del requerimiento («no rompas a los clientes que ya corren») y lo que este
+documento dice de «el equipo por etapa», «`bairesqa` no cambia» y «apagado por defecto».
+
+En producción quedó un solo tenant, `crombiedev`; se borraron `0waste`, `bairesqa` y `biguatest`.
+
+Qué se va del código:
+
+| Qué | Estado |
+|---|---|
+| WhatsApp: el turno, el bot, su panel, su herramienta del MCP y sus reglas. El teléfono de una persona queda como dato de contacto | **Hecho** (migración `032`) |
+| La carga propia del gateway al CRM (HubSpot y Google Sheets): escribe el Guardián por el conector | Pendiente |
+| El equipo por etapa (`prospector`, `buscador_avisos`, `scraper_apify`, `segmentador_hubspot`, `contactos_asci`, `seguimiento`, `documentador_crm`) y los caminos dobles que lo sostenían | Pendiente |
+| Tipos de campaña que el piloto no usa (evento, reactivación) y las cuentas desde avisos de ASCI | Pendiente |
+
+Qué se queda, por decisión explícita: las dos secuencias de canales («juntos» y «LinkedIn primero»).
