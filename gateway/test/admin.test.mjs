@@ -390,12 +390,17 @@ test('SDR: Biguá lo activa; el cliente edita lo de su empresa y su firma, no lo
   assert.equal(sin.body.data.activo, false);
 
   const act = await ctx.bigua.call('PUT', '/clients/adm-b/sdr/config',
-    { canal: 'estable', calibracion_mails: 20, bots_activos: ['orquestador', 'prospector', 'seguimiento'], zona_horaria: 'America/Argentina/Buenos_Aires' });
+    { canal: 'estable', calibracion_mails: 20, bots_activos: ['orquestador', 'senales', 'redactor', 'linkedin', 'correo'], zona_horaria: 'America/Argentina/Buenos_Aires' });
   assert.equal(act.status, 200, JSON.stringify(act.body));
   assert.equal(act.body.data.sdr.tecnico.calibracion_mails, 20);
+  // El equipo sale del catálogo: un bot que no existe (los del equipo por etapa) o sin reglas publicadas no se activa.
+  for (const bots of [['orquestador', 'prospector', 'seguimiento'], ['orquestador', 'senales', 'redactor', 'linkedin', 'correo', 'vocero']]) {
+    assert.equal((await ctx.bigua.call('PUT', '/clients/adm-b/sdr/config', { bots_activos: bots })).status, 400, bots.join(','));
+  }
+  assert.deepEqual((await ctx.bigua.call('GET', '/clients/adm-b/sdr')).body.data.tecnico.bots_activos, ['orquestador', 'senales', 'redactor', 'linkedin', 'correo']);
   const malZona = await ctx.bigua.call('PUT', '/clients/adm-b/sdr/config', { zona_horaria: 'Marte/Olimpo' });
   assert.equal(malZona.status, 400);
-  // Un solo formulario de Empresa (migración 022): lo de cada campaña no se carga acá.
+  // Un solo formulario de Empresa: lo de cada campaña no se carga acá.
   const soloEmpresa = (await ctx.bigua.call('GET', '/clients/adm-b/sdr')).body.data;
   assert.equal(soloEmpresa.formulario, undefined);
   assert.ok(!soloEmpresa.campos.some((c) => ['oferta', 'icp', 'cuentas_por_dia', 'buzones'].includes(c.clave)));
@@ -412,7 +417,10 @@ test('SDR: Biguá lo activa; el cliente edita lo de su empresa y su firma, no lo
   assert.equal(vista.body.data.tecnico, undefined, 'el cliente no ve lo técnico');
   assert.equal(vista.body.data.campos.find((c) => c.clave === 'acepta_mails_extrapolados').editable, false, 'operado: lo decide Biguá');
   assert.equal(vista.body.data.campos.find((c) => c.clave === 'firma').editable, true);
-  // El tono, las objeciones y lo demás de cómo se habla es de cada campaña (migración 024).
+  // Con qué arma guardian_crm «No contactar» lo acuerda Biguá: el cliente lo ve y no lo cambia.
+  assert.equal(vista.body.data.campos.find((c) => c.clave === 'crm_no_contactar').editable, false);
+  assert.equal((await cli.call('PUT', '/clients/adm-b/sdr/ajustes', { ajustes: { crm_no_contactar: 'Nadie' } })).status, 403);
+  // El tono, las objeciones y lo demás de cómo se habla es de cada campaña.
   for (const k of ['tono', 'idioma', 'objeciones', 'prueba_social', 'excluir', 'responsable_email']) {
     assert.ok(!vista.body.data.campos.some((c) => c.clave === k), k);
   }
@@ -461,43 +469,58 @@ test('SDR: Biguá lo activa; el cliente edita lo de su empresa y su firma, no lo
 
 test('SDR: con el rol del portal la base no deja tocar la calibración ni ver otro cliente', async () => {
   await store.asOwner((c) => c.query(
-    `insert into sdr.cliente_config (client_id, ajustes) values ('adm-a', '{"oferta":"secreta"}') on conflict do nothing`));
+    `insert into sdr.cliente_config (client_id, ajustes) values ('adm-a', '{"descripcion":"secreta"}') on conflict do nothing`));
   await assert.rejects(store.asRole('mailgw_portal', 'adm-b', (c) => c.query(
     `update sdr.cliente_config set calibracion_mails = 0 where client_id = 'adm-b'`)), /permission denied/);
   const otro = await store.asRole('mailgw_portal', 'adm-b', (c) => c.query(`select ajustes from sdr.cliente_config`));
   assert.equal(otro.rows.length, 1);
-  assert.notEqual(otro.rows[0].ajustes.oferta, 'secreta');
+  assert.notEqual(otro.rows[0].ajustes.descripcion, 'secreta');
 });
 
-test('SDR: el despertador se carga desde el panel; la clave no vuelve y el cliente no lo toca', async () => {
-  const sinClave = await ctx.bigua.call('PUT', '/clients/adm-b/sdr/despertador', { url: 'https://grok.test/hook/9' });
+test('SDR: el despertador se carga desde el panel, por bot; la clave no vuelve y el cliente no lo toca', async () => {
+  const D = '/clients/adm-b/sdr/despertador';
+  // Cada despertador es de un bot que tiene de qué avisarle: sin decir cuál, o para otro, no se carga.
+  const sinBot = await ctx.bigua.call('PUT', D, { url: 'https://grok.test/hook/9', clave: 'clave-larga-123' });
+  assert.equal(sinBot.status, 400, 'hay que decir de qué bot');
+  for (const bot of ['redactor', 'senales', 'seguimiento']) {
+    assert.equal((await ctx.bigua.call('PUT', D, { bot, url: 'https://grok.test/hook/9', clave: 'clave-larga-123' })).status, 400, bot);
+  }
+  const sinClave = await ctx.bigua.call('PUT', D, { bot: 'correo', url: 'https://grok.test/hook/9' });
   assert.equal(sinClave.status, 400, 'la primera vez hace falta la clave');
-  const http = await ctx.bigua.call('PUT', '/clients/adm-b/sdr/despertador', { url: 'http://grok.test/hook/9', clave: 'clave-larga-123' });
+  const http = await ctx.bigua.call('PUT', D, { bot: 'correo', url: 'http://grok.test/hook/9', clave: 'clave-larga-123' });
   assert.equal(http.status, 400);
-  const ok = await ctx.bigua.call('PUT', '/clients/adm-b/sdr/despertador',
-    { url: 'https://grok.test/hook/9', clave: 'clave-larga-123', hora_desde: 9, hora_hasta: 19, dias: [1, 2, 3, 4, 5], espera_min: 15 });
+  const ok = await ctx.bigua.call('PUT', D,
+    { bot: 'correo', url: 'https://grok.test/hook/9', clave: 'clave-larga-123', hora_desde: 9, hora_hasta: 19, dias: [1, 2, 3, 4, 5], espera_min: 15 });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
-  const d = ok.body.data.sdr.despertador;
+  assert.equal(ok.body.data.sdr.despertador, undefined, 'no hay un despertador sin bot');
+  assert.deepEqual(Object.keys(ok.body.data.sdr.despertadores).sort(), ['correo', 'linkedin', 'orquestador']);
+  const d = ok.body.data.sdr.despertadores.correo;
   assert.equal(d.url, 'https://grok.test/hook/9');
   assert.equal(d.espera_min, 15);
   assert.ok(!JSON.stringify(ok.body).includes('clave-larga-123'), 'la clave no vuelve');
   assert.equal(d.clave_enc, undefined);
+  assert.ok(!ok.body.data.sdr.despertadores.linkedin && !ok.body.data.sdr.despertadores.orquestador, 'los otros bots siguen sin el suyo');
 
-  const horario = await ctx.bigua.call('PUT', '/clients/adm-b/sdr/despertador', { url: 'https://grok.test/hook/9', hora_desde: 8, hora_hasta: 20 });
+  const horario = await ctx.bigua.call('PUT', D, { bot: 'correo', url: 'https://grok.test/hook/9', hora_desde: 8, hora_hasta: 20 });
   assert.equal(horario.status, 200, 'sin clave nueva conserva la guardada');
-  const { rows } = await store.asOwner((c) => c.query(`select clave_enc from sdr.despertador where client_id = 'adm-b'`));
+  const { rows } = await store.asOwner((c) => c.query(`select bot, clave_enc from sdr.despertador where client_id = 'adm-b'`));
+  assert.deepEqual(rows.map((r) => r.bot), ['correo']);
   const { decryptSecret } = await import('../src/crypto.mjs');
-  assert.equal(decryptSecret(rows[0].clave_enc, 'despertador:adm-b:seguimiento'), 'clave-larga-123');
+  assert.equal(decryptSecret(rows[0].clave_enc, 'despertador:adm-b:correo'), 'clave-larga-123');
+  // La clave de un bot no se abre como la de otro.
+  assert.throws(() => decryptSecret(rows[0].clave_enc, 'despertador:adm-b:linkedin'));
 
   const cli = await browser().call('POST', '/login', { email: 'ajustes@cliente-b.test', password: PW.cliente });
   assert.equal(cli.status, 200);
   const b = browser();
   await b.call('POST', '/login', { email: 'ajustes@cliente-b.test', password: PW.cliente });
-  assert.equal((await b.call('PUT', '/clients/adm-b/sdr/despertador', { apagar: true })).status, 403);
-  assert.equal((await b.call('GET', '/clients/adm-b/sdr')).body.data.despertador, undefined);
+  assert.equal((await b.call('PUT', D, { bot: 'correo', apagar: true })).status, 403);
+  const vistaCliente = (await b.call('GET', '/clients/adm-b/sdr')).body.data;
+  assert.equal(vistaCliente.despertadores, undefined);
+  assert.equal(vistaCliente.despertador, undefined);
 
-  const apagado = await ctx.bigua.call('PUT', '/clients/adm-b/sdr/despertador', { apagar: true });
-  assert.equal(apagado.body.data.sdr.despertador.activo, false);
+  const apagado = await ctx.bigua.call('PUT', D, { bot: 'correo', apagar: true });
+  assert.equal(apagado.body.data.sdr.despertadores.correo.activo, false);
 });
 
 test('SDR: Dripify se carga desde el panel; la API key no vuelve, el webhook se muestra una vez y el cliente no lo toca', async () => {
@@ -572,8 +595,8 @@ test('SDR: en modo autogestionado el cliente decide lo suyo de Empresa; el volum
   const ok = await cli.call('PUT', '/clients/adm-b/sdr/ajustes', { ajustes: { acepta_mails_extrapolados: false } });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
   assert.equal(ok.body.data.sdr.ajustes.acepta_mails_extrapolados, false);
-  // El volumen y la señal son de cada campaña: no se cargan en Empresa.
-  for (const ajustes of [{ cuentas_por_dia: 8 }, { senal_avisos: 'texto: qa' }, { llamado_accion: 'Una charla' }]) {
+  // El volumen y las fuentes son de cada campaña: no se cargan en Empresa.
+  for (const ajustes of [{ cuentas_por_dia: 8 }, { origen_cuentas: 'apify' }, { llamado_accion: 'Una charla' }]) {
     assert.equal((await cli.call('PUT', '/clients/adm-b/sdr/ajustes', { ajustes })).status, 400, JSON.stringify(ajustes));
   }
 
@@ -645,7 +668,7 @@ test('no contactar: el cliente carga dominios y mails, el gateway la hace cumpli
   assert.equal(carga.body.data.ya_estaban, 1);
   assert.equal(carga.body.data.invalidas.length, 1);
   assert.equal(carga.body.data.invalidas[0].renglon, 4);
-  assert.deepEqual(carga.body.data.totales, { dominios: 2, emails: 1, empresas: 0 });
+  assert.deepEqual(carga.body.data.totales, { dominios: 2, emails: 1, empresas: 0, perfiles: 0 });
 
   // Otro cliente no la ve, ni por el panel ni en la base.
   const otroCli = await usuarioDeOtroCliente();
@@ -660,7 +683,7 @@ test('no contactar: el cliente carga dominios y mails, el gateway la hace cumpli
   // El gateway la hace cumplir.
   const sdr = await import('../src/sdr/store.mjs');
   const correo = await import('../src/sdr/correo.mjs');
-  const meta = { bot: 'prospector', tarea: 'diaria' };
+  const meta = { bot: 'senales', tarea: 'contactos' };
   const cuenta = await sdr.guardarCuenta('adm-b', { nombre: 'Ventas del competidor', dominio: 'ventas.competidor.test' }, meta);
   assert.equal(cuenta.no_contactar, true);
   assert.equal(cuenta.cuenta.estado, 'excluida');
@@ -716,11 +739,11 @@ test('resumen: lo que necesita atención, para Biguá y para el cliente, sin cru
   assert.equal(typeof sin.sdr_activo, 'boolean');
 });
 
-test('monitor y WhatsApp en el panel: canales con su modo, lo de hoy y las reglas que carga Biguá', async () => {
+test('monitor en el panel: canales con su modo y lo de hoy', async () => {
   const r = await ctx.bigua.call('GET', '/clients/adm-b/monitor');
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const d = r.body.data;
-  assert.deepEqual(d.canales.map((x) => x.clave), ['prospeccion', 'correo', 'linkedin', 'whatsapp', 'respuestas']);
+  assert.deepEqual(d.canales.map((x) => x.clave), ['prospeccion', 'correo', 'linkedin', 'respuestas']);
   assert.equal(d.canales.find((x) => x.clave === 'correo').modo, 'supervisado', 'adm-b está en calibración');
   assert.ok(d.eventos.some((e) => e.canal === 'panel' && e.texto === 'alta en no contactar'), 'lo del panel de hoy también');
   assert.ok(d.eventos.every((e, i, a) => i === 0 || new Date(a[i - 1].at) <= new Date(e.at)), 'en orden');
@@ -728,17 +751,6 @@ test('monitor y WhatsApp en el panel: canales con su modo, lo de hoy y las regla
   const cli = await loginCliente('ajustes@cliente-b.test');
   assert.equal((await cli.call('GET', '/clients/adm-b/monitor')).status, 200);
   assert.equal((await (await usuarioDeOtroCliente()).call('GET', '/clients/adm-b/monitor')).status, 404);
-
-  assert.equal((await cli.call('PUT', '/clients/adm-b/sdr/whatsapp', { activo: true })).status, 403, 'las reglas las carga Biguá');
-  const mal = await ctx.bigua.call('PUT', '/clients/adm-b/sdr/whatsapp', { hora_desde: 20, hora_hasta: 9 });
-  assert.equal(mal.status, 400);
-  const w = await ctx.bigua.call('PUT', '/clients/adm-b/sdr/whatsapp',
-    { activo: true, numero: '+54 9 11 5555 5555', hora_desde: 9, hora_hasta: 21, tope_dia: 40 });
-  assert.equal(w.status, 200, JSON.stringify(w.body));
-  assert.equal(w.body.data.sdr.whatsapp.tope_dia, 40);
-  const res = (await cli.call('GET', '/clients/adm-b/resumen')).body.data;
-  assert.equal(res.whatsapp.activo, true);
-  assert.equal(res.whatsapp.horario, 'de 9 a 21 h, todos los días');
 });
 
 // ---------------------------------------------------------------- asistentes (docs/27)
@@ -752,18 +764,18 @@ test('asistente de alta: el estado sale de los datos, se pausa por paso y por ca
   };
   const paso = (d, k) => d.pasos.find((p) => p.clave === k);
   let d = await ver();
-  assert.equal(d.total, 14);
+  assert.equal(d.total, 12);
   assert.equal(d.listos, 0);
   assert.equal(paso(d, 'sdr').estado, 'por_hacer');
   assert.match(paso(d, 'empresa').falta, /activar el SDR/);
   assert.equal(paso(d, 'buzones').falta, 'Todavía no hay buzones.');
 
   // Activar el SDR y cargar lo de la empresa deja esos pasos listos solos.
-  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/sdr/config', { canal: 'estable', bots_activos: ['orquestador', 'prospector', 'seguimiento'] })).status, 200);
+  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/sdr/config', { canal: 'estable', bots_activos: ['orquestador', 'senales', 'redactor', 'linkedin', 'correo'] })).status, 200);
   d = await ver();
   assert.equal(paso(d, 'sdr').estado, 'listo');
   assert.equal(paso(d, 'empresa').falta, 'Falta: Nombre comercial, Qué hace la empresa.');
-  assert.equal(paso(d, 'despertadores').falta, 'Falta el de orquestador y seguimiento.');
+  assert.equal(paso(d, 'despertadores').falta, 'Falta el de orquestador y linkedin y correo.');
   const aj = await ctx.bigua.call('PUT', '/clients/adm-alta/sdr/ajustes', { ajustes: { nombre_comercial: 'Alta SA', descripcion: 'Hacemos QA.' } });
   assert.equal(aj.status, 200, JSON.stringify(aj.body));
   assert.equal(paso(await ver(), 'empresa').estado, 'listo');
@@ -784,7 +796,7 @@ test('asistente de alta: el estado sale de los datos, se pausa por paso y por ca
   // Pausa por paso, no aplica y hecho a mano (sólo los que no se comprueban con datos).
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/linkedin', { estado: 'esperando' })).status, 400, 'hay que decir qué falta');
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/linkedin', { estado: 'esperando', que: 'Si contratan Dripify' })).status, 200);
-  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/whatsapp', { estado: 'no_aplica' })).status, 200);
+  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/usuario', { estado: 'no_aplica' })).status, 200);
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/asci', { estado: 'listo' })).status, 200);
   // La cuenta de Grok y las routines se comprueban con lo que hacen los bots en el gateway.
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/grok', { estado: 'listo' })).status, 400);
@@ -793,10 +805,10 @@ test('asistente de alta: el estado sale de los datos, se pausa por paso y por ca
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/inventado', { estado: 'no_aplica' })).status, 404);
   d = await ver();
   assert.deepEqual([paso(d, 'linkedin').estado, paso(d, 'linkedin').que], ['esperando', 'Si contratan Dripify']);
-  assert.equal(paso(d, 'whatsapp').estado, 'no_aplica');
+  assert.equal(paso(d, 'usuario').estado, 'no_aplica');
   assert.equal(paso(d, 'asci').estado, 'listo');
   assert.notEqual(paso(d, 'grok').estado, 'listo');
-  assert.equal(d.listos, 3, 'sdr, whatsapp (no aplica) y asci; empresa espera la firma');
+  assert.equal(d.listos, 3, 'sdr, usuario (no aplica) y asci; empresa espera la firma');
   assert.equal(d.esperando, 2);
 
   // Volver a «por hacer».
@@ -896,26 +908,26 @@ test('alta: la cuenta de Grok y las routines se marcan solas con lo que hacen lo
   // Una versión propia de las reglas, con una routine por bot.
   await sdr.publicar({ version: 'adm-grok-1', notas: 'prueba', secciones: [], rutinas: [
     { bot: 'orquestador', nombre: 'SDR · plan del día', tarea: 'diaria', cron: '45 8 * * 1-5', descripcion: 'plan' },
-    { bot: 'prospector', nombre: 'SDR · aprobados', tarea: 'ejecutar_aprobados', cron: '30 11 * * 1-5', descripcion: 'aprobados' },
+    { bot: 'redactor', nombre: 'SDR · textos', tarea: 'diaria', cron: '15 9 * * 1-5', descripcion: 'textos' },
   ] });
-  await sdr.setConfig(C, { bots_activos: ['orquestador', 'prospector'], version_fija: 'adm-grok-1' });
+  await sdr.setConfig(C, { bots_activos: ['orquestador', 'redactor'], version_fija: 'adm-grok-1' });
   const ver = async () => (await ctx.bigua.call('GET', `/clients/${C}/asistente/alta`)).body.data;
   const paso = (d, k) => d.pasos.find((p) => p.clave === k);
   let d = await ver();
-  assert.match(paso(d, 'grok').falta, /orquestador, prospector/);
+  assert.match(paso(d, 'grok').falta, /orquestador, redactor/);
 
-  // El orquestador lee sus reglas (queda en la auditoría con su bot); el prospector abre una corrida.
+  // El orquestador lee sus reglas (queda en la auditoría con su bot); el redactor abre una corrida de otra tarea.
   await store.audit({ clientId: C, op: 'reglas_manual', ok: true, detail: { bot: 'orquestador' } });
-  await store.asOwner((c) => c.query(`insert into sdr.corrida (client_id, bot, tarea, version_reglas) values ($1, 'prospector', 'diaria', 'x')`, [C]));
+  await store.asOwner((c) => c.query(`insert into sdr.corrida (client_id, bot, tarea, version_reglas) values ($1, 'redactor', 'otra', 'x')`, [C]));
   d = await ver();
   assert.equal(paso(d, 'grok').estado, 'listo');
 
-  // Las routines: listo recién cuando corrió cada una (la del prospector todavía no).
-  assert.match(paso(d, 'routines').falta, /SDR · plan del día \(orquestador\), SDR · aprobados \(prospector\)/);
+  // Las routines: listo recién cuando corrió cada una (la del redactor todavía no).
+  assert.match(paso(d, 'routines').falta, /SDR · plan del día \(orquestador\), SDR · textos \(redactor\)/);
   await store.asOwner((c) => c.query(`insert into sdr.corrida (client_id, bot, tarea, version_reglas) values ($1, 'orquestador', 'diaria', 'x')`, [C]));
   d = await ver();
-  assert.match(paso(d, 'routines').falta, /^Todavía no corrieron: SDR · aprobados \(prospector\)/);
-  await store.asOwner((c) => c.query(`insert into sdr.corrida (client_id, bot, tarea, version_reglas) values ($1, 'prospector', 'ejecutar_aprobados', 'x')`, [C]));
+  assert.match(paso(d, 'routines').falta, /^Todavía no corrieron: SDR · textos \(redactor\)/);
+  await store.asOwner((c) => c.query(`insert into sdr.corrida (client_id, bot, tarea, version_reglas) values ($1, 'redactor', 'diaria', 'x')`, [C]));
   d = await ver();
   assert.equal(paso(d, 'routines').estado, 'listo');
 });

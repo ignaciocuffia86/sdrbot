@@ -15,6 +15,7 @@ import { sendRaw, verifySmtp } from './mail/smtp.mjs';
 import { SDR_OPS } from './sdr/ops.mjs';
 import * as sdr from './sdr/store.mjs';
 import { controlarDestinatarios } from './sdr/correo.mjs';
+import * as mensajes from './sdr/mensajes.mjs';
 
 // ---------------------------------------------------------------- esquemas comunes
 
@@ -304,16 +305,37 @@ const MAIL_OPS = [
       'persona tiene que estar entre los destinatarios (destinatario_no_coincide). La campaña sale de los destinatarios ' +
       'que son prospectos, que tienen que ser de una misma campaña: tiene que estar activa, el buzón tiene que ser de la ' +
       'campaña y los links, de los permitidos (campana_inactiva, buzon_fuera_de_campana, link_no_permitido, ' +
-      'en_otra_campana). Si la campaña está en calibración, exige aprobacion_id con una aprobación de exactamente este mail.',
+      'en_otra_campana). ' +
+      'Con mensaje_id manda un mensaje que guardó el redactor (mensaje_pendientes): pasá sólo mailbox, mensaje_id e ' +
+      'idempotency_key; el destinatario, el asunto, el texto y el hilo los pone el gateway, y el mismo mensaje no sale dos ' +
+      'veces. En un cliente con el SDR, sólo el bot correo envía, y a un prospecto sólo con mensaje_id, ya aprobado si su ' +
+      'campaña calibra (no_es_tu_tarea, mensaje_requerido, mensaje_no_listo, buzon_del_hilo, buzon_fuera_de_campana).',
     schema: obj({
       mailbox, to: addressList, cc: addressList, bcc: addressList,
       subject: { type: 'string', maxLength: 500 }, text, html: text,
       in_reply_to: { type: 'string', maxLength: 500 },
       references: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 50 },
       unsubscribe_mailto: { type: 'boolean', default: false, description: 'Agrega List-Unsubscribe con un mailto al buzón y asunto BAJA.' },
+      mensaje_id: { type: 'string', pattern: '^[0-9a-fA-F-]{36}$', description: 'Un mensaje guardado por el redactor y listo para salir: se manda exactamente ese texto.' },
       idempotency_key: idem, ...sdrSend,
-    }, ['mailbox', 'to', 'subject', 'idempotency_key']),
-    handler: (ctx, a) => sendFlow(ctx, a, 'send'),
+    }, ['mailbox', 'idempotency_key']),
+    handler: async (ctx, a) => {
+      const meta = { bot: a.bot, tarea: a.tarea, corrida: a.corrida };
+      await mensajes.exigirPapel(ctx.clientId, 'envia', 'mail', a.bot, 'Enviar los mails');
+      if (a.mensaje_id) {
+        if (a.to || a.subject || a.text || a.html || a.cc || a.bcc) {
+          throw errors.invalid('Con mensaje_id no se pasan destinatario, asunto ni texto: sale exactamente lo guardado.');
+        }
+        const m = await mensajes.paraEnviar(ctx.clientId, a, meta);
+        if (m.yaEnviado) return m.yaEnviado;
+        const r = await sendFlow(ctx, m.args, 'send');
+        await mensajes.enviado(ctx.clientId, a.mensaje_id, r.message_id, meta);
+        return { ...r, mensaje_id: a.mensaje_id };
+      }
+      if (!a.to || !a.subject) throw errors.invalid('Faltan to y subject (o mensaje_id, para mandar un mensaje guardado).');
+      await mensajes.exigirMensaje(ctx.clientId, a);
+      return sendFlow(ctx, a, 'send');
+    },
     summary: (r) => ({ message_id: r.message_id, duplicate: r.duplicate, recipients: r.accepted?.length ?? null }),
   },
   {
@@ -333,8 +355,9 @@ const MAIL_OPS = [
       mark_answered: { type: 'boolean', default: true },
       idempotency_key: idem, ...sdrSend,
     }, ['mailbox', 'uid', 'idempotency_key']),
-    handler: (ctx, a) => {
+    handler: async (ctx, a) => {
       if (!a.text && !a.html) throw errors.invalid('Falta el cuerpo: text o html.');
+      await mensajes.exigirPapel(ctx.clientId, 'envia', 'mail', a.bot, 'Responder los mails');
       return sendFlow(ctx, a, 'reply');
     },
     summary: (r) => ({ message_id: r.message_id, duplicate: r.duplicate }),

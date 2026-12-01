@@ -1,13 +1,14 @@
 // Memoria del correo (etapa 2 de docs/09): leer los INBOX de los buzones del cliente, atar cada
 // respuesta, respuesta automática, rebote y baja a su envío y a su prospecto, documentarlo en el
-// registro y despertar al bot `seguimiento` por el webhook de su routine.
+// registro y despertar al bot que atiende el correo (`correo`, con el equipo por
+// canal de docs/35) por el webhook de su routine.
 //
 // Sin LLM: lo que se puede decidir con cabeceras (el hilo, el informe de entrega, Auto-Submitted)
 // lo decide el gateway; lo que hay que leer (qué quiso decir la persona) lo decide el bot.
 //
 // Dos caminos llegan acá:
-//   - el reloj (POST /cron/correo, pg_cron en Supabase): todos los clientes con `seguimiento`
-//     activo, cada pocos minutos, y después el despertador;
+//   - el reloj (POST /cron/correo, pg_cron en Supabase): todos los clientes con un bot que atiende
+//     el correo, cada pocos minutos, y después el despertador;
 //   - la herramienta correo_revisar: un bot lee en el momento los buzones de su cliente.
 // Los dos usan el mismo cursor por buzón y el mismo permiso de unos segundos (ocupado_hasta).
 
@@ -19,8 +20,10 @@ import { withImap, syncFolder } from '../mail/imap.mjs';
 import { checkWebhookHost, postWebhook } from '../mail/net.mjs';
 import { insertarEvento, aplicarEvento, versionActual, SQL_BIGUA_DECIDE, esDelResponsable } from './store.mjs';
 import * as dripify from './dripify.mjs';
-import * as crm from './crm.mjs';
 import * as noContactar from './no_contactar.mjs';
+import { BOTS_CON_AVISO, fuentesDe, losQueAtienden } from './bots.mjs';
+import * as secuencia from './secuencia.mjs';
+import * as enCampana from './en_campana.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -181,9 +184,9 @@ async function procesar(c, clientId, account, uidvalidity, m) {
       await aplicarEvento(c, clientId, ev);
     }
     if (tipo === 'respuesta') {
-      // El próximo paso con esta persona lo decide `seguimiento`, no la secuencia de mails.
+      // El próximo paso con esta persona lo decide quien atiende el correo, no la secuencia de mails.
       await c.query(
-        `update sdr.prospecto set proximo_paso = 'seguimiento: leer la respuesta', proximo_canal = null, proximo_fecha = null,
+        `update sdr.prospecto set proximo_paso = 'leer la respuesta', proximo_canal = null, proximo_fecha = null,
                 actualizado_at = now() where client_id = $1 and id = $2`, [clientId, prospecto.id]);
     }
   } else if (cuentaId && tipo !== 'rebote_temporal') {
@@ -299,12 +302,37 @@ export async function pendientes(clientId, limite) {
   });
 }
 
-export async function atendido(clientId, { ids, resultado }, meta) {
+// Lo que una clasificación implica, para que no dependa de que el bot se acuerde (docs/35 §7.7): una
+// baja queda registrada como baja (con su supresión y su freno) y un «no me interesa» deja a la persona
+// en negativo. Un positivo no: se cuenta por su evento «positivo», que registra el bot al pedir la respuesta.
+export async function alClasificar(c, clientId, filas, clasificacion, canal, meta) {
+  const ids = [...new Set(filas.map((r) => r.prospecto_id).filter(Boolean))];
+  if (!ids.length) return;
+  if (clasificacion === 'baja') {
+    const { rows } = await c.query(`select id from sdr.prospecto where client_id = $1 and id = any($2) and estado <> 'baja'`, [clientId, ids]);
+    const version = rows.length ? await versionActual(c, clientId) : null;
+    for (const p of rows) {
+      const ev = { tipo: 'baja', canal, prospecto_id: p.id, datos: { por: 'clasificación de la respuesta' } };
+      await insertarEvento(c, clientId, ev, { ...meta, version });
+      await aplicarEvento(c, clientId, ev);
+    }
+  }
+  if (clasificacion === 'no_interesa') {
+    await c.query(`update sdr.prospecto set estado = 'negativo', proximo_paso = null, proximo_canal = null, proximo_fecha = null, actualizado_at = now()
+                    where client_id = $1 and id = any($2) and estado in ('respondio', 'en_contacto', 'sin_respuesta', 'en_pausa')`, [clientId, ids]);
+  }
+}
+
+export async function atendido(clientId, { ids, resultado, clasificacion }, meta) {
   return asClient(clientId, async (c) => {
+    // Sin clasificación del bot, un rebote, una baja o una respuesta automática ya dicen lo que son.
     const { rows } = await c.query(
-      `update sdr.correo set estado = 'atendido', atendido_at = now(), atendido_por = $3, resultado = $4
-        where client_id = $1 and id = any($2) and estado = 'nuevo' returning id`,
-      [clientId, ids, meta.bot ?? null, resultado]);
+      `update sdr.correo set estado = 'atendido', atendido_at = now(), atendido_por = $3, resultado = $4,
+              clasificacion = coalesce($5, case tipo when 'rebote' then 'rebote' when 'rebote_temporal' then 'rebote' when 'baja' then 'baja'
+                                                     when 'automatica' then 'fuera_de_oficina' end)
+        where client_id = $1 and id = any($2) and estado = 'nuevo' returning id, prospecto_id`,
+      [clientId, ids, meta.bot ?? null, resultado, clasificacion ?? null]);
+    await alClasificar(c, clientId, rows, clasificacion, 'mail', meta);
     return { atendidos: rows.map((r) => Number(r.id)), ya_atendidos_o_inexistentes: ids.filter((i) => !rows.some((r) => Number(r.id) === i)) };
   });
 }
@@ -334,10 +362,10 @@ export async function sinRespuesta(clientId, { dias, limite }) {
 // ---------------------------------------------------------------- reglas al enviar
 
 const CERRADOS = { respondio: 'ya respondió', positivo: 'es un positivo', derivo: 'derivó a otra persona',
-  negativo: 'dijo que no', baja: 'pidió la baja', en_crm: 'ya está en el CRM', descartado: 'está descartado' };
+  negativo: 'dijo que no', baja: 'pidió la baja', descartado: 'está descartado' };
 
 // Antes de que salga un mail: nadie de la supresión; y un mail nuevo (no una respuesta en el
-// hilo) no va a quien ya respondió o tiene una respuesta sin leer: eso lo decide `seguimiento`.
+// hilo) no va a quien ya respondió o tiene una respuesta sin leer: eso lo decide quien atiende el correo.
 // campanaId: la campaña con la que controlarEnvio decidió la calibración y la aprobación. Acá se
 // verifica contra los destinatarios canónicos del mail armado (los que van al SMTP), no contra lo
 // que vino en los argumentos: una dirección escrita de otra forma (un grupo, un nombre con coma)
@@ -360,7 +388,7 @@ export async function controlarDestinatarios(clientId, recipients, kind, prospec
     if (kind !== 'send') return;
     if (campanaId) await controlarCampanaDelEnvio(c, clientId, emails, prospectoId, campanaId);
     const { rows } = await c.query(
-      `select p.id, p.email, p.estado, p.derivado_a,
+      `select p.id, p.nombre, p.email, p.estado, p.derivado_a, p.canal_activo, p.linkedin_url, p.dripify, p.campana_id,
               exists (select 1 from sdr.correo x where x.client_id = p.client_id and x.prospecto_id = p.id and x.estado = 'nuevo') as sin_leer
          from sdr.prospecto p where p.client_id = $1 and (p.email = any($2) or p.id = $3::uuid)`,
       [clientId, emails, prospectoId ?? null]);
@@ -371,12 +399,18 @@ export async function controlarDestinatarios(clientId, recipients, kind, prospec
       }
       if (p.sin_leer) {
         throw new GatewayError('respuesta_sin_atender',
-          `${p.email ?? 'Esta persona'} tiene una respuesta sin atender: la lee seguimiento (correo_revisar) antes de escribirle otra cosa.`, 409);
+          `${p.email ?? 'Esta persona'} tiene una respuesta sin atender: la lee el bot correo (correo_revisar) antes de escribirle otra cosa.`, 409);
       }
       if (CERRADOS[p.estado]) {
         throw new GatewayError('prospecto_respondio',
           `${p.email ?? 'Esta persona'} ${CERRADOS[p.estado]} (estado ${p.estado}): no va otro mail de la secuencia. ` +
-          'Lo que sigue lo decide seguimiento, y se contesta con responder en el hilo.', 409);
+          'Lo que sigue lo decide el bot correo, y se contesta con responder en el hilo.', 409);
+      }
+      // Un canal por vez (docs/35 §5): con LinkedIn primero, el correo espera a que LinkedIn termine.
+      if (p.campana_id) {
+        const k = await enCampana.porId(c, clientId, p.campana_id);
+        const toca = await secuencia.canalDe(c, clientId, p, k);
+        if (!toca.libre && toca.canal !== 'mail') throw secuencia.errorDeCanal(p, toca, 'mail');
       }
     }
   });
@@ -459,7 +493,7 @@ export async function configurarDespertador(clientId, bot, d) {
 export const aadDespertador = (clientId, bot) => `despertador:${clientId}:${bot}`;
 
 // Lo que el panel muestra de un despertador: nunca la clave.
-export async function verDespertador(c, clientId, bot = 'seguimiento') {
+export async function verDespertador(c, clientId, bot) {
   const { rows } = await c.query(
     `select bot, url, activo, hora_desde, hora_hasta, dias, espera_min, ultimo_aviso_at, ultimo_estado, ultimo_error, fallas, actualizado_at
        from sdr.despertador where client_id = $1 and bot = $2`, [clientId, bot]);
@@ -483,56 +517,65 @@ function enHorario(d, tz, ahora = new Date()) {
   return d.dias.includes(dia) && hora >= d.hora_desde && hora < d.hora_hasta;
 }
 
-// Qué despierta a cada bot: correo y respuestas de LinkedIn a seguimiento, aprobaciones
-// pendientes al orquestador. Cada parte es una tabla con su marca de aviso.
+// Qué despierta a un bot (docs/35 §8.5). Las fuentes son tres: el correo que llegó, las respuestas
+// de LinkedIn y las aprobaciones pendientes. Quién atiende cada una lo dice el equipo del cliente
+// (fuentesDe, bots.mjs): cada canal a su bot, y las aprobaciones al orquestador. Cada fuente es una
+// tabla con su marca de aviso.
 // $1 cliente, $2 tope de avisos por ítem, $3 minutos antes de volver a avisar lo mismo.
+// item: lo que lleva el aviso. De las respuestas, sólo identificadores: nada de lo que escribió o de
+// cómo se llama un prospecto viaja a un webhook.
 const FUENTES = {
-  seguimiento: {
-    partes: [
-      {
-        nombre: 'correos', tabla: 'correo', columna: 'avisado_at',
-        sql: `select id, tipo, de, asunto from sdr.correo
-               where client_id = $1 and estado = 'nuevo' and avisos < $2
-                 and (avisado_at is null or avisado_at < now() - make_interval(mins => $3))
-               order by id limit 50`,
-        item: (x) => ({ id: Number(x.id), tipo: x.tipo, de: x.de, asunto: x.asunto }),
-      },
-      {
-        nombre: 'linkedin', tabla: 'linkedin_respuesta', columna: 'avisado_at',
-        sql: `select l.id, p.nombre from sdr.linkedin_respuesta l join sdr.prospecto p on p.id = l.prospecto_id
-               where l.client_id = $1 and l.estado = 'nuevo' and l.avisos < $2
-                 and (l.avisado_at is null or l.avisado_at < now() - make_interval(mins => $3))
-               order by l.id limit 50`,
-        item: (x) => ({ id: Number(x.id), de: x.nombre }),
-      },
-    ],
-    cuerpo: (p) => ({
-      motivo: p.linkedin.length && !p.correos.length ? 'linkedin' : p.linkedin.length ? 'correo y linkedin' : 'correo',
-      correos_nuevos: p.correos.length,
-      correos: p.correos.slice(0, 20),
-      ...(p.linkedin.length ? { linkedin_nuevos: p.linkedin.length, linkedin: p.linkedin.slice(0, 20) } : {}),
-      instruccion: 'Llegaron respuestas para atender. Seguí tus reglas de la tarea respuestas: correo_revisar y linkedin_revisar te dan el detalle.',
-    }),
+  correo: {
+    nombre: 'correos', tabla: 'correo', columna: 'avisado_at',
+    sql: `select id, tipo, de, asunto from sdr.correo
+           where client_id = $1 and estado = 'nuevo' and avisos < $2
+             and (avisado_at is null or avisado_at < now() - make_interval(mins => $3))
+           order by id limit 50`,
+    item: (x) => ({ id: Number(x.id), tipo: x.tipo }),
   },
-  orquestador: {
-    partes: [{
-      nombre: 'aprobaciones', tabla: 'aprobacion', columna: 'avisada_at',
-      sql: `select a.id, a.tipo, a.pedida_por, p.nombre as prospecto from sdr.aprobacion a
-              left join sdr.prospecto p on p.id = a.prospecto_id
-             where a.client_id = $1 and a.estado = 'pendiente' and a.avisos < $2 and ${SQL_BIGUA_DECIDE}
-               and (a.avisada_at is null or a.avisada_at < now() - make_interval(mins => $3))
-             order by (a.tipo = 'respuesta_positivo') desc, a.creado_at limit 50`,
-      item: (x) => ({ id: x.id, tipo: x.tipo, pedida_por: x.pedida_por, prospecto: x.prospecto }),
-    }],
-    cuerpo: (p) => ({
-      motivo: 'aprobaciones',
-      aprobaciones_nuevas: p.aprobaciones.length,
-      aprobaciones: p.aprobaciones.slice(0, 20),
-      instruccion: 'Hay aprobaciones para presentarle al operador. Seguí tus reglas de la tarea aprobaciones: registro_aprobaciones te da el detalle.',
-    }),
+  linkedin: {
+    nombre: 'linkedin', tabla: 'linkedin_respuesta', columna: 'avisado_at',
+    sql: `select l.id from sdr.linkedin_respuesta l
+           where l.client_id = $1 and l.estado = 'nuevo' and l.avisos < $2
+             and (l.avisado_at is null or l.avisado_at < now() - make_interval(mins => $3))
+           order by l.id limit 50`,
+    item: (x) => ({ id: Number(x.id) }),
+  },
+  aprobaciones: {
+    nombre: 'aprobaciones', tabla: 'aprobacion', columna: 'avisada_at',
+    sql: `select a.id, a.tipo, a.pedida_por from sdr.aprobacion a
+           where a.client_id = $1 and a.estado = 'pendiente' and a.avisos < $2 and ${SQL_BIGUA_DECIDE}
+             and (a.avisada_at is null or a.avisada_at < now() - make_interval(mins => $3))
+           order by (a.tipo = 'respuesta_positivo') desc, a.creado_at limit 50`,
+    item: (x) => ({ id: x.id, tipo: x.tipo, pedida_por: x.pedida_por }),
   },
 };
-export const BOTS_CON_AVISO = Object.keys(FUENTES);
+
+// El cuerpo del aviso. p: { correos?, linkedin?, aprobaciones? } con los ítems de cada fuente del bot.
+function cuerpoDelAviso(p) {
+  const out = {};
+  if (p.correos || p.linkedin) {
+    const co = p.correos ?? [];
+    const li = p.linkedin ?? [];
+    const herramientas = [p.correos ? 'correo_revisar' : null, p.linkedin ? 'linkedin_revisar' : null].filter(Boolean);
+    Object.assign(out, {
+      motivo: li.length && !co.length ? 'linkedin' : li.length ? 'correo y linkedin' : 'correo',
+      ...(p.correos ? { correos_nuevos: co.length, correos: co.slice(0, 20) } : {}),
+      ...(li.length ? { linkedin_nuevos: li.length, linkedin: li.slice(0, 20) } : {}),
+      instruccion: `Llegaron respuestas para atender. Seguí tus reglas de la tarea respuestas: ${herramientas.join(' y ')} te ${herramientas.length > 1 ? 'dan' : 'da'} el detalle.`,
+    });
+  }
+  if (p.aprobaciones) {
+    Object.assign(out, {
+      motivo: out.motivo ? `${out.motivo} y aprobaciones` : 'aprobaciones',
+      aprobaciones_nuevas: p.aprobaciones.length,
+      aprobaciones: p.aprobaciones.slice(0, 20),
+      instruccion: out.instruccion ?? 'Hay aprobaciones para presentarle al operador. Seguí tus reglas de la tarea aprobaciones: registro_aprobaciones te da el detalle.',
+    });
+  }
+  return out;
+}
+export { BOTS_CON_AVISO };
 
 // Despierta al bot de un cliente si hay algo nuevo sin avisar. Agrupa: un aviso con la lista,
 // a lo sumo uno cada espera_min minutos; si el webhook falla, reintenta en el próximo tick con
@@ -541,9 +584,9 @@ export const BOTS_CON_AVISO = Object.keys(FUENTES);
 // sigue redirecciones.
 const postDespertador = (url, init) => postWebhook(url, { headers: init.headers, body: init.body, signal: init.signal, timeoutMs: 10_000 });
 
-export async function despertar(clientId, bot = 'seguimiento', { fetchImpl = postDespertador, ahora = new Date() } = {}) {
+export async function despertar(clientId, bot, { fetchImpl = postDespertador, ahora = new Date() } = {}) {
   const { rows } = await asOwner((c) => c.query(
-    `select d.*, coalesce(k.zona_horaria, 'America/Argentina/Buenos_Aires') as zona_horaria
+    `select d.*, coalesce(k.zona_horaria, 'America/Argentina/Buenos_Aires') as zona_horaria, k.bots_activos
        from sdr.despertador d left join sdr.cliente_config k on k.client_id = d.client_id
       where d.client_id = $1 and d.bot = $2 and d.activo`, [clientId, bot]));
   const d = rows[0];
@@ -552,16 +595,20 @@ export async function despertar(clientId, bot = 'seguimiento', { fetchImpl = pos
   const desde = d.ultimo_aviso_at ? (ahora - new Date(d.ultimo_aviso_at)) / 60_000 : Infinity;
   const espera = d.fallas > 0 ? Math.min(2 ** d.fallas, 60) : d.espera_min;
   if (desde < espera) return { despertado: false, motivo: 'esperando para agrupar' };
-  const fuente = FUENTES[bot];
-  if (!fuente) return { despertado: false, motivo: `el bot ${bot} no tiene aviso` };
+  // Lo que le toca a este bot en el equipo del cliente. Un despertador cargado para un bot que no
+  // está entre los activos se evalúa como si lo estuviera (el reloj sólo despierta a los activos).
+  const equipo = d.bots_activos ?? [];
+  const partes = fuentesDe(bot, equipo.includes(bot) ? equipo : [...equipo, bot]).map((f) => FUENTES[f]);
+  if (!partes.length) return { despertado: false, motivo: `el bot ${bot} no tiene aviso` };
   const filas = await asClient(clientId, async (c) => {
     const out = {};
-    for (const parte of fuente.partes) out[parte.nombre] = (await c.query(parte.sql, [clientId, AVISOS_MAX, REAVISO_MIN])).rows;
+    for (const parte of partes) out[parte.nombre] = (await c.query(parte.sql, [clientId, AVISOS_MAX, REAVISO_MIN])).rows;
     return out;
   });
-  const items = fuente.partes.reduce((n, parte) => n + filas[parte.nombre].length, 0);
+  const items = partes.reduce((n, parte) => n + filas[parte.nombre].length, 0);
   if (!items) return { despertado: false, motivo: 'nada nuevo' };
-  const cuerpo = { cliente: clientId, ...fuente.cuerpo(Object.fromEntries(fuente.partes.map((parte) => [parte.nombre, filas[parte.nombre].map(parte.item)]))) };
+  const cuerpo = { cliente: clientId, ...cuerpoDelAviso(Object.fromEntries(
+    partes.map((parte) => [parte.nombre, filas[parte.nombre].map(parte.item)]))) };
   let estado = null;
   let error = null;
   try {
@@ -583,7 +630,7 @@ export async function despertar(clientId, bot = 'seguimiento', { fetchImpl = pos
               fallas = case when $4::text is null then 0 else fallas + 1 end
         where client_id = $1 and bot = $2`, [clientId, bot, estado, error]);
     if (!error) {
-      for (const parte of fuente.partes) {
+      for (const parte of partes) {
         if (!filas[parte.nombre].length) continue;
         await c.query(`update sdr.${parte.tabla} set ${parte.columna} = now(), avisos = avisos + 1 where client_id = $1 and id = any($2)`,
           [clientId, filas[parte.nombre].map((r) => r.id)]);
@@ -605,23 +652,17 @@ export async function hashReloj() {
   return rows[0]?.secreto_hash ?? null;
 }
 
-// Una vuelta del reloj: lee los buzones de los clientes con `seguimiento` activo, del que hace
+// Una vuelta del reloj: lee los buzones de los clientes con un bot que atiende el correo
+// (`correo`), del que hace
 // más tiempo que no se lee al más reciente, hasta el tiempo disponible; después despierta.
-export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } = {}) {
+export async function tick({ hasta = Date.now() + 40_000, fetchImpl } = {}) {
   const inicio = Date.now();
-  // Primero el CRM (docs/23): un positivo aprobado no espera a que se lean todos los buzones.
-  let cargasCrm;
-  try {
-    cargasCrm = await crm.procesarCola({ hasta: Math.min(hasta, Date.now() + 15_000), fetchImpl: crmFetch });
-  } catch (e) {
-    cargasCrm = [{ error: e.message }];
-  }
   const { rows } = await asOwner((c) => c.query(
     `select a.client_id, a.email from mailgw.account a
-       join sdr.cliente_config k on k.client_id = a.client_id and 'seguimiento' = any(k.bots_activos)
+       join sdr.cliente_config k on k.client_id = a.client_id and k.bots_activos && $1::text[]
        left join sdr.buzon_cursor b on b.account_id = a.id
       where a.status = 'active'
-      order by b.revisado_at nulls first`));
+      order by b.revisado_at nulls first`, [losQueAtienden('mail')]));
   const buzones = [];
   for (const r of rows) {
     if (Date.now() > hasta) { buzones.push({ cliente: r.client_id, buzon: r.email, salteado: 'sin tiempo' }); continue; }
@@ -629,15 +670,28 @@ export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } 
   }
   // LinkedIn: los frenos que dejó el correo y las conversaciones abiertas, antes de despertar.
   const linkedin = [];
+  // La secuencia de canales (docs/35 §5): primero se pide la pausa de quienes vencieron su plazo en
+  // LinkedIn; la ejecuta frenarPendientes, acá abajo; y después se pasa a correo a los ya pausados.
+  const conSecuencia = await secuencia.clientes().catch(() => []);
+  const pases = [];
+  for (const clientId of conSecuencia) {
+    try { pases.push({ cliente: clientId, ...(await secuencia.avanzar(clientId)) }); } catch (e) { pases.push({ cliente: clientId, error: e.message }); }
+  }
   for (const clientId of await dripify.clientesConDripify()) {
     if (Date.now() > hasta) { linkedin.push({ cliente: clientId, salteado: 'sin tiempo' }); continue; }
     try {
       const frenos = await dripify.frenarPendientes(clientId, { hasta });
+      // Lo que pasó en Dripify, por su API, antes de decidir quién pasa a correo en la próxima vuelta.
+      const actividad = await dripify.barrerActividad(clientId, { hasta });
       const conversaciones = await dripify.revisarConversaciones(clientId, { hasta });
-      if (frenos.length || conversaciones.length) linkedin.push({ cliente: clientId, frenos, conversaciones });
+      if (frenos.length || conversaciones.length || actividad.some((x) => x.novedades || x.error)) linkedin.push({ cliente: clientId, frenos, actividad, conversaciones });
     } catch (e) {
       linkedin.push({ cliente: clientId, error: e.message });
     }
+  }
+  for (const clientId of conSecuencia) {
+    const x = pases.find((y) => y.cliente === clientId);
+    try { Object.assign(x, await secuencia.liberar(clientId)); } catch (e) { x.error = e.message; }
   }
   const despertados = [];
   const { rows: conAviso } = await asOwner((c) => c.query(
@@ -650,7 +704,7 @@ export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } 
       despertados.push({ cliente: clientId, bot, despertado: false, error: e.message });
     }
   }
-  const resultado = { ms: Date.now() - inicio, crm: cargasCrm, buzones, linkedin, despertados };
+  const resultado = { ms: Date.now() - inicio, buzones, linkedin, ...(pases.length ? { secuencia: pases } : {}), despertados };
   await asOwner((c) => c.query(`update sdr.reloj set ultimo_tick_at = now(), ultimo_resultado = $1 where id`, [JSON.stringify(resultado)]));
   return resultado;
 }

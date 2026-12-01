@@ -5,9 +5,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as store from '../src/store.mjs';
+import * as sdr from '../src/sdr/store.mjs';
+import * as correo from '../src/sdr/correo.mjs';
 import { newToken, aadFor, encryptSecret } from '../src/crypto.mjs';
 import { startServer } from '../src/server.mjs';
-import { startSmtp, gw, HOST, PORTS, USERS } from './helpers.mjs';
+import { startSmtp, gw, mandarMail, HOST, PORTS, USERS } from './helpers.mjs';
 
 const C = 'cmc-a';
 const DARIO = 'dario@cliente.test';
@@ -26,7 +28,11 @@ const ok = async (op, body) => {
   assert.equal(r.status, 200, `${op}: ${JSON.stringify(r.error)}`);
   return r.data;
 };
-const META = { bot: 'prospector', tarea: 'diaria' };
+const META = { bot: 'senales', tarea: 'contactos' };
+const REDACTOR = { bot: 'redactor', tarea: 'diaria' };
+const CORREO = { bot: 'correo', tarea: 'envios' };
+// ok con el token adelante, como lo pide mandarMail.
+const okT = (_t, op, body) => ok(op, body);
 
 const buzon = (email) => store.upsertAccount({
   client_id: C, email, display_name: email, username: email,
@@ -48,9 +54,10 @@ before(async () => {
   k.principal = (await q(`select * from sdr.campana where client_id = $1 and clave = 'principal'`, [C])).rows[0];
   // Un buzón que llega después de la «principal» entra en ella solo (migración 013).
   await buzon(BETO);
+  // «Webinar» es una «Lista del cliente»: no es de prospección por señal.
   k.webinar = (await q(
     `insert into sdr.campana (client_id, clave, nombre, tipo, estado, cuentas_por_dia, calibracion_mails, ajustes)
-     values ($1, 'webinar', 'Webinar', 'evento', 'activa', 5, 1, $2) returning *`,
+     values ($1, 'webinar', 'Webinar', 'lista', 'activa', 5, 1, $2) returning *`,
     [C, { propuesta: 'Webinar', links_permitidos: ['https://cliente-c.test/webinar'], link_agenda: 'https://agenda.test/cliente-c' }])).rows[0];
   await q(`insert into sdr.campana_buzon (client_id, campana_id, account_id)
            select $1, $2, id from mailgw.account where client_id = $1 and email = $3`, [C, k.webinar.id, BETO]);
@@ -98,11 +105,11 @@ test('campañas MCP: cuentas y personas van a su campaña; sin campaña, a la de
   // Las aprobaciones y los pedidos quedan en la campaña de la persona (o la que se pasa).
   const ap = await ok('registro_pedir_aprobacion', { tipo: 'otro', prospecto_id: ids.ana, contenido: { contexto: 'x' }, ...META });
   assert.equal(ap.aprobacion.campana_id, k.webinar.id);
-  const ped = await ok('registro_pedir', { para_bot: 'seguimiento', que: 'mirá a Ana', prospecto_id: ids.ana, ...META });
+  const ped = await ok('registro_pedir', { para_bot: 'correo', que: 'mirá a Ana', prospecto_id: ids.ana, ...META });
   assert.equal(ped.pedido.campana_id, k.webinar.id);
-  const ped2 = await ok('registro_pedir', { para_bot: 'prospector', que: '3 cuentas', campana: 'otra', bot: 'orquestador' });
+  const ped2 = await ok('registro_pedir', { para_bot: 'senales', que: '3 cuentas', campana: 'otra', bot: 'orquestador' });
   assert.equal(ped2.pedido.campana_id, k.otra.id);
-  const mal = await call('registro_pedir', { para_bot: 'seguimiento', que: 'mirá a Ana', prospecto_id: ids.ana, campana: 'otra', ...META });
+  const mal = await call('registro_pedir', { para_bot: 'correo', que: 'mirá a Ana', prospecto_id: ids.ana, campana: 'otra', ...META });
   assert.equal(mal.status, 409);
   assert.equal(mal.error.code, 'en_otra_campana');
 });
@@ -122,87 +129,131 @@ test('campañas MCP: una persona en una sola campaña activa; una cuenta en cont
   await ok('registro_guardar_cuenta', { id: ids.acme, estado: 'en_contacto', ...META });
   const cuenta = await call('registro_guardar_cuenta', { id: ids.acme, campana: 'otra', ...META });
   assert.equal(cuenta.error.code, 'en_otra_campana');
-  // Otra persona de esa cuenta en otra campaña de prospección, tampoco; en una de evento, sí.
+  // Otra persona de esa cuenta en otra campaña de prospección, tampoco; en una «Lista del cliente», sí.
   const otraPersona = await call('registro_guardar_prospecto', { cuenta_id: ids.acme, nombre: 'Eva', email: 'eva@acme.test', campana: 'otra', ...META });
   assert.equal(otraPersona.error.code, 'en_otra_campana');
-  const evento = await ok('registro_guardar_prospecto', { cuenta_id: ids.acme, nombre: 'Eva', email: 'eva@acme.test', campana: 'webinar', ...META });
-  assert.equal(evento.prospecto.campana_id, k.webinar.id);
+  const enLista = await ok('registro_guardar_prospecto', { cuenta_id: ids.acme, nombre: 'Eva', email: 'eva@acme.test', campana: 'webinar', ...META });
+  assert.equal(enLista.prospecto.campana_id, k.webinar.id);
 });
 
-const MAIL = (extra = {}) => ({
-  mailbox: BETO, to: 'ana@beta.test', subject: 'Webinar de QA', text: 'Hola Ana,\n¿te sumás al webinar?',
-  prospecto_id: ids.ana, ...META, ...extra,
-});
+// Una persona nueva de la cuenta Beta, en el webinar.
+const nueva = async (nombre) => (await ok('registro_guardar_prospecto', {
+  cuenta_id: ids.beta, nombre, email: `${nombre.toLowerCase()}@beta.test`, ...META })).prospecto;
+const guardar = (prospectoId, extra = {}) => call('mensaje_guardar', {
+  prospecto_id: prospectoId, paso: 'mail-1', asunto: 'Webinar de QA', texto: 'Hola,\n¿te sumás al webinar?', ...REDACTOR, ...extra });
+const enviar = (mensajeId, extra = {}) => call('send', { mailbox: BETO, mensaje_id: mensajeId, idempotency_key: `${mensajeId}:envio`, ...CORREO, ...extra });
 
-test('campañas MCP: al enviar, buzón de la campaña, links permitidos y calibración de la campaña', async () => {
-  // Buzón que no es de la campaña.
-  const fuera = await call('send', MAIL({ mailbox: DARIO, idempotency_key: 'ana:mail-0' }));
-  assert.equal(fuera.status, 422);
-  assert.equal(fuera.error.code, 'buzon_fuera_de_campana');
-
-  // Links: uno que no está permitido se rechaza; el permitido, la agenda y el dominio de la firma, no.
-  const link = await call('send', MAIL({ text: 'Mirá https://otro-sitio.test/promo y www.otro.test', idempotency_key: 'ana:mail-1' }));
+test('campañas MCP: al escribir y al enviar, links permitidos, calibración de la campaña y buzón de la campaña', async () => {
+  // Links: uno que no está permitido se rechaza al guardar el texto; el permitido, la agenda y el dominio de la firma, no.
+  const link = await guardar(ids.ana, { texto: 'Mirá https://otro-sitio.test/promo y www.otro.test' });
   assert.equal(link.error.code, 'link_no_permitido');
   assert.match(link.error.message, /otro-sitio\.test\/promo/);
   assert.match(link.error.message, /www\.otro\.test/);
 
-  // La campaña calibra su primer mail (calibracion_mails 1), aunque el cliente ya no calibre.
+  // La campaña calibra su primer mail (calibracion_mails 1), aunque el cliente ya no calibre: el texto
+  // nace con su aprobación, en la campaña de la persona, y no sale hasta que se decide.
   const texto = 'Hola Ana,\nInscribite en https://cliente-c.test/webinar?utm=sdr.\nAgenda: https://agenda.test/cliente-c\nhttps://www.cliente-c.test/equipo';
-  const sinAp = await call('send', MAIL({ text: texto, idempotency_key: 'ana:mail-1' }));
-  assert.equal(sinAp.error.code, 'aprobacion_requerida');
-  assert.match(sinAp.error.message, /La campaña «Webinar» está en calibración \(0 de 1/);
-  const ap = (await ok('registro_pedir_aprobacion', {
-    tipo: 'calibracion_mail', prospecto_id: ids.ana, contenido: { buzon: BETO, destinatario: 'ana@beta.test', asunto: 'Webinar de QA', texto }, ...META,
-  })).aprobacion;
+  const g = await guardar(ids.ana, { texto });
+  assert.equal(g.status, 200, JSON.stringify(g.error));
+  assert.equal(g.data.mensaje.estado, 'para_aprobar');
+  assert.match(g.data.nota, /La campaña «Webinar» está en calibración/);
+  ids.mAna = g.data.mensaje.id;
+  const sinAp = await enviar(ids.mAna);
+  assert.equal(sinAp.error.code, 'mensaje_no_listo');
+  assert.match(sinAp.error.message, /espera su aprobación/);
+  const ap = (await q(`select * from sdr.aprobacion where id = $1`, [g.data.mensaje.aprobacion_id])).rows[0];
   assert.equal(ap.campana_id, k.webinar.id);
+  assert.equal(ap.tipo, 'calibracion_mail');
   await ok('registro_aprobar', { id: ap.id, decision: 'aprobada', operador: 'Ignacio', bot: 'orquestador' });
-  const env = await ok('send', MAIL({ text: texto, idempotency_key: 'ana:mail-1', aprobacion_id: ap.id }));
-  assert.ok(env.message_id);
 
-  // Calibrada la campaña, el segundo sale sin aprobación. Juan, de la «principal», nunca la necesitó.
-  await ok('send', MAIL({ text: 'Hola Ana, ¿pudiste verlo?', subject: 'Re: Webinar de QA', idempotency_key: 'ana:mail-2' }));
-  await ok('send', { mailbox: DARIO, to: 'juan@acme.test', subject: 'QA', text: 'Hola Juan', prospecto_id: ids.juan, idempotency_key: 'juan:mail-1', ...META });
+  // Lo que espera al bot correo viene con un buzón de la campaña.
+  const listos = await ok('mensaje_pendientes', { canal: 'mail', campana: 'webinar', ...CORREO });
+  assert.deepEqual(listos.mensajes.map((m) => [m.mensaje_id, m.buzon]), [[ids.mAna, BETO]]);
+  const n = smtp.received.length;
+  const env = await enviar(ids.mAna);
+  assert.equal(env.status, 200, JSON.stringify(env.error));
+  assert.ok(env.data.message_id);
+  assert.equal(smtp.received.length, n + 1);
+  assert.deepEqual(smtp.received.at(-1).user, BETO);
+
+  // Por un buzón que no es de la campaña no sale.
+  const bruno = await nueva('Bruno');
+  const gb = await guardar(bruno.id);
+  assert.equal(gb.data.mensaje.estado, 'listo', 'calibrada la campaña, el segundo no necesita aprobación');
+  const fuera = await enviar(gb.data.mensaje.id, { mailbox: DARIO });
+  assert.equal(fuera.status, 422);
+  assert.equal(fuera.error.code, 'buzon_fuera_de_campana');
+  assert.equal(smtp.received.length, n + 1);
+
+  // Calibrada la campaña, el segundo mail de Ana sale sin aprobación. Juan, de la «principal», nunca la necesitó.
+  await mandarMail(okT, tok, { mailbox: BETO, prospecto_id: ids.ana, paso: 'mail-2', text: 'Hola Ana, ¿pudiste verlo?' });
+  assert.match(smtp.received.at(-1).raw, /Subject: Re: Webinar de QA/);
+  await mandarMail(okT, tok, { mailbox: DARIO, prospecto_id: ids.juan, subject: 'QA', text: 'Hola Juan' });
+  assert.equal(smtp.received.length, n + 3);
 });
 
 test('campañas MCP: la campaña de un mail sale de sus destinatarios, no del prospecto_id que elige quien llama', async () => {
   // Una persona nueva del webinar, que vuelve a calibrar su primer mail.
   await q(`update sdr.campana set calibracion_mails = 2 where id = $1`, [k.webinar.id]);
-  const lia = (await ok('registro_guardar_prospecto', { cuenta_id: ids.beta, nombre: 'Lía', email: 'lia@beta.test', ...META })).prospecto;
+  const lia = await nueva('Lia');
   assert.equal(lia.campana_id, k.webinar.id);
-  const base = { mailbox: BETO, subject: 'Webinar', text: 'Hola Lía', ...META };
+  const base = { mailbox: BETO, subject: 'Webinar', text: 'Hola Lía', ...CORREO };
+  const n = smtp.received.length;
 
-  // Con el prospecto_id de Juan («principal», sin calibración) no se le escribe a Lía.
-  const ajeno = await call('send', { ...base, to: 'lia@beta.test', prospecto_id: ids.juan, idempotency_key: 'lia:intento-1' });
-  assert.equal(ajeno.error?.code, 'destinatario_no_coincide', JSON.stringify(ajeno));
-  assert.equal(ajeno.status, 422);
-  // Ni sumándola en copia.
-  const copia = await call('send', { ...base, mailbox: DARIO, to: 'juan@acme.test', cc: 'lia@beta.test', prospecto_id: ids.juan, idempotency_key: 'lia:intento-2' });
-  assert.equal(copia.error.code, 'en_otra_campana');
+  // Por la herramienta, un mail suelto a alguien del registro no sale: ni con el prospecto_id de Juan
+  // («principal», sin calibración), ni sumándola en copia, ni sin prospecto_id, ni escrita como grupo.
+  for (const [clave, args] of [
+    ['lia:intento-1', { to: 'lia@beta.test', prospecto_id: ids.juan }],
+    ['lia:intento-2', { mailbox: DARIO, to: 'juan@acme.test', cc: 'lia@beta.test', prospecto_id: ids.juan }],
+    ['lia:intento-3', { to: 'Lía <lia@beta.test>' }],
+    ['lia:intento-4', { mailbox: DARIO, to: 'alguien@fuera.test', bcc: 'lia@beta.test' }],
+    ['lia:intento-6', { mailbox: DARIO, to: 'Lista: lia@beta.test;' }],
+  ]) {
+    const r = await call('send', { ...base, ...args, idempotency_key: clave });
+    assert.equal(r.error?.code, 'mensaje_requerido', `${clave}: ${JSON.stringify(r)}`);
+    assert.equal(r.status, 422);
+  }
+  // Su texto guardado calibra con su campaña, y pasar el prospecto_id de Juan al enviarlo no cambia nada.
+  const g = await guardar(lia.id);
+  assert.equal(g.data.mensaje.estado, 'para_aprobar');
+  const conOtroId = await enviar(g.data.mensaje.id, { prospecto_id: ids.juan });
+  assert.equal(conOtroId.error.code, 'mensaje_no_listo');
+  // Ni se le suman destinatarios a un mensaje guardado.
+  const conCopia = await enviar(g.data.mensaje.id, { cc: 'otra@beta.test' });
+  assert.equal(conCopia.error.code, 'invalid_request');
+  assert.equal(smtp.received.length, n);
+
+  // Detrás de la herramienta, el envío vuelve a mirar a quién va el mail de verdad.
+  const envio = (args) => sdr.controlarEnvio(C, { mailbox: BETO, subject: 'Webinar', text: 'Hola Lía', idempotency_key: 'lia:control', ...args }, 'send');
+  await assert.rejects(envio({ to: 'lia@beta.test', prospecto_id: ids.juan }), (e) => e.code === 'destinatario_no_coincide' && e.status === 422);
+  await assert.rejects(envio({ mailbox: DARIO, to: 'juan@acme.test', cc: 'lia@beta.test', prospecto_id: ids.juan }), (e) => e.code === 'en_otra_campana');
   // Sin prospecto_id, el destinatario igual trae su campaña: calibración, buzón y links.
-  const sinId = await call('send', { ...base, to: 'Lía <lia@beta.test>', idempotency_key: 'lia:intento-3' });
-  assert.equal(sinId.error.code, 'aprobacion_requerida');
-  assert.match(sinId.error.message, /Webinar/);
-  const sinIdBuzon = await call('send', { ...base, mailbox: DARIO, to: 'lia@beta.test', idempotency_key: 'lia:intento-4' });
-  assert.equal(sinIdBuzon.error.code, 'buzon_fuera_de_campana');
-  const sinIdLink = await call('send', { ...base, to: 'lia@beta.test', text: 'Mirá https://otro-sitio.test', idempotency_key: 'lia:intento-5' });
-  assert.equal(sinIdLink.error.code, 'link_no_permitido');
-  // Una dirección escrita como grupo no se lee en los argumentos, pero el control final usa los
-  // destinatarios que van al SMTP: Lía es del webinar y el mail se decidió con la «principal».
-  const grupo = await call('send', { ...base, mailbox: DARIO, to: 'Lista: lia@beta.test;', idempotency_key: 'lia:intento-6' });
-  assert.equal(grupo.error?.code, 'en_otra_campana', JSON.stringify(grupo));
-  // A alguien que no es prospecto, como antes.
+  await assert.rejects(envio({ to: 'Lía <lia@beta.test>' }), (e) => e.code === 'aprobacion_requerida' && /Webinar/.test(e.message));
+  await assert.rejects(envio({ mailbox: DARIO, to: 'lia@beta.test' }), (e) => e.code === 'buzon_fuera_de_campana');
+  await assert.rejects(envio({ to: 'lia@beta.test', text: 'Mirá https://otro-sitio.test' }), (e) => e.code === 'link_no_permitido');
+  // Y el control final usa los destinatarios que van al SMTP: Lía es del webinar aunque el mail se
+  // haya decidido con la «principal».
+  await assert.rejects(correo.controlarDestinatarios(C, ['lia@beta.test'], 'send', null, k.principal.id), (e) => e.code === 'en_otra_campana');
+
+  // A alguien que no es prospecto, como antes; y lo manda el bot correo.
+  const otroBot = await call('send', { ...base, ...REDACTOR, mailbox: DARIO, to: 'alguien@fuera.test', text: 'Hola', idempotency_key: 'fuera:mail-0' });
+  assert.equal(otroBot.error.code, 'no_es_tu_tarea');
   await ok('send', { ...base, mailbox: DARIO, to: 'alguien@fuera.test', text: 'Hola', idempotency_key: 'fuera:mail-1' });
+  assert.equal(smtp.received.length, n + 1);
   await q(`update sdr.campana set calibracion_mails = 1 where id = $1`, [k.webinar.id]);
 });
 
 test('campañas MCP: CAN-SPAM, el pie y la baja en el idioma de la campaña', async () => {
   const qp = (raw) => Buffer.from(raw.replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))), 'latin1').toString('utf8');
   const antes = (await q(`select ajustes from sdr.campana where id = $1`, [k.webinar.id])).rows[0].ajustes;
+  const mia = await nueva('Mia');
+  const noa = await nueva('Noa');
   await q(`update sdr.cliente_config set ajustes = ajustes || $2 where client_id = $1`, [C, { direccion_postal: 'Cliente C LLC\n1234 Main St\nMiami, FL 33131' }]);
   await q(`update sdr.campana set ajustes = ajustes || '{"can_spam": true, "idioma": "English (US)"}' where id = $1`, [k.webinar.id]);
+  let deNoa;
   try {
     const n = smtp.received.length;
-    await ok('send', MAIL({ text: 'Hi Ana,\nare you joining the webinar?', subject: 'QA webinar', idempotency_key: 'ana:mail-canspam' }));
+    await mandarMail(okT, tok, { mailbox: BETO, prospecto_id: mia.id, subject: 'QA webinar', text: 'Hi Mia,\nare you joining the webinar?' });
     assert.equal(smtp.received.length, n + 1);
     const raw = smtp.received.at(-1).raw;
     assert.match(raw, /^List-Unsubscribe: <mailto:beto@[^?]+\?subject=unsubscribe>/m);
@@ -213,27 +264,38 @@ test('campañas MCP: CAN-SPAM, el pie y la baja en el idioma de la campaña', as
     for (const t of ['STOP', 'Opt out', 'please remove me', 'Unsubscribe me.']) assert.ok(esBaja({ subject: 'Re: QA webinar', reply_text: t }), t);
     assert.ok(!esBaja({ subject: 'Re: QA webinar', reply_text: 'Stop by our booth!' }));
     // Si la dirección se borra con la campaña ya activa, no sale nada sin el pie.
+    deNoa = (await ok('mensaje_guardar', { prospecto_id: noa.id, paso: 'mail-1', asunto: 'Webinar', texto: 'Hola Noa, último recordatorio', ...REDACTOR })).mensaje;
     await q(`update sdr.cliente_config set ajustes = ajustes - 'direccion_postal' where client_id = $1`, [C]);
-    const sinDireccion = await call('send', MAIL({ text: 'Hi Ana', subject: 'QA webinar', idempotency_key: 'ana:mail-sin-direccion' }));
+    const sinDireccion = await enviar(deNoa.id);
     assert.equal(sinDireccion.error?.code, 'sin_direccion_postal', JSON.stringify(sinDireccion));
     assert.equal(smtp.received.length, n + 1, 'no salió');
   } finally {
     await q(`update sdr.campana set ajustes = $2 where id = $1`, [k.webinar.id, antes]);
     await q(`update sdr.cliente_config set ajustes = ajustes - 'direccion_postal' where client_id = $1`, [C]);
   }
-  // Sin CAN-SPAM, el mail sale como lo escribió el bot.
-  await ok('send', MAIL({ text: 'Hola Ana, último recordatorio', subject: 'Webinar', idempotency_key: 'ana:mail-sin-pie' }));
+  // Sin CAN-SPAM, el mail sale como lo escribió el redactor.
+  const sinPie = await enviar(deNoa.id);
+  assert.equal(sinPie.status, 200, JSON.stringify(sinPie.error));
+  assert.match(smtp.received.at(-1).raw, /ltimo recordatorio/);
   assert.doesNotMatch(smtp.received.at(-1).raw, /List-Unsubscribe|rather not hear/);
 });
 
 test('campañas MCP: una campaña en pausa no manda mails nuevos ni toma personas nuevas', async () => {
+  // Un texto que quedó listo antes de la pausa tampoco sale.
+  const olga = await nueva('Olga');
+  const listo = (await ok('mensaje_guardar', { prospecto_id: olga.id, paso: 'mail-1', asunto: 'Webinar', texto: 'Hola Olga, un recordatorio', ...REDACTOR })).mensaje;
   await q(`update sdr.campana set estado = 'pausada' where id = $1`, [k.webinar.id]);
-  const mail = await call('send', MAIL({ text: 'Hola Ana, un recordatorio', idempotency_key: 'ana:mail-3' }));
+  const n = smtp.received.length;
+  const mail = await enviar(listo.id);
   assert.equal(mail.status, 409);
   assert.equal(mail.error.code, 'campana_inactiva');
   assert.match(mail.error.message, /Webinar.*pausada/);
-  const nueva = await call('registro_guardar_prospecto', { cuenta_id: ids.beta, nombre: 'Bruno', email: 'bruno@beta.test', ...META });
-  assert.equal(nueva.error.code, 'campana_inactiva');
+  assert.deepEqual((await ok('mensaje_pendientes', { canal: 'mail', campana: 'webinar', ...CORREO })).mensajes, []);
+  const escribir = await guardar(ids.ana, { paso: 'mail-3', texto: 'Hola Ana, un recordatorio' });
+  assert.equal(escribir.error.code, 'campana_inactiva');
+  assert.equal(smtp.received.length, n);
+  const otra = await call('registro_guardar_prospecto', { cuenta_id: ids.beta, nombre: 'Pía', email: 'pia@beta.test', ...META });
+  assert.equal(otra.error.code, 'campana_inactiva');
   // Una persona de una campaña en pausa se puede pasar a otra (ya no está en contacto activo por ella).
   const movida = await ok('registro_guardar_prospecto', { id: ids.ana, campana: 'otra', ...META });
   assert.equal(movida.prospecto.campana_id, k.otra.id);
@@ -241,7 +303,7 @@ test('campañas MCP: una campaña en pausa no manda mails nuevos ni toma persona
 });
 
 test('campañas MCP: registro_resumen trae el detalle por campaña, y con campana sólo esa', async () => {
-  const todo = await ok('registro_resumen', { ...META });
+  const todo = await ok('registro_resumen', { bot: 'orquestador', tarea: 'resumen' });
   const claves = todo.por_campana.map((k) => k.clave);
   assert.deepEqual(claves.slice(0, 1), ['principal'], 'la principal primero');
   for (const x of ['webinar', 'otra']) assert.ok(claves.includes(x), x);
@@ -253,7 +315,7 @@ test('campañas MCP: registro_resumen trae el detalle por campaña, y con campan
   assert.deepEqual(todo.calibracion, todo.por_campana[0].calibracion, 'la del cliente es la de la principal');
 
   const w = await ok('registro_resumen', { ...META, campana: 'webinar' });
-  const enLista = todo.por_campana.find((k) => k.clave === 'webinar');
+  const enLista = todo.por_campana.find((x) => x.clave === 'webinar');
   assert.equal(w.campana.nombre, 'Webinar');
   assert.deepEqual(w.eventos, enLista.eventos);
   assert.deepEqual(w.prospectos_por_estado, enLista.prospectos_por_estado);

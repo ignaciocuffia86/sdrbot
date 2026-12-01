@@ -1,10 +1,10 @@
-// La cola de trabajo entre los bots modulares (docs/34 §3): cada bot toma ítems de su etapa,
+// La cola de trabajo entre los bots (docs/35 §4): cada bot toma ítems de su etapa,
 // reservados para su corrida, y los deja en la siguiente. Y las corridas de las fuentes pagas
 // (Apify), contadas contra el tope por día de la campaña.
 //
-// Etapas de una cuenta: candidata → con_contactos → en_contacto (o descartada, con su motivo).
-// La cola «crm» son personas: las que cambiaron desde la última vez que el documentador_crm las dejó
-// en el CRM del cliente.
+// Etapas de una cuenta: candidata → con_contactos → con_textos → en_contacto (o descartada, con su
+// motivo). A en_contacto la pasa el gateway cuando sale el primer mensaje. La cola «crm» son personas:
+// las que cambiaron desde la última vez que guardian_crm las dejó en el CRM del cliente.
 //
 // Cupos: por campaña y por día (en la zona horaria del cliente), cuentas_por_dia de la campaña. Una
 // cuenta cuenta para el cupo de su etapa cuando pasa a la siguiente o mientras está reservada.
@@ -13,7 +13,10 @@ import { asRole } from '../store.mjs';
 import { GatewayError } from '../errors.mjs';
 import { cuentaParaBot, pasoDeEtapa, versionActual } from './store.mjs';
 import * as enCampana from './en_campana.mjs';
-import { CATALOGO, PASOS } from './bots.mjs';
+import { PASOS, tomaDe } from './bots.mjs';
+import * as mensajes from './mensajes.mjs';
+import * as secuencia from './secuencia.mjs';
+import * as ncSync from './no_contactar_sync.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -22,7 +25,8 @@ export const RESERVA_MINUTOS = 120;
 export const MAX_TOMAR = 50;
 
 // La etapa a la que pasa una cuenta de cada cola: la que cuenta para el cupo.
-const SIGUIENTE = { candidata: 'con_contactos', con_contactos: 'en_contacto' };
+// Una cuenta con contactos cuenta cuando el redactor la deja con textos.
+const SIGUIENTE = { candidata: ['con_contactos'], con_contactos: ['con_textos'] };
 
 const err = (code, msg, status = 409) => new GatewayError(code, msg, status);
 
@@ -44,7 +48,7 @@ const SQL_LIBRE = (tipo, alias) => `not exists (select 1 from sdr.trabajo_reserv
     and r.tipo = '${tipo}' and r.item_id = ${alias}.id and r.hasta > now())`;
 
 // Las personas que el CRM todavía no tiene al día: alguien a quien ya se le escribió y cambió desde
-// la última vez que el documentador_crm la dejó.
+// la última vez que guardian_crm la dejó.
 const SQL_CRM = `p.estado not in ('investigado', 'descartado')
     and (p.crm_documentado_at is null or p.actualizado_at > p.crm_documentado_at
          or p.ultima_interaccion_at > p.crm_documentado_at)`;
@@ -53,7 +57,7 @@ const SQL_CRM = `p.estado not in ('investigado', 'descartado')
 async function cupos(c, clientId, etapa, campanaId) {
   const { rows } = await c.query(
     `select k.id, k.clave, k.nombre, coalesce(k.cuentas_por_dia, 0) as por_dia,
-            (select count(*) from sdr.etapa_paso e where e.client_id = $1 and e.campana_id = k.id and e.de = $2 and e.a = $3
+            (select count(*) from sdr.etapa_paso e where e.client_id = $1 and e.campana_id = k.id and e.de = $2 and e.a = any($3::text[])
                and e.at >= ${SQL_HOY})::int as hechas,
             (select count(*) from sdr.trabajo_reserva r join sdr.cuenta x on x.client_id = r.client_id and x.id = r.item_id
               where r.client_id = $1 and r.tipo = 'cuenta' and r.etapa = $2 and r.hasta > now() and x.campana_id = k.id)::int as reservadas
@@ -66,9 +70,9 @@ async function cupos(c, clientId, etapa, campanaId) {
 
 export async function tomar(clientId, { etapa, campana, cantidad }, meta) {
   if (!meta.bot) throw err('invalid_request', 'Pasar el bot que toma el trabajo.', 400);
-  const deEsteBot = CATALOGO[meta.bot]?.toma;
-  if (deEsteBot && deEsteBot !== etapa) {
-    throw err('etapa_de_otro_bot', `${meta.bot} toma trabajo de la etapa «${deEsteBot}», no de «${etapa}».`);
+  const deEsteBot = tomaDe(meta.bot);
+  if (deEsteBot.length && !deEsteBot.includes(etapa)) {
+    throw err('etapa_de_otro_bot', `${meta.bot} toma trabajo de la etapa «${deEsteBot.join('» o «')}», no de «${etapa}».`);
   }
   const n = Math.min(Math.max(1, cantidad ?? 10), MAX_TOMAR);
   return asClient(clientId, async (c) => {
@@ -99,8 +103,23 @@ export async function tomar(clientId, { etapa, campana, cantidad }, meta) {
       `select k.*, m.clave as campana_clave from sdr.cuenta k join sdr.campana m on m.client_id = k.client_id and m.id = k.campana_id
         where k.client_id = $1 and k.id = any($2) order by k.prioridad nulls last, k.creado_at`, [clientId, ids]);
     const { rows: personas } = await c.query(
-      `select id, cuenta_id, nombre, cargo, area, seniority, email, email_calidad, linkedin_url, whatsapp, eleccion, estado, canales
+      `select id, cuenta_id, nombre, cargo, area, seniority, email, email_calidad, linkedin_url, whatsapp, eleccion, estado, canales,
+              canal_activo, dripify, campana_id
          from sdr.prospecto where client_id = $1 and cuenta_id = any($2) order by creado_at`, [clientId, ids]);
+    // Con LinkedIn primero (docs/35 §5), por dónde se le escribe hoy a cada persona.
+    const canales = new Map();
+    for (const p of personas) {
+      const kk = cuentas.find((x) => x.id === p.cuenta_id);
+      if (etapa === 'con_contactos' && kk) {
+        if (!canales.has(kk.campana_id)) {
+          const camp = await enCampana.porId(c, clientId, kk.campana_id);
+          canales.set(kk.campana_id, secuencia.esPrimero(camp) ? { camp, ...(await secuencia.canalesDe(c, clientId, camp)) } : null);
+        }
+        const x = canales.get(kk.campana_id);
+        if (x) p.canal_que_toca = secuencia.canalQueToca(p, x.camp, x).canal ?? 'ninguno';
+      }
+      delete p.canal_activo; delete p.dripify; delete p.campana_id;
+    }
     const { rows: porCampana } = await c.query(
       `select k.campana_id, count(*)::int as n from sdr.cuenta k where k.client_id = $1 and ${SQL_EN_ETAPA[etapa]} and ${SQL_LIBRE('cuenta', 'k')}
           ${k ? 'and k.campana_id = $2' : ''} group by k.campana_id`, [clientId, ...(k ? [k.id] : [])]);
@@ -148,6 +167,17 @@ async function tomarCrm(c, clientId, k, n, meta) {
     `select e.prospecto_id, e.tipo, e.canal, e.datos, e.at from sdr.evento e join sdr.prospecto p on p.client_id = e.client_id and p.id = e.prospecto_id
       where e.client_id = $1 and e.prospecto_id = any($2) and not e.interno
         and e.at > coalesce(p.crm_documentado_at, '-infinity') order by e.id`, [clientId, ids]);
+  // Para documentar cada persona (docs/35 §8.2): por dónde se la tocó y con qué perfil o buzón, y qué
+  // respondió según la clasificación. Toda su historia, no sólo lo nuevo.
+  const { rows: toques } = await c.query(
+    `select e.prospecto_id, e.tipo, e.canal, e.at, e.datos->>'perfil' as perfil, lower(e.datos->>'buzon') as buzon
+       from sdr.evento e where e.client_id = $1 and e.prospecto_id = any($2)
+        and e.tipo in ('linkedin.cargado', 'linkedin.invitacion', 'linkedin.conexion', 'linkedin.mensaje', 'mail.enviado') order by e.id`, [clientId, ids]);
+  const { rows: respuestas } = await c.query(
+    `select prospecto_id, 'mail' as canal, clasificacion, creado_at as at from sdr.correo where client_id = $1 and prospecto_id = any($2) and tipo = 'respuesta'
+     union all
+     select prospecto_id, 'linkedin', clasificacion, creado_at from sdr.linkedin_respuesta where client_id = $1 and prospecto_id = any($2)
+     order by at`, [clientId, ids]);
   const { rows: [{ en_cola }] } = await c.query(
     `select count(*)::int as en_cola from sdr.prospecto p where p.client_id = $1 and ${SQL_CRM} and ${SQL_LIBRE('prospecto', 'p')}`, [clientId]);
   return {
@@ -156,6 +186,11 @@ async function tomarCrm(c, clientId, k, n, meta) {
     items: personas.map(({ cuenta_nombre: cn, cuenta_dominio: cd, ...p }) => ({
       tipo: 'prospecto', campana: p.campana, prospecto: p, cuenta: p.cuenta_id ? { id: p.cuenta_id, nombre: cn, dominio: cd } : null,
       desde_la_ultima_vez: eventos.filter((e) => e.prospecto_id === p.id).slice(-30).map(({ prospecto_id: _p, ...e }) => e),
+      perfil_linkedin: toques.find((t) => t.prospecto_id === p.id && t.perfil)?.perfil ?? null,
+      toques: toques.filter((t) => t.prospecto_id === p.id).slice(-30)
+        .map((t) => ({ canal: t.canal, tipo: t.tipo, at: t.at, ...(t.perfil ? { perfil: t.perfil } : {}), ...(t.buzon ? { buzon: t.buzon } : {}) })),
+      respuestas: respuestas.filter((r) => r.prospecto_id === p.id).slice(-10)
+        .map((r) => ({ canal: r.canal, clasificacion: r.clasificacion ?? 'sin_clasificar', at: r.at })),
     })),
     en_cola,
     ...(personas.length ? {} : { aviso: 'El CRM está al día: no hay personas con novedades.' }),
@@ -244,22 +279,20 @@ async function dejarUno(c, clientId, it, meta) {
 
 // Lo que tiene que estar en el registro para pasar de etapa: el que sigue trabaja con eso.
 async function controlarPaso(c, clientId, k, a) {
+  if (a === 'con_textos') {
+    const { rows } = await c.query(
+      `select count(*)::int as n from sdr.mensaje m join sdr.prospecto p on p.client_id = m.client_id and p.id = m.prospecto_id
+        where m.client_id = $1 and p.cuenta_id = $2 and m.estado <> 'descartado'`, [clientId, k.id]);
+    if (!rows[0].n) {
+      throw err('sin_textos', `Nadie de ${k.nombre} tiene un texto guardado: guardalo con mensaje_guardar antes de dejarla con textos, o descartala con su motivo.`, 422);
+    }
+  }
   if (a === 'con_contactos') {
     const { rows } = await c.query(
       `select count(*)::int as n from sdr.prospecto where client_id = $1 and cuenta_id = $2
           and estado not in ('descartado', 'baja') and (email is not null or linkedin_url is not null)`, [clientId, k.id]);
     if (!rows[0].n) {
       throw err('sin_contactos', `${k.nombre} no tiene a nadie con mail o LinkedIn en el registro: guardá a quién escribirle con registro_guardar_prospecto, o descartala con su motivo.`, 422);
-    }
-  }
-  if (a === 'en_contacto') {
-    const { rows } = await c.query(
-      `select count(*)::int as n from sdr.prospecto p where p.client_id = $1 and p.cuenta_id = $2
-          and (p.estado not in ('investigado', 'descartado')
-               or exists (select 1 from sdr.aprobacion a where a.client_id = p.client_id and a.prospecto_id = p.id
-                            and a.estado in ('pendiente', 'aprobada', 'usada')))`, [clientId, k.id]);
-    if (!rows[0].n) {
-      throw err('sin_primer_contacto', `A nadie de ${k.nombre} se le escribió todavía (ni hay una aprobación pedida): mandá el primer contacto o pedí la aprobación antes de dejarla en contacto.`, 422);
     }
   }
 }
@@ -271,7 +304,7 @@ async function controlarPaso(c, clientId, k, a) {
 export async function colas(clientId) {
   return asClient(clientId, async (c) => {
     const { rows: campanas } = await c.query(
-      `select id, clave, nombre, cuentas_por_dia from sdr.campana where client_id = $1 and estado = 'activa' order by creado_at`, [clientId]);
+      `select id, clave, nombre, cuentas_por_dia, ajustes from sdr.campana where client_id = $1 and estado = 'activa' order by creado_at`, [clientId]);
     const out = [];
     for (const k of campanas) {
       const etapas = {};
@@ -285,13 +318,22 @@ export async function colas(clientId) {
       }
       const { rows: [crm] } = await c.query(
         `select count(*)::int as n from sdr.prospecto p where p.client_id = $1 and p.campana_id = $2 and ${SQL_CRM}`, [clientId, k.id]);
-      out.push({ campana: k.clave, nombre: k.nombre, cuentas_por_dia: k.cuentas_por_dia, etapas, crm_pendientes: crm.n });
+      // Con un bot por canal: las cuentas con textos que esperan su primer envío y los mensajes por estado.
+      const { rows: [ct] } = await c.query(
+        `select count(*)::int as n from sdr.cuenta k where k.client_id = $1 and k.campana_id = $2 and k.etapa = 'con_textos'`, [clientId, k.id]);
+      const msj = await mensajes.resumenEn(c, clientId, k.id);
+      out.push({ campana: k.clave, nombre: k.nombre, cuentas_por_dia: k.cuentas_por_dia, etapas, crm_pendientes: crm.n,
+        ...(ct.n || msj.para_aprobar.mail + msj.para_aprobar.linkedin + msj.listos.mail + msj.listos.linkedin
+          ? { con_textos: ct.n, mensajes: { para_aprobar: msj.para_aprobar, listos: msj.listos } } : {}),
+        ...(secuencia.esPrimero(k) ? { secuencia: await secuencia.resumenEn(c, clientId, k) } : {}) });
     }
     // La última corrida de cada bot: para ver quién se quedó quieto con trabajo en su cola.
     const { rows: bots } = await c.query(
       `select distinct on (bot) bot, tarea, inicio, fin, estado from sdr.corrida
         where client_id = $1 and inicio > now() - interval '7 days' order by bot, inicio desc`, [clientId]);
-    return { campanas: out, ultimas_corridas: bots };
+    // «No contactar» desde el CRM: si la sincronización está atrasada o quedó sospechosa, no se cargan personas nuevas.
+    const nc = await ncSync.estadoEn(c, clientId);
+    return { campanas: out, ultimas_corridas: bots, ...(nc.length ? { no_contactar: nc } : {}) };
   });
 }
 
@@ -312,9 +354,9 @@ export async function fuenteCorrida(clientId, a, meta) {
     if (!a.campana || !a.actor) throw err('invalid_request', 'Pasar la campaña y el actor.', 400);
     const k = await enCampana.porClave(c, clientId, a.campana);
     enCampana.exigirActiva(k, 'no se buscan cuentas para ella');
-    const origen = k.ajustes?.origen_cuentas || 'avisos_asci';
+    const origen = k.tipo === 'lista' ? 'su lista' : (k.ajustes?.origen_cuentas ?? null);
     if (origen !== a.fuente) {
-      throw err('fuente_no_es_de_la_campana', `La campaña ${enCampana.citaNombre(k.nombre)} toma sus cuentas de ${origen}, no de ${a.fuente}.`);
+      throw err('fuente_no_es_de_la_campana', `La campaña ${enCampana.citaNombre(k.nombre)} ${origen ? `toma sus cuentas de ${origen}` : 'no tiene cargado de dónde salen sus cuentas'}, no de ${a.fuente}.`);
     }
     await c.query(`select pg_advisory_xact_lock(hashtext('fuente:' || $1 || ':' || $2))`, [clientId, k.id]);
     const tope = k.ajustes?.apify_tope_dia ?? 1;

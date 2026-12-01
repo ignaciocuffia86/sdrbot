@@ -15,7 +15,7 @@ import * as correo from '../src/sdr/correo.mjs';
 let server, base;
 const A = 'carga-a';
 const B = 'carga-b';
-const meta = { bot: 'prospector', tarea: 'diaria' };
+const meta = { bot: 'senales', tarea: 'contactos' };
 
 function browser() {
   let cookie = null;
@@ -277,7 +277,7 @@ test('no contactar por archivo: vista previa, confirmar con la misma huella, emp
   assert.equal(empresa.nombre, 'Agrícola Ortiz y Cía. Ltda.');
   assert.equal(empresa.motivo, 'Referido de Juan');
   assert.equal(empresa.lote_archivo, 'referidos.xlsx');
-  assert.deepEqual(ap.totales, { dominios: 2, emails: 1, empresas: 2 });
+  assert.deepEqual(ap.totales, { dominios: 2, emails: 1, empresas: 2, perfiles: 0 });
 
   // El registro: Ortiz excluida con su motivo; Copefruit sigue en contacto pero Ana se frena en Dripify.
   const k = (await q(`select estado, estado_motivo from sdr.cuenta where id = $1`, [ortiz.id])).rows[0];
@@ -442,7 +442,7 @@ test('semillas: se cargan en su campaña, quedan excluidas con su perfil y no pi
 
 // ---------------------------------------------------------------- campaña «Lista del cliente» (etapa 2)
 
-test('lista: se carga con sus contactos, no se activa vacía y el prospector la toma en orden sin repetir', async () => {
+test('lista: se carga con sus contactos, no se activa vacía y senales la toma en orden sin repetir', async () => {
   // Biguá crea la campaña de tipo lista; sin cuentas cargadas no se puede activar.
   const k = ok(await u.bigua.call('POST', `/clients/${A}/sdr/campanas`, {
     nombre: 'Base SAC', tipo: 'lista', cuentas_por_dia: 2,
@@ -516,14 +516,14 @@ test('lista: se carga con sus contactos, no se activa vacía y el prospector la 
   let lista = ok(await u.a.call('GET', `${path}/lista`)).lista;
   assert.deepEqual(lista, { cargadas: 4, sin_trabajar: 3, en_curso: 0, cerradas: 1, semillas: 1 });
 
-  // El prospector las toma en el orden del archivo, con sus personas y la nota como dato del cliente.
+  // senales las toma en el orden del archivo, con sus personas y la nota como dato del cliente.
   let r = await sdr.cuentasDeLista(A, { campana: k.clave, limite: 2 });
   assert.equal(r.quedan, 3);
   assert.deepEqual(r.cuentas.map((x) => x.nombre), ['Exportadora Uno', 'Exportadora Dos']);
   assert.deepEqual(r.cuentas[0].personas.map((p) => p.nombre), ['Ana Pérez', 'Beto Soto']);
   assert.equal(r.cuentas[0].datos_del_cliente.nota, 'Exporta cerezas a China');
   assert.equal(r.cuentas[0].tesis, undefined);
-  assert.equal(r.cuentas[1].personas.length, 0, 'sin contacto: el prospector busca a quien decide');
+  assert.equal(r.cuentas[1].personas.length, 0, 'sin contacto: senales busca a quien decide');
 
   // Trabajar una (una persona con próximo paso) y descartar otra: no vuelven a salir.
   const ana = r.cuentas[0].personas[0];
@@ -548,12 +548,13 @@ test('lista: se carga con sus contactos, no se activa vacía y el prospector la 
   assert.equal(enPrincipal.totales.semillas, 1);
 
   // Los bots ven en la sección de la campaña que es una lista y cómo tomar sus cuentas.
-  const cfg = { ajustes: { nombre_comercial: 'A SA' }, calibracion_mails: 20, bots_activos: ['orquestador', 'prospector'] };
+  const cfg = { ajustes: { nombre_comercial: 'A SA' }, calibracion_mails: 20, bots_activos: ['orquestador', 'senales', 'redactor', 'linkedin', 'correo'] };
   const secciones = sdr.seccionesCliente(A, 'Carga A', cfg, { buzones: [], noContactar: { dominios: 0, emails: 0, empresas: 0 },
     campanas: [{ ...k, estado: 'activa', buzones: [], usadas: 0 }] });
   const seccion = secciones.find((x) => x.seccion === `campana-${k.clave}`);
   assert.match(seccion.contenido, /registro_cuentas_de_lista\(campana: "base-sac"\)/);
-  assert.match(seccion.contenido, /reglas_manual\(prospector, lista\)/);
+  assert.match(seccion.contenido, /esta campaña no busca cuentas/);
+  assert.match(seccion.contenido, /en su orden, y las investiga `senales`/);
 });
 
 // ---------------------------------------------------------------- etapa 3: informe, mapeo guardado y deshacer

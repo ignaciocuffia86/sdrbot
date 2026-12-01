@@ -304,8 +304,8 @@ async function renderClient(clientId, tab, sub, resto = []) {
 // Biguá lo habilitó (Administración → Operación); si no, los ve y los decide Biguá en el chat.
 
 const TIPO_APROBACION = {
-  calibracion_mail: 'Primer contacto', respuesta_positivo: 'Respuesta a un positivo', whatsapp_primero: 'Primer WhatsApp',
-  crm_mapeo: 'Mapeo del CRM', crm_cambio: 'Cambio en el CRM', otro: 'Otra',
+  calibracion_mail: 'Primer contacto', respuesta_positivo: 'Respuesta a un positivo',
+  otro: 'Otra',
 };
 const QUIEN_APRUEBA = {
   bigua: 'Los mensajes los aprueba Biguá en el chat del orquestador. Acá los ves.',
@@ -375,6 +375,31 @@ async function aprobacionesView(v) {
 
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
+// Los números de los últimos 30 días abiertos por campaña y carnada, perfil de LinkedIn y buzón
+// (docs/35 §8.4). Sin actividad en el período, no se muestra.
+const CLASIFICACION = { positivo: 'positivas', pregunta: 'preguntas', objecion: 'objeciones', mas_adelante: 'más adelante', derivo: 'derivó',
+  no_interesa: 'no interesa', baja: 'bajas', fuera_de_oficina: 'fuera de oficina', rebote: 'rebotes', otro: 'otras', sin_clasificar: 'sin clasificar' };
+async function metricasCard(clientId) {
+  const m = await api('POST', `/clients/${enc(clientId)}/sdr/metricas`, {});
+  const t = m.total;
+  if (!(t.cargados + t.correos + t.respuestas + t.positivos)) return null;
+  const clases = (o) => Object.entries(o ?? {}).map(([k, n]) => `${n} ${CLASIFICACION[k] ?? k}`).join(' · ') || '—';
+  const tabla = (titulo, primera, filas, nombre, columnas) => (filas.length ? h('div', {},
+    h('h3', {}, titulo),
+    h('table', {}, h('thead', {}, h('tr', {}, [primera, ...columnas.map(([, x]) => x), 'Respuestas, por qué fueron'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, filas.map((f) => h('tr', {}, h('td', {}, nombre(f)), columnas.map(([k]) => h('td', {}, String(f[k]))),
+        h('td', { class: 'small' }, clases(f.respuestas_por_clasificacion))))))) : null);
+  const li = [['cargados', 'Cargados'], ['invitaciones', 'Invitaciones'], ['aceptaciones', 'Aceptaron'], ['mensajes', 'Mensajes'], ['respuestas', 'Respuestas'], ['positivos', 'Positivos']];
+  const todo = [['cargados', 'LinkedIn'], ['aceptaciones', 'Aceptaron'], ['correos', 'Correos'], ['respuestas', 'Respuestas'], ['positivos', 'Positivos'], ['derivados', 'Derivados']];
+  return h('section', { class: 'card' },
+    h('h2', { class: 'first' }, 'Métricas'),
+    h('p', { class: 'small muted' }, `Del ${m.desde} al ${m.hasta}. Un positivo cuenta cuando el bot lo registra, no cuando llega la respuesta. Las reuniones las registra el cliente.`),
+    tabla('Por campaña', 'Campaña', m.por_campana, (f) => h('span', {}, f.nombre ?? f.campana ?? '—', f.carnada ? h('span', { class: 'small muted' }, ` · ${f.carnada}`) : null), todo),
+    m.por_carnada.length > 1 ? tabla('Por carnada', 'Carnada', m.por_carnada, (f) => f.carnada, todo) : null,
+    tabla('Por perfil de LinkedIn', 'Perfil', m.por_perfil, (f) => f.perfil, li),
+    tabla('Por buzón', 'Buzón', m.por_buzon, (f) => h('span', { class: 'mono' }, f.buzon), [['correos', 'Correos'], ['respuestas', 'Respuestas'], ['positivos', 'Positivos'], ['derivados', 'Derivados']]));
+}
+
 async function resumenView({ clientId, bigua, base }) {
   const [r, alta] = await Promise.all([api('GET', `/clients/${enc(clientId)}/resumen`),
     bigua ? api('GET', `/clients/${enc(clientId)}/asistente/alta`) : Promise.resolve(null)]);
@@ -409,13 +434,12 @@ async function resumenView({ clientId, bigua, base }) {
       `${base}/aprobaciones`, 'Ver');
     }
     const sinAtender = r.correo_sin_atender + r.linkedin_sin_atender;
-    if (sinAtender) aviso('warn', `${plural(sinAtender, 'respuesta de un prospecto espera', 'respuestas de prospectos esperan')} al bot de seguimiento.`);
+    if (sinAtender) aviso('warn', `${plural(sinAtender, 'respuesta de un prospecto espera', 'respuestas de prospectos esperan')} al bot de su canal.`);
     if (r.dripify?.ultimo_error) aviso('err', `LinkedIn · Dripify: ${r.dripify.ultimo_error}`, bigua ? `${base}/admin/integraciones` : `${base}/canales`, 'Ver');
-    if (r.crm?.estado === 'credencial_vencida') {
-      aviso('err', `CRM: ${r.crm.proveedor === 'sheets' ? 'el gateway no puede escribir en la planilla' : 'HubSpot rechazó el token'}. Las cargas esperan en cola.${r.crm.ultimo_error ? ` ${r.crm.ultimo_error}` : ''}`, `${base}/canales`, 'Reconectar');
+    for (const s of r.no_contactar_sync ?? []) {
+      if (s.estado === 'sospechosa') aviso('err', `La sincronización de «No contactar» desde ${s.origen} habría quitado demasiadas entradas de una vez y no quitó ninguna.`, `${base}/empresa#no-contactar`, 'Revisar');
+      else aviso('err', `«No contactar» no se sincroniza desde ${s.origen} hace más de 48 horas${s.ultima_at ? ` (última: ${fmtDate(s.ultima_at)})` : ''}: los bots no cargan personas nuevas.`, `${base}/empresa#no-contactar`, 'Ver');
     }
-    if (r.crm?.con_problema) aviso('err', `${plural(r.crm.con_problema, 'positivo no se pudo', 'positivos no se pudieron')} cargar en el CRM.`, `${base}/canales`, 'Ver');
-    if (r.whatsapp?.pausado) aviso('err', `WhatsApp en pausa: ${r.whatsapp.pausa_motivo ?? 'bloqueo'}.`, bigua ? `${base}/admin/integraciones` : `${base}/canales`, bigua ? 'Revisar y reanudar' : 'Ver');
     for (const [bot, d] of Object.entries(r.despertadores ?? {})) {
       if (!d) aviso('mute', `El despertador de ${bot} no está cargado: el bot corre sólo en su horario.`, `${base}/admin/bots`, 'Cargarlo');
       else if (d.fallas) aviso('err', `El despertador de ${bot} falla (${d.fallas})${d.ultimo_error ? `: ${d.ultimo_error}` : ''}.`, `${base}/admin/bots`, 'Ver');
@@ -455,8 +479,6 @@ async function resumenView({ clientId, bigua, base }) {
     canal('Correo', activos.length ? (activos.length < r.buzones.length ? ['b-warn', 'revisar'] : ['b-ok', 'activo']) : ['b-err', 'sin buzones'],
       `${plural(activos.length, 'buzón activo', 'buzones activos')} · ${envios} de ${tope} envíos hoy`, dom),
     canal('LinkedIn · Dripify', li, d?.ultimo_ok_at ? `Última respuesta buena: ${fmtDate(d.ultimo_ok_at)}` : 'Va con la campaña de Dripify del cliente'),
-    canal(`CRM · ${CRM_NOMBRE[r.crm?.proveedor] ?? 'HubSpot o planilla'}`, !r.crm?.conectado ? ['b-mute', 'sin conectar'] : r.crm.con_problema ? ['b-err', 'con problemas'] : crmEstado(r.crm),
-      r.crm?.conectado ? `${plural(r.crm.semana, 'cargado', 'cargados')} en 7 días${r.crm.en_cola ? ` · ${r.crm.en_cola} en cola` : ''}` : 'Los positivos aprobados se cargan solos'),
     h('a', { class: 'card canal-card', href: `${base}/empresa#no-contactar` },
       h('div', { class: 'row spread' }, h('strong', {}, 'No contactar'), h('span', { class: 'badge b-mute' }, String(r.no_contactar.dominios + r.no_contactar.emails + (r.no_contactar.empresas ?? 0)))),
       h('div', { class: 'small muted' }, `${plural(r.no_contactar.dominios, 'dominio', 'dominios')} y ${plural(r.no_contactar.emails, 'mail', 'mails')} a los que el SDR no les escribe`)));
@@ -480,7 +502,8 @@ async function resumenView({ clientId, bigua, base }) {
           h('td', {}, String(k.semana.respuestas)), h('td', {}, String(k.semana.positivos)),
           h('td', {}, calibTexto(k.calibracion)));
       })))) : null;
-  return h('div', { class: 'stack' }, atencion, semana, campanas, h('h2', {}, 'Canales'), canales);
+  const metricas = r.sdr_activo ? await metricasCard(clientId) : null;
+  return h('div', { class: 'stack' }, atencion, semana, campanas, metricas, h('h2', {}, 'Canales'), canales);
 }
 
 // ----- empresa: los ajustes que leen los bots
@@ -691,7 +714,7 @@ function pistaColumna(c, d) {
   if (c.clave === 'dripify_campana_id' && d.dripify_defecto !== undefined) {
     return d.dripify_defecto
       ? `Vacío: usa la campaña por defecto de la cuenta de Dripify (${d.dripify_defecto}). Se cambia sólo si esta campaña va a otra campaña de Dripify.`
-      : 'La cuenta de Dripify no tiene campaña por defecto (Administración → LinkedIn y WhatsApp): sin una acá, esta campaña no carga a nadie en LinkedIn.';
+      : 'La cuenta de Dripify no tiene campaña por defecto (Administración → LinkedIn): sin una acá, esta campaña no carga a nadie en LinkedIn.';
   }
   return null;
 }
@@ -851,6 +874,7 @@ async function campanaView({ clientId, bigua, base, reload }, id) {
     : h('p', { class: 'muted small' }, 'Todavía no hay cambios registrados.');
 
   const semillas = await semillasCard({ clientId, path, k, terminada });
+  const guardados = await mensajesCard(path);
   return h('div', { class: 'stack' },
     h('a', { href: `${base}/campanas`, class: 'small' }, '← Campañas'),
     h('div', { class: 'row spread' },
@@ -861,6 +885,7 @@ async function campanaView({ clientId, bigua, base, reload }, id) {
     errEstado,
     h('div', { class: 'sdr-grid' }, form, h('div', { class: 'stack sticky' }, faltan, vista)),
     semillas,
+    guardados,
     h('section', {}, h('h2', {}, 'Historial de cambios'), historial));
 }
 
@@ -923,6 +948,37 @@ function tablaCargas(clientId, cargas, { vacio, alDeshacer }) {
 
 // Los lotes de la etapa 1 sólo traían semillas, contadas en «nuevas».
 const semillasDe = (r) => r.semillas ?? (r.prospectar === undefined ? r.nuevas ?? 0 : 0);
+
+// Los mensajes guardados de la campaña (docs/35 §6): en un cliente con un bot por canal, lo que
+// escribió el redactor y en qué quedó. Si la campaña no tiene ninguno, no se muestra nada.
+const ESTADO_MENSAJE = { borrador: ['borrador', 'b-mute'], para_aprobar: ['para aprobar', 'b-warn'], listo: ['listo para salir', 'b-ok'],
+  enviado: ['enviado', 'b-ok'], descartado: ['descartado', 'b-mute'] };
+async function mensajesCard(path) {
+  const { resumen, mensajes } = await api('GET', `${path}/mensajes`);
+  if (!mensajes.length) return null;
+  const suma = (x) => x.mail + x.linkedin;
+  const texto = (m) => (m.canal === 'mail' ? [m.asunto ? `Asunto: ${m.asunto}` : null, m.texto]
+    : [m.linkedin?.nota ? `Nota: ${m.linkedin.nota}` : null, `Mensaje 1: ${m.linkedin?.mensaje1 ?? ''}`, `Mensaje 2: ${m.linkedin?.mensaje2 ?? ''}`])
+    .filter(Boolean).join('\n\n');
+  return h('section', { class: 'card' },
+    h('h2', { class: 'first' }, 'Mensajes'),
+    h('p', { class: 'muted small' }, 'Lo que escribió el redactor para esta campaña. Lo envía el bot de cada canal, tal cual: si hay que corregir un texto, se corrige en su aprobación.'),
+    h('ul', { class: 'carga-totales' },
+      [[suma(resumen.para_aprobar), 'para aprobar'], [suma(resumen.listos), 'listo para salir', 'listos para salir'],
+        [resumen.enviados.linkedin, 'enviado por LinkedIn', 'enviados por LinkedIn'], [resumen.enviados.mail, 'enviado por correo', 'enviados por correo'],
+        [suma(resumen.descartados), 'descartado', 'descartados']]
+        .map(([n, uno, varios]) => h('li', {}, h('strong', {}, String(n)), ' ', n === 1 || !varios ? uno : varios))),
+    h('table', {}, h('thead', {}, h('tr', {}, ['Escrito', 'Persona', 'Paso', 'Estado', 'Texto'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, mensajes.map((m) => h('tr', {},
+        h('td', { class: 'small' }, fmtDate(m.creado_at)),
+        h('td', {}, m.prospecto, m.cuenta ? h('span', { class: 'small muted' }, ` · ${m.cuenta}`) : null),
+        h('td', { class: 'small' }, m.paso === 'linkedin' ? 'LinkedIn' : m.paso.replace('mail-', 'mail ')),
+        h('td', {}, h('span', { class: `badge ${ESTADO_MENSAJE[m.estado]?.[1] ?? 'b-mute'}` }, ESTADO_MENSAJE[m.estado]?.[0] ?? m.estado),
+          m.enviado_at ? h('div', { class: 'small muted' }, fmtDate(m.enviado_at)) : null,
+          m.descartado_motivo ? h('div', { class: 'small muted' }, m.descartado_motivo) : null),
+        h('td', {}, h('details', {}, h('summary', { class: 'small' }, 'Ver'), h('pre', { class: 'small', style: 'white-space: pre-wrap' }, texto(m)))))))),
+    mensajes.length >= 50 ? h('p', { class: 'small muted' }, 'Se muestran los últimos 50.') : null);
+}
 
 async function semillasCard({ clientId, path, k, terminada }) {
   const card = h('section', { class: 'card' });
@@ -1125,6 +1181,7 @@ function cargaArchivoDialog({ titulo, path, destino, ayuda, alTerminar }) {
 
 // ----- no contactar
 
+const ORIGEN_NC = { manual: 'a mano', archivo: 'archivo', hubspot: 'HubSpot', baja: 'pidió la baja' };
 async function noContactarCard(clientId) {
   const card = h('section', { class: 'card', id: 'no-contactar' });
   const path = `/clients/${enc(clientId)}/no-contactar`;
@@ -1140,20 +1197,36 @@ async function noContactarCard(clientId) {
       h('table', {}, h('thead', {}, h('tr', {}, ['Empresa, dominio o mail', 'Motivo', 'Cargado', ''].map((x) => h('th', {}, x)))),
         h('tbody', {}, muestra.map((x) => h('tr', {},
           h('td', {}, x.tipo === 'empresa' ? h('span', {}, x.nombre ?? x.valor) : h('span', { class: 'mono' }, x.valor),
-            h('div', { class: 'small muted' }, { dominio: 'dominio y sus subdominios', email: 'mail', empresa: 'empresa por nombre, con cualquier forma societaria' }[x.tipo] ?? x.tipo)),
+            h('div', { class: 'small muted' }, { dominio: 'dominio y sus subdominios', email: 'mail', empresa: 'empresa por nombre, con cualquier forma societaria', linkedin: 'perfil de LinkedIn' }[x.tipo] ?? x.tipo)),
           h('td', { class: 'small' }, x.motivo ?? '—'),
           h('td', { class: 'small' }, fmtDate(x.at), x.por_email ? h('div', { class: 'muted' }, x.por_email) : null,
-            x.lote_archivo ? h('div', { class: 'muted' }, `desde «${x.lote_archivo}»`) : null),
-          h('td', {}, h('button', { class: 'sm', type: 'button', onclick: async (ev) => {
+            x.lote_archivo ? h('div', { class: 'muted' }, `desde «${x.lote_archivo}»`) : null,
+            h('div', { class: 'muted' }, (x.origenes ?? ['manual']).map((o) => ORIGEN_NC[o] ?? o).join(' · '))),
+          // Lo que viene sólo del CRM o de una baja no se quita a mano: el CRM lo saca cuando deje de traerlo.
+          h('td', {}, (x.origenes ?? ['manual']).some((o) => o === 'manual' || o === 'archivo') ? h('button', { class: 'sm', type: 'button', onclick: async (ev) => {
             const r = await busy(ev.currentTarget, () => api('POST', `${path}/quitar`, { valores: [x.valor] }));
-            if (r) { pintar(r); toast(`${x.valor} salió de la lista.`); }
-          } }, 'Quitar')))))),
+            if (r) { pintar(r); toast(r.quitados ? `${x.valor} salió de la lista.` : `${x.valor} sigue en la lista por otro origen.`); }
+          } }, 'Quitar') : null))))),
       vistas.length > muestra.length ? h('p', { class: 'small muted' }, `Se muestran ${muestra.length} de ${vistas.length}: buscá para encontrar el resto.`) : null));
   };
   filtro.addEventListener('input', pintarLista);
   const totales = h('span', { class: 'badge b-mute' });
+  // La sincronización desde el CRM: cuándo fue la última y, si quedó sospechosa, las bajas que esperan.
+  const sync = h('div');
+  const pintarSync = (ss) => sync.replaceChildren(...(ss ?? []).map((s) => h('div', { class: s.estado === 'sospechosa' || s.atrasada ? 'note' : 'small muted' },
+    `Desde ${ORIGEN_NC[s.origen] ?? s.origen}: `, s.ultima_at ? `última sincronización el ${fmtDate(s.ultima_at)}` : 'todavía no terminó ninguna sincronización',
+    s.atrasada ? ' (hace más de 48 horas: los bots no cargan personas nuevas hasta que se sincronice)' : '', '. ',
+    s.estado === 'sospechosa' ? h('span', {}, `Habría quitado ${s.sospechosa?.quitaria ?? '?'} de ${s.sospechosa?.de ?? '?'} entradas de una vez y no quitó ninguna. `,
+      h('button', { class: 'sm', type: 'button', onclick: async (ev) => {
+        const v = await busy(ev.currentTarget, () => api('POST', `${path}/sincronizacion/aceptar`, { origen: s.origen, previa: true }));
+        if (!v) return;
+        if (!window.confirm(`Salen ${v.quitaria.length} entradas de la lista (${v.siguen_por_otro_origen} siguen por otro origen). ¿Aceptar las bajas?`)) return;
+        const r = await busy(ev.currentTarget, () => api('POST', `${path}/sincronizacion/aceptar`, { origen: s.origen }));
+        if (r) { pintar(r); toast(`${plural(r.quitadas, 'entrada salió', 'entradas salieron')} de la lista.`); }
+      } }, 'Ver y aceptar las bajas')) : null)));
   const pintar = (r) => {
     lista = r.no_contactar;
+    pintarSync(r.sincronizacion);
     totales.textContent = `${plural(r.totales.dominios, 'dominio', 'dominios')} · ${plural(r.totales.emails, 'mail', 'mails')} · ${plural(r.totales.empresas ?? 0, 'empresa', 'empresas')}`;
     filtro.hidden = lista.length < 15;
     pintarLista();
@@ -1203,6 +1276,7 @@ async function noContactarCard(clientId) {
   }) }, 'Pegar una lista');
   card.append(
     h('div', { class: 'row spread' }, h('h2', { class: 'first' }, 'No contactar'), totales),
+    sync,
     h('p', { class: 'small muted' }, 'Empresas y personas a las que el SDR no les escribe nunca, de ninguna campaña ni canal: clientes actuales, ' +
       'partners, competidores, quien pidió que no. El gateway la hace cumplir: una empresa de la lista queda excluida y nadie de ella ' +
       'recibe mails ni invitaciones de LinkedIn. Un dominio cubre también sus subdominios; una empresa por nombre vale con cualquier forma ' +
@@ -1218,8 +1292,8 @@ async function noContactarCard(clientId) {
 
 // ----- canales
 
-// Canales (docs/29 §Pestañas): lo que el cliente conecta y ve. El correo y el CRM se cargan acá; de
-// LinkedIn y WhatsApp se ve el estado, y su configuración técnica es de Biguá (Administración).
+// Canales (docs/29 §Pestañas): lo que el cliente conecta y ve. El correo se carga acá; de
+// LinkedIn se ve el estado, y su configuración técnica es de Biguá (Administración).
 async function canalesView({ clientId, data, bigua, base, reload }) {
   const resumen = await api('GET', `/clients/${enc(clientId)}/resumen`);
   const configurar = bigua ? h('a', { class: 'btn', href: `${base}/admin/integraciones` }, 'Configurar') : null;
@@ -1236,355 +1310,10 @@ async function canalesView({ clientId, data, bigua, base, reload }) {
   const pronto = (titulo, texto) => h('div', { class: 'card' },
     h('div', { class: 'row spread' }, h('strong', {}, titulo), h('span', { class: 'badge b-mute' }, 'próximamente')),
     h('p', { class: 'small muted' }, texto));
-  const w = resumen.whatsapp;
-  const wa = h('section', { class: 'card' },
-    h('div', { class: 'row spread' }, h('h2', { class: 'first' }, 'WhatsApp'), h('div', { class: 'row' }, whatsappBadge(w), configurar?.cloneNode(true) ?? null)),
-    h('p', { class: 'small muted' }, 'Sólo para seguir una conversación con quien ya respondió o ya tiene chat con nosotros: nunca a números fríos. ' +
-      (bigua ? 'El horario, las pausas y los topes se configuran en Administración.' : 'Lo activa Biguá.')),
-    w?.activo ? h('p', { class: 'small' }, `Horario ${w.horario} · ${w.hoy.enviados} de ${w.hoy.tope_dia} mensajes hoy`) : null,
-    w?.pausado ? h('p', { class: 'small err' }, w.pausa_motivo ?? 'En pausa.') : null);
   return h('div', { class: 'stack' },
     h('section', { class: 'stack' }, h('h2', { class: 'first' }, 'Correo'), mailboxesView(data, reload),
       h('h3', {}, 'Dominios'), await domainsView(clientId, reload)),
-    h('section', { class: 'stack' }, h('h2', {}, 'CRM'), resumen.sdr_activo
-      ? await crmView(clientId, bigua, reload)
-      : pronto('CRM · HubSpot o planilla', 'Se conecta cuando el SDR esté activado: los positivos aprobados se cargan solos en HubSpot o en una planilla de Google Sheets.')),
-    h('section', { class: 'stack' }, h('h2', {}, 'LinkedIn'), linkedin),
-    h('section', { class: 'stack' }, h('h2', {}, 'WhatsApp'), wa));
-}
-
-// ----- CRM (docs/23): la conexión con HubSpot o con una planilla de Google Sheets (§14), la cola
-// de cargas y la vista previa.
-
-const CRM_ESTADO = {
-  activa: ['b-ok', 'conectado'], pausada: ['b-mute', 'en pausa'], credencial_vencida: ['b-err', 'token rechazado'],
-};
-const CRM_NOMBRE = { hubspot: 'HubSpot', sheets: 'Google Sheets' };
-const crmEstado = (cx) => (cx.proveedor === 'sheets' && cx.estado === 'credencial_vencida'
-  ? ['b-err', 'sin acceso'] : CRM_ESTADO[cx.estado] ?? ['b-mute', cx.estado]);
-const CARGA_ESTADO = {
-  pendiente: ['b-mute', 'en cola'], en_curso: ['b-mute', 'cargando'], hecha: ['b-ok', 'cargado'],
-  error: ['b-err', 'falló'], bloqueada: ['b-warn', 'bloqueada'],
-};
-const badge = ([cls, texto]) => h('span', { class: `badge ${cls}` }, texto);
-
-async function crmView(clientId, bigua, reload) {
-  const datos = await api('GET', `/clients/${enc(clientId)}/crm`);
-  const wrap = h('div', { class: 'stack' });
-  const pintar = (d) => wrap.replaceChildren(crmConexionCard(clientId, bigua, d.conexion, reload), ...(d.conexion ? crmCargasCards(clientId, d, pintar).filter(Boolean) : []));
-  pintar(datos);
-  return wrap;
-}
-
-// Dónde van los positivos: HubSpot o, si el cliente no tiene CRM, una planilla. Cambiar la opción
-// sólo cambia el formulario; se guarda al conectar.
-function crmConexionCard(clientId, bigua, cx, reload) {
-  const caja = h('div', { class: 'stack' });
-  const pintar = (proveedor) => {
-    const selector = h('select', { name: 'proveedor', onchange: (ev) => pintar(ev.currentTarget.value) },
-      h('option', { value: 'hubspot', selected: proveedor === 'hubspot' }, 'HubSpot'),
-      h('option', { value: 'sheets', selected: proveedor === 'sheets' }, 'Una planilla de Google Sheets (sin CRM)'));
-    const elegir = field('Dónde se cargan los positivos', selector,
-      cx && proveedor !== cx.proveedor ? `Hoy se cargan en ${CRM_NOMBRE[cx.proveedor]}. Cambia al conectar; las cargas hechas quedan donde están.` : null);
-    caja.replaceChildren(proveedor === 'sheets'
-      ? crmPlanillaCard(clientId, bigua, cx?.proveedor === 'sheets' ? cx : null, cx, elegir, reload)
-      : crmHubspotCard(clientId, bigua, cx?.proveedor === 'sheets' ? null : cx, cx, elegir, reload));
-  };
-  pintar(cx?.proveedor ?? 'hubspot');
-  return caja;
-}
-
-// La planilla: la URL y el mail de la cuenta de servicio con el que el cliente la comparte.
-function crmPlanillaCard(clientId, bigua, cx, guardado, elegir, reload) {
-  // Guardada: tiene la URL. Verificada: el cliente demostró que es suya (la pestaña con el código).
-  const conectada = Boolean(cx?.planilla_url);
-  const verificada = Boolean(cx?.planilla_verificada);
-  const estado = badge(!conectada ? ['b-mute', 'sin conectar'] : !verificada ? ['b-warn', 'falta verificar'] : crmEstado(cx));
-  const copiable = (valor) => {
-    const input = h('input', { readonly: true, value: valor, class: 'mono' });
-    return h('div', { class: 'secret' }, input, h('button', { type: 'button', onclick: async () => {
-      try { await navigator.clipboard.writeText(valor); toast('Copiado.'); } catch { input.select(); }
-    } }, 'Copiar'));
-  };
-  const err = h('p', { class: 'err', role: 'alert' });
-  const salida = h('div', {});
-  const cuenta = guardado?.cuenta_google ?? null;
-  const form = h('form', { class: 'card' },
-    h('div', { class: 'row spread' }, h('h2', { class: 'first' }, 'Google Sheets'), estado),
-    elegir,
-    h('p', { class: 'muted small' }, 'Para el cliente que no tiene CRM y lleva su gestión en una planilla. Cuando el operador de ' +
-      'Biguá aprueba la respuesta a un positivo, el gateway agrega una fila con la persona, la empresa, el canal, qué pide, lo que ' +
-      'respondió y la respuesta aprobada. Nunca borra ni cambia una fila que ya estaba. Si la planilla ya tiene encabezados, usa ' +
-      'los suyos (Nombre, Email, Empresa…) y agrega al final las columnas que falten.'),
-    cuenta
-      ? field('1. Compartí la planilla como Editor con este mail', copiable(cuenta),
-        'En Google Sheets: Compartir → pegar el mail → Editor. Sin esto, el gateway no puede escribir.')
-      : h('p', { class: 'small err' }, 'El gateway todavía no tiene la cuenta de servicio de Google. La carga Biguá en Vercel ' +
-        '(MAILGW_GOOGLE_SA); hasta entonces la planilla se puede guardar pero no probar.'),
-    cx?.ultimo_error ? h('p', { class: 'small err' }, cx.ultimo_error) : null,
-    cx?.ultimo_ok_at ? h('p', { class: 'small' }, `Última escritura buena en la planilla: ${fmtDate(cx.ultimo_ok_at)}`) : null,
-    field('2. URL de la planilla', h('input', { name: 'planilla_url', type: 'url', required: true, value: cx?.planilla_url ?? '',
-      placeholder: 'https://docs.google.com/spreadsheets/d/…/edit#gid=0' }),
-    'Copiala del navegador con la pestaña donde van los positivos abierta: el #gid= del final dice cuál es.' +
-      (cx?.planilla_hoja ? ` Hoy: pestaña «${cx.planilla_hoja}».` : '')),
-    conectada && !verificada && cx.planilla_codigo
-      ? field('3. Agregale a la planilla una pestaña con este nombre', copiable(cx.planilla_codigo),
-        'Puede quedar vacía. Demuestra que la planilla es de este cliente: hasta que «Probar conexión» la encuentre, el gateway ' +
-        'no escribe ni lee nada de la planilla. Después se puede borrar.')
-      : null,
-    conectada && bigua ? field('Tope de cargas por día', h('input', { name: 'tope_dia', type: 'number', min: 1, max: 1000, value: cx.tope_dia }), 'Sólo Biguá.') : null);
-
-  const btn = h('button', { type: 'submit', class: 'primary' }, conectada ? 'Guardar' : 'Conectar planilla');
-  const probar = conectada ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('POST', `/clients/${enc(clientId)}/crm/probar`), err);
-    if (!r) return;
-    const e = r.prueba;
-    salida.replaceChildren(h('div', { class: 'small' },
-      h('p', {}, e.listo ? badge(['b-ok', 'listo']) : badge(['b-err', e.verificada === false ? 'falta verificar' : 'falta algo']),
-        e.planilla ? ` ${e.planilla}${e.hoja ? ` · pestaña «${e.hoja}»` : ''}.` : ''),
-      e.problemas?.length ? h('ul', {}, e.problemas.map((x) => h('li', { class: 'err' }, x))) : null,
-      e.avisos?.length ? h('ul', {}, e.avisos.map((x) => h('li', { class: 'muted' }, x))) : null,
-      e.columnas?.length ? h('p', { class: 'muted' }, `Columnas: ${e.columnas.join(' · ')}`) : null));
-    if (e.verificada && !verificada) { toast('Planilla verificada.'); reload(); }
-  } }, 'Probar conexión') : null;
-  const vista = conectada ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('POST', `/clients/${enc(clientId)}/crm/vista-previa`, {}), err);
-    if (r) salida.replaceChildren(crmVistaPrevia(r.vista));
-  } }, 'Vista previa') : null;
-  const pausa = conectada ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('PUT', `/clients/${enc(clientId)}/crm`, { estado: cx.estado === 'pausada' ? 'activa' : 'pausada' }), err);
-    if (r) { toast(cx.estado === 'pausada' ? 'Cargas reanudadas.' : 'Cargas en pausa: quedan en cola.'); reload(); }
-  } }, cx.estado === 'pausada' ? 'Reanudar' : 'Pausar') : null;
-  form.append(err, h('div', { class: 'row' }, btn, probar, vista, pausa), salida);
-  form.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(form);
-    const body = { proveedor: 'sheets', planilla_url: String(fd.get('planilla_url') ?? '').trim() };
-    if (conectada && bigua) body.tope_dia = Number(fd.get('tope_dia'));
-    const r = await busy(btn, () => api('PUT', `/clients/${enc(clientId)}/crm`, body), err);
-    if (r) {
-      toast(r.conexion?.planilla_verificada ? 'Planilla guardada.'
-        : 'Planilla guardada. Compartila con el mail de la cuenta, agregale la pestaña de verificación y probá la conexión.');
-      reload();
-    }
-  });
-  return form;
-}
-
-function crmHubspotCard(clientId, bigua, cx, guardado, elegir, reload) {
-  const estado = !cx?.token ? badge(['b-mute', 'sin conectar']) : badge(CRM_ESTADO[cx.estado] ?? ['b-mute', cx.estado]);
-  const err = h('p', { class: 'err', role: 'alert' });
-  const salida = h('div', {});
-  const campoSel = h('select', { name: 'origen_campo' },
-    h('option', { value: '' }, '— sólo en la nota —'),
-    cx?.origen_campo ? h('option', { value: cx.origen_campo, selected: true }, cx.origen_campo) : null);
-  const valorSel = h('select', { name: 'origen_valor' },
-    h('option', { value: '' }, '—'),
-    cx?.origen_valor ? h('option', { value: cx.origen_valor, selected: true }, cx.origen_valor) : null);
-  const duenoSel = h('select', { name: 'dueno_defecto' },
-    h('option', { value: '' }, '— sin asignar —'),
-    cx?.dueno_defecto ? h('option', { value: cx.dueno_defecto, selected: true }, `Dueño ${cx.dueno_defecto}`) : null);
-  let propiedades = [];
-  const llenarValores = () => {
-    const p = propiedades.find((x) => x.name === campoSel.value);
-    const actual = valorSel.value;
-    if (p?.options?.length) {
-      valorSel.replaceChildren(h('option', { value: '' }, '— elegí un valor —'),
-        ...p.options.map((o) => h('option', { value: o.value, selected: o.value === actual }, `${o.label} (${o.value})`)));
-    } else if (p) {
-      valorSel.replaceChildren(h('option', { value: 'SDR Bot Biguá', selected: true }, 'SDR Bot Biguá'));
-    }
-  };
-  campoSel.addEventListener('change', llenarValores);
-  const fijos = h('textarea', { name: 'campos_fijos', rows: 3, class: 'mono', placeholder: 'propiedad=valor, una por renglón' });
-  fijos.value = Object.entries(cx?.campos_fijos ?? {}).map(([k, v]) => `${k}=${v}`).join('\n');
-
-  const form = h('form', { class: 'card' },
-    h('div', { class: 'row spread' }, h('h2', { class: 'first' }, 'HubSpot'), estado),
-    elegir,
-    h('p', { class: 'muted small' }, 'Cuando el operador de Biguá aprueba la respuesta a un positivo, el gateway lo carga solo en el ' +
-      'HubSpot del cliente: el contacto (si ya existe, sólo completa lo vacío y no cambia el dueño), la empresa por dominio, una nota ' +
-      'con lo que respondió y una tarea para el dueño. Nunca borra nada.'),
-    cx?.ultimo_error ? h('p', { class: 'small err' }, cx.ultimo_error) : null,
-    cx?.ultimo_ok_at ? h('p', { class: 'small' }, `Última respuesta buena de HubSpot: ${fmtDate(cx.ultimo_ok_at)}`) : null,
-    field('Token de la app privada', h('input', { name: 'token', type: 'password', autocomplete: 'off', required: !guardado?.token, minlength: 20 }),
-      guardado?.token ? 'Dejalo vacío para conservar el guardado. Se guarda cifrado y no se vuelve a mostrar.'
-        : 'En HubSpot: Settings → Integrations → Private Apps → Create a private app. Scopes: crm.objects.contacts (read y write), ' +
-          'crm.objects.companies (read y write), crm.objects.owners.read y crm.schemas.contacts.read. Se guarda cifrado y no se vuelve a mostrar.'),
-    cx?.token ? h('div', { class: 'cols2' },
-      field('Propiedad que dice que vino del SDR', campoSel, 'Apretá «Probar conexión» para elegir entre las del cliente.'),
-      field('Con el valor', valorSel)) : null,
-    cx?.token ? field('Dueño por defecto', duenoSel, 'A quién le llega la tarea si el contacto es nuevo. Si ya existía, la tarea va a su dueño.') : null,
-    cx?.token && bigua ? h('div', { class: 'cols2' },
-      field('Campos fijos', fijos, 'Propiedades que el CRM del cliente exige, con un valor fijo. Sólo Biguá.'),
-      field('Tope de cargas por día', h('input', { name: 'tope_dia', type: 'number', min: 1, max: 1000, value: cx.tope_dia }), 'Sólo Biguá.')) : null);
-
-  const btn = h('button', { type: 'submit', class: 'primary' }, cx?.token ? 'Guardar' : 'Conectar HubSpot');
-  const probar = cx?.token ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('POST', `/clients/${enc(clientId)}/crm/probar`), err);
-    if (!r) return;
-    const e = r.prueba;
-    propiedades = e.propiedades ?? [];
-    if (propiedades.length) {
-      const actual = campoSel.value;
-      campoSel.replaceChildren(h('option', { value: '' }, '— sólo en la nota —'),
-        ...propiedades.map((p) => h('option', { value: p.name, selected: p.name === actual }, `${p.label} (${p.name})`)));
-      llenarValores();
-    }
-    if (e.duenos?.length) {
-      const actual = duenoSel.value;
-      duenoSel.replaceChildren(h('option', { value: '' }, '— sin asignar —'),
-        ...e.duenos.map((o) => h('option', { value: o.id, selected: o.id === actual }, `${o.nombre}${o.email ? ` · ${o.email}` : ''}`)));
-    }
-    salida.replaceChildren(h('div', { class: 'small' },
-      h('p', {}, e.listo ? badge(['b-ok', 'listo']) : badge(['b-err', 'falta algo']), e.portal_id ? ` Portal ${e.portal_id}.` : ''),
-      e.problemas?.length ? h('ul', {}, e.problemas.map((x) => h('li', { class: 'err' }, x))) : null,
-      e.avisos?.length ? h('ul', {}, e.avisos.map((x) => h('li', { class: 'muted' }, x))) : null));
-  } }, 'Probar conexión') : null;
-  const vista = cx?.token ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('POST', `/clients/${enc(clientId)}/crm/vista-previa`, {}), err);
-    if (r) salida.replaceChildren(crmVistaPrevia(r.vista));
-  } }, 'Vista previa') : null;
-  const pausa = cx?.token ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('PUT', `/clients/${enc(clientId)}/crm`, { estado: cx.estado === 'pausada' ? 'activa' : 'pausada' }), err);
-    if (r) { toast(cx.estado === 'pausada' ? 'Cargas reanudadas.' : 'Cargas en pausa: quedan en cola.'); reload(); }
-  } }, cx.estado === 'pausada' ? 'Reanudar' : 'Pausar') : null;
-  form.append(err, h('div', { class: 'row' }, btn, probar, vista, pausa), salida);
-  form.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(form);
-    const body = { proveedor: 'hubspot' };
-    if (fd.get('token')) body.token = String(fd.get('token')).trim();
-    if (cx?.token) {
-      body.origen_campo = String(fd.get('origen_campo') ?? '') || null;
-      body.origen_valor = body.origen_campo ? String(fd.get('origen_valor') ?? '') || null : null;
-      body.dueno_defecto = String(fd.get('dueno_defecto') ?? '') || null;
-      if (bigua) {
-        body.tope_dia = Number(fd.get('tope_dia'));
-        const pares = String(fd.get('campos_fijos') ?? '').split('\n').map((x) => x.trim()).filter(Boolean);
-        const mal = pares.filter((x) => !/^[a-z0-9_]+=.+$/.test(x));
-        if (mal.length) { err.textContent = `Campos fijos: «${mal[0]}» no es propiedad=valor.`; return; }
-        body.campos_fijos = Object.fromEntries(pares.map((x) => [x.slice(0, x.indexOf('=')).trim(), x.slice(x.indexOf('=') + 1).trim()]));
-      }
-    }
-    const r = await busy(btn, () => api('PUT', `/clients/${enc(clientId)}/crm`, body), err);
-    if (r) { toast(cx?.token ? 'CRM guardado.' : 'HubSpot conectado. Probá la conexión y elegí el dueño por defecto.'); reload(); }
-  });
-  return form;
-}
-
-function crmVistaPrevia(v) {
-  if (v.proveedor === 'sheets') {
-    return h('div', { class: 'stack small' },
-      h('p', {}, v.ejemplo ? 'Con un positivo de ejemplo (todavía no hay uno real):' : `Con el último positivo: ${v.nombre}.`,
-        ' Nada de esto se escribió en la planilla.'),
-      h('p', {}, `Va una fila nueva al final${v.hoja ? ` de la pestaña «${v.hoja}»` : ''}. Si ya hay una con el mismo ID registro, no se repite.`),
-      h('table', {}, h('tbody', {}, v.fila.map((c) => h('tr', {}, h('td', { class: 'small' }, c.columna), h('td', { class: 'celda' }, c.valor))))));
-  }
-  const filas = (o) => h('table', {}, h('tbody', {}, Object.entries(o).map(([k, x]) => h('tr', {}, h('td', { class: 'mono small' }, k), h('td', {}, String(x))))));
-  // La nota y la tarea van a HubSpot como HTML; acá se muestran como texto, sin interpretarlas.
-  const comoTexto = (html) => html.replace(/<br>/g, '\n').replace(/<\/(p|blockquote)>/g, '\n').replace(/<[^>]+>/g, '')
-    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim();
-  const nota = h('pre', { class: 'nota' });
-  nota.textContent = comoTexto(v.nota.hs_note_body);
-  return h('div', { class: 'stack small' },
-    h('p', {}, v.ejemplo ? 'Con un positivo de ejemplo (todavía no hay uno real):' : `Con el último positivo: ${v.nombre}.`,
-      ' Nada de esto se escribió en HubSpot.'),
-    h('p', {}, `Se busca el contacto por email (${v.buscar_por ?? 'sin email: la carga se bloquearía'}). Si existe, sólo se completan las propiedades vacías.`),
-    h('strong', {}, 'Contacto'), filas(v.contacto),
-    v.empresa ? [h('strong', {}, 'Empresa (por dominio)'), filas(v.empresa)] : h('p', { class: 'muted' }, 'Sin dominio: no se asocia empresa.'),
-    h('strong', {}, 'Nota'), nota,
-    h('strong', {}, 'Tarea'), filas({ asunto: v.tarea.hs_task_subject, vence: fmtDate(v.tarea.hs_timestamp), detalle: comoTexto(v.tarea.hs_task_body) }));
-}
-
-function crmCargasCards(clientId, d, pintar) {
-  const err = h('p', { class: 'err', role: 'alert' });
-  const accion = (texto, path, body) => h('button', { type: 'button', class: 'small', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('POST', path, body), err);
-    if (r) { toast(r.aviso ?? 'Listo.'); pintar(r); }
-  } }, texto);
-  const sinCargar = d.positivos_sin_cargar.length ? h('section', { class: 'card' },
-    h('h3', { class: 'first' }, 'Positivos sin cargar'),
-    h('p', { class: 'small muted' }, 'Positivos que no tienen carga (por ejemplo, de antes de conectar el CRM).'),
-    h('table', {}, h('tbody', {}, d.positivos_sin_cargar.map((p) => h('tr', {},
-      h('td', {}, p.nombre, h('div', { class: 'small muted' }, [p.email, p.empresa].filter(Boolean).join(' · '))),
-      h('td', { class: 'small' }, fmtDate(p.actualizado_at)),
-      h('td', {}, accion('Cargar en el CRM', `/clients/${enc(clientId)}/crm/cargar`, { prospecto_id: p.id }))))))) : null;
-  const detalle = (k) => {
-    if (k.estado === 'hecha') return k.url ? h('a', { href: k.url, target: '_blank', rel: 'noopener noreferrer' }, d.proveedor === 'sheets' ? 'Ver la fila' : 'Ver en HubSpot') : fmtDate(k.hecha_at);
-    if (k.error) return h('span', { class: k.estado === 'pendiente' ? 'muted' : 'err' }, k.error);
-    if (k.proximo_intento) return `Próximo intento: ${fmtDate(k.proximo_intento)}`;
-    return '—';
-  };
-  const cargas = h('section', { class: 'card' },
-    h('h3', { class: 'first' }, 'Cargas'),
-    d.cargas.length ? h('table', {},
-      h('thead', {}, h('tr', {}, ['Persona', 'Por', 'Estado', 'Detalle', ''].map((t) => h('th', {}, t)))),
-      h('tbody', {}, d.cargas.map((k) => h('tr', {},
-        h('td', {}, k.nombre, h('div', { class: 'small muted' }, [k.email, k.empresa].filter(Boolean).join(' · '))),
-        h('td', { class: 'small' }, k.motivo === 'positivo' ? 'positivo aprobado' : `pedido${k.pedida_por ? ` · ${k.pedida_por}` : ''}`),
-        h('td', {}, badge(CARGA_ESTADO[k.estado] ?? ['b-mute', k.estado]), k.intentos > 1 ? h('div', { class: 'small muted' }, `${k.intentos} intentos`) : null),
-        h('td', { class: 'small' }, detalle(k)),
-        h('td', {}, ['error', 'bloqueada'].includes(k.estado) ? accion('Reintentar', `/clients/${enc(clientId)}/crm/cargas/${k.id}/reintentar`) : null)))))
-      : h('p', { class: 'muted small' }, 'Todavía no hay cargas. Entran solas cuando se aprueba la respuesta a un positivo.'),
-    err);
-  return [sinCargar, cargas];
-}
-
-function whatsappBadge(w) {
-  if (!w?.activo) return h('span', { class: 'badge b-mute' }, 'no activado');
-  if (w.pausado) return h('span', { class: 'badge b-err' }, 'en pausa');
-  return h('span', { class: 'badge b-ok' }, w.en_horario ? 'activo' : 'activo · fuera de horario');
-}
-
-// Las reglas del turno de WhatsApp (docs/22): las hace cumplir el gateway, no el bot.
-function whatsappCard(clientId, sdr, w, reload) {
-  const c = sdr.whatsapp ?? {};
-  const num = (name, v, min, max) => h('input', { name, type: 'number', min, max, required: true, value: v });
-  const form = h('form', { class: 'card' },
-    h('div', { class: 'row spread' }, h('h2', { class: 'first' }, 'WhatsApp · seguimiento'), whatsappBadge(w)),
-    h('p', { class: 'muted small' }, 'El bot whatsapp manda desde WhatsApp Web, en el navegador de su asiento de Grok. Antes de cada mensaje le pide ' +
-      'el turno al gateway, que sólo se lo da dentro del horario, con una pausa al azar entre envíos, sin pasar los topes, a contactos ' +
-      'tibios (ya respondieron o ya tienen chat) y sin repetir un texto en 24 horas. Si WhatsApp avisa un bloqueo, todo queda en pausa.'),
-    w?.pausado ? h('div', { class: 'note' }, h('strong', {}, 'En pausa. '), w.pausa_motivo ?? '', ` (${fmtDate(w.pausado_at)}). `,
-      'Revisá la sesión de WhatsApp Web en el asiento antes de reanudar.') : null,
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'activo', checked: Boolean(c.activo) }), 'WhatsApp activado para este cliente'),
-    h('div', { class: 'cols2' },
-      field('Número de la sesión', h('input', { name: 'numero', value: c.numero ?? '', placeholder: '+54 9 11 5555 5555' }), 'Sólo para mostrar.'),
-      field('Primer mensaje a cada persona', h('label', { class: 'check' },
-        h('input', { type: 'checkbox', name: 'aprobar_primero', checked: c.aprobar_primero ?? true }), 'Con el OK del operador'))),
-    h('div', { class: 'cols2' },
-      field('Desde (hora del cliente)', num('hora_desde', c.hora_desde ?? 8, 0, 23)),
-      field('Hasta', num('hora_hasta', c.hora_hasta ?? 24, 1, 24))),
-    h('label', {}, 'Días'),
-    h('div', { class: 'row' }, DIAS.map((x, i) => h('label', { class: 'check' },
-      h('input', { type: 'checkbox', name: 'dia', value: i + 1, checked: (c.dias ?? [1, 2, 3, 4, 5, 6, 7]).includes(i + 1) }), x))),
-    h('div', { class: 'cols2' },
-      field('Pausa entre envíos: mínimo (segundos)', num('pausa_min_seg', c.pausa_min_seg ?? 20, 5, 600)),
-      field('Máximo (segundos)', num('pausa_max_seg', c.pausa_max_seg ?? 60, 5, 1800))),
-    h('div', { class: 'cols2' },
-      field('Mensajes por persona por día', num('tope_contacto_dia', c.tope_contacto_dia ?? 8, 1, 50)),
-      field('Mensajes por día en total', num('tope_dia', c.tope_dia ?? 60, 1, 500))));
-  const err = h('p', { class: 'err', role: 'alert' });
-  const btn = h('button', { type: 'submit', class: 'primary' }, 'Guardar');
-  const reanudar = w?.pausado ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('PUT', `/clients/${enc(clientId)}/sdr/whatsapp`, { reanudar: true }), err);
-    if (r) { toast('WhatsApp reanudado.'); reload(); }
-  } }, 'Reanudar') : null;
-  form.append(err, h('div', { class: 'row' }, btn, reanudar));
-  form.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(form);
-    const body = {
-      activo: fd.get('activo') === 'on', aprobar_primero: fd.get('aprobar_primero') === 'on',
-      numero: String(fd.get('numero') ?? '').trim() || null, dias: fd.getAll('dia').map(Number),
-      ...Object.fromEntries(['hora_desde', 'hora_hasta', 'pausa_min_seg', 'pausa_max_seg', 'tope_contacto_dia', 'tope_dia']
-        .map((k) => [k, Number(fd.get(k))])),
-    };
-    const r = await busy(btn, () => api('PUT', `/clients/${enc(clientId)}/sdr/whatsapp`, body), err);
-    if (r) { toast('Reglas de WhatsApp guardadas.'); reload(); }
-  });
-  return form;
+    h('section', { class: 'stack' }, h('h2', {}, 'LinkedIn'), linkedin));
 }
 
 // ----- administración (sólo Biguá)
@@ -1601,10 +1330,11 @@ function sdrTecnico(clientId, sdr, reload) {
     field('Calibración: mails nuevos que se aprueban en el chat', h('input', { name: 'calibracion_mails', type: 'number', min: 0, max: 500, value: t?.calibracion_mails ?? 20 }),
       t ? `Van ${t.calibracion_usadas} aprobados y enviados. En 0, los mails salen sin aprobación previa.` : 'Por defecto, 20.'),
     h('label', {}, 'Bots activos'),
-    h('p', { class: 'small muted' }, 'Un bot por tarea (docs/34): cada campaña activa necesita su productor (según sus Fuentes), el de contactos y el redactor, o el prospector de antes, que hace todo.'),
+    h('p', { class: 'small muted' }, 'El equipo es uno por canal (docs/35): el orquestador (Director), senales, redactor, y linkedin y correo según los canales de las campañas; guardian_crm si el cliente tiene HubSpot. El vocero vive en otra cuenta de Grok.'),
     h('div', { class: 'stack' }, sdr.bots.map((b) => h('label', { class: 'check', title: sdr.bots_catalogo?.[b]?.descripcion ?? '' },
-      h('input', { type: 'checkbox', name: 'bot', value: b, checked: t ? t.bots_activos.includes(b) : ['orquestador', 'prospector'].includes(b) }),
-      h('span', {}, h('b', {}, b), sdr.bots_catalogo?.[b] ? h('span', { class: 'small muted' }, ` · ${sdr.bots_catalogo[b].descripcion}`) : null)))),
+      h('input', { type: 'checkbox', name: 'bot', value: b, checked: t ? t.bots_activos.includes(b) : (sdr.bots_por_defecto ?? []).includes(b),
+        disabled: Boolean(sdr.bots_catalogo?.[b]?.sin_reglas) && !t?.bots_activos.includes(b) }),
+      h('span', {}, h('b', {}, b), sdr.bots_catalogo?.[b] ? h('span', { class: 'small muted' }, ` · ${sdr.bots_catalogo[b].sin_reglas ? 'todavía sin reglas publicadas · ' : ''}${sdr.bots_catalogo[b].descripcion}`) : null)))),
     h('fieldset', {}, h('legend', {}, 'Modo de operación'),
       h('label', { class: 'check' }, h('input', { type: 'radio', name: 'modo', value: 'operado', checked: modo === 'operado' }),
         'Operado por Biguá: el volumen, los buzones y los mails extrapolados los decide Biguá'),
@@ -1616,7 +1346,7 @@ function sdrTecnico(clientId, sdr, reload) {
       [['bigua', 'Biguá, en el chat del orquestador'], ['cliente_y_bigua', 'El cliente o Biguá: vale la primera decisión'],
         ['cliente', 'Sólo el cliente: Biguá puede rechazar, no aprobar']].map(([x, label]) => h('label', { class: 'check' },
         h('input', { type: 'radio', name: 'aprueba', value: x, checked: (t?.aprueba ?? 'cliente_y_bigua') === x }), label)),
-      h('p', { class: 'small muted' }, 'Vale para los mails de primer contacto, las respuestas a positivos y el primer WhatsApp. Lo del CRM lo aprueba siempre Biguá.')),
+      h('p', { class: 'small muted' }, 'Vale para los mails de primer contacto, y las respuestas a positivos. Lo demás lo aprueba siempre Biguá.')),
     t?.version_fija ? h('p', { class: 'note' }, `Este cliente está fijado a la versión ${t.version_fija} de las reglas (se cambia por la CLI).`) : null);
   const err = h('p', { class: 'err', role: 'alert' });
   const btn = h('button', { type: 'submit', class: 'primary' }, t ? 'Guardar configuración' : 'Activar el SDR');
@@ -1637,18 +1367,25 @@ function sdrTecnico(clientId, sdr, reload) {
   return form;
 }
 
+// Las tarjetas de los despertadores de los bots activos que tienen uno.
+const despertadoresDe = (clientId, sdr, reload) => (sdr.bots_con_aviso ?? [])
+  .filter((b) => sdr.tecnico.bots_activos.includes(b) && AVISOS[b]).map((b) => despertadorCard(clientId, sdr, reload, b));
+
 const DIAS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
 
+// Un despertador por bot que atiende algo (sdr.bots_con_aviso).
 const AVISOS = {
-  seguimiento: { titulo: 'Despertador de seguimiento', rutina: 'SDR · respuestas', bot: 'seguimiento',
-    que: 'Cuando llega correo, el gateway despierta la routine «SDR · respuestas» del bot seguimiento por su webhook.' },
+  linkedin: { titulo: 'Despertador de linkedin', rutina: 'SDR · respuestas LinkedIn', bot: 'linkedin',
+    que: 'Cuando alguien responde por LinkedIn, el gateway despierta la routine «SDR · respuestas LinkedIn» del bot linkedin por su webhook. El aviso lleva sólo identificadores y cantidades.' },
+  correo: { titulo: 'Despertador de correo', rutina: 'SDR · respuestas correo', bot: 'correo',
+    que: 'Cuando llega correo, el gateway despierta la routine «SDR · respuestas correo» del bot correo por su webhook. El aviso lleva sólo identificadores y cantidades.' },
   orquestador: { titulo: 'Despertador del orquestador', rutina: 'SDR · aprobaciones', bot: 'orquestador',
     que: 'Cuando hay aprobaciones pendientes (por ejemplo, la respuesta a un positivo), el gateway despierta la routine «SDR · aprobaciones» del orquestador por su webhook, sin esperar a las 12 o las 16.' },
 };
 
-function despertadorCard(clientId, sdr, reload, bot = 'seguimiento') {
+function despertadorCard(clientId, sdr, reload, bot) {
   const a = AVISOS[bot];
-  const d = sdr.despertadores?.[bot] ?? (bot === 'seguimiento' ? sdr.despertador : null);
+  const d = sdr.despertadores?.[bot] ?? null;
   const estado = !d ? h('span', { class: 'badge b-mute' }, 'sin cargar')
     : !d.activo ? h('span', { class: 'badge b-mute' }, 'apagado')
       : d.fallas ? h('span', { class: 'badge b-err' }, `falla (${d.fallas})`) : h('span', { class: 'badge b-ok' }, 'activo');
@@ -1730,6 +1467,8 @@ function dripifyCard(clientId, d, reload, { nuevo = false, cancelar = null } = {
         'El número de la URL de la campaña en Dripify. La usan las campañas del SDR de este perfil que no eligen una propia (en cada campaña, Canales y ritmo).'),
       field('Largo máximo de la nota', h('input', { name: 'nota_max', type: 'number', min: 100, max: 300, value: d?.nota_max ?? 300 }),
         '300 con LinkedIn Premium, 200 sin.')),
+    field('Personas por día', h('input', { name: 'tope_carga_dia', type: 'number', min: 1, max: 500, value: d?.tope_carga_dia ?? '', placeholder: 'sin tope' }),
+      'Como mucho, cuántas personas se cargan por día en Dripify por este perfil. Lo que no entra queda para el día siguiente. Vacío: sin tope.'),
     field('Invitación', h('label', { class: 'check' }, sinNota, ' Invita sin nota'),
       'Si la campaña esqueleto de este perfil invita sin nota: el bot no escribe nota y lo personal va en el mensaje 1, y Dripify no necesita el campo sdr_nota.'));
   const err = h('p', { class: 'err', role: 'alert' });
@@ -1747,6 +1486,7 @@ function dripifyCard(clientId, d, reload, { nuevo = false, cancelar = null } = {
         e.campanas.map((x) => `«${x.nombre}» → ${x.dripify_nombre ? `«${x.dripify_nombre}» (${x.dripify_estado})` : `${x.dripify} (no existe)`}`).join(' · ')) : null,
       e.estadisticas ? h('p', { class: 'muted' }, `Prospectos: ${e.estadisticas.prospectos ?? '—'} · contactados: ${e.estadisticas.contactados ?? '—'}` +
         ` · aceptación: ${e.estadisticas.aceptacion ?? '—'} · respuesta: ${e.estadisticas.respuesta ?? '—'}`) : null,
+      e.carga ? h('p', { class: 'muted' }, `Personas cargadas hoy: ${e.carga.hoy}${e.carga.tope === null ? ' (sin tope)' : ` de ${e.carga.tope}`}.`) : null,
       e.cupo ? h('p', { class: 'muted' }, `Pedidos a la API hoy: ${e.cupo.dia} de ${e.cupo.tope_dia}.`) : null));
   } }, 'Probar') : null;
   const hook = h('button', { type: 'button', onclick: async (ev) => {
@@ -1768,6 +1508,7 @@ function dripifyCard(clientId, d, reload, { nuevo = false, cancelar = null } = {
     const body = {
       perfil: nuevo ? String(fd.get('perfil')).trim() : perfil,
       campana_id: Number(fd.get('campana_id')), nota_max: Number(fd.get('nota_max')), sin_nota: sinNota.checked,
+      tope_carga_dia: fd.get('tope_carga_dia') ? Number(fd.get('tope_carga_dia')) : null,
       ...(String(fd.get('nombre') ?? '').trim() ? { nombre: String(fd.get('nombre')).trim() } : {}),
       ...(fd.get('api_key') ? { api_key: String(fd.get('api_key')).trim() } : {}),
     };
@@ -1777,7 +1518,7 @@ function dripifyCard(clientId, d, reload, { nuevo = false, cancelar = null } = {
   return form;
 }
 
-const ADMIN = [['operacion', 'Operación'], ['bots', 'Bots y despertadores'], ['integraciones', 'LinkedIn y WhatsApp'], ['usuarios', 'Usuarios'], ['tokens', 'Tokens de Grok Bot']];
+const ADMIN = [['operacion', 'Operación'], ['bots', 'Bots y despertadores'], ['integraciones', 'LinkedIn'], ['usuarios', 'Usuarios'], ['tokens', 'Tokens de Grok Bot']];
 
 async function adminView({ clientId, data, base, reload }, sub) {
   if (!ADMIN.some(([k]) => k === sub)) sub = 'operacion';
@@ -1794,19 +1535,18 @@ async function adminView({ clientId, data, base, reload }, sub) {
         sdrTecnico(clientId, sdr, reload));
     } else if (!sdr.activo) {
       contenido = h('div', { class: 'card empty' }, sub === 'integraciones'
-        ? 'Activá el SDR en Operación para configurar LinkedIn y WhatsApp.' : 'Activá el SDR en Operación para configurar los bots.');
+        ? 'Activá el SDR en Operación para configurar LinkedIn.' : 'Activá el SDR en Operación para configurar los bots.');
     } else if (sub === 'integraciones') {
       // Lo técnico de los canales que opera Biguá (docs/29 §Pestañas); el cliente ve su estado en Canales.
       const r = await api('GET', `/clients/${enc(clientId)}/resumen`);
       contenido = h('div', { class: 'stack' },
-        h('p', { class: 'small muted' }, 'La configuración técnica de LinkedIn y WhatsApp. El cliente ve el estado de cada uno en Canales.'),
-        dripifyPerfiles(clientId, sdr, reload), whatsappCard(clientId, sdr, r.whatsapp, reload));
+        h('p', { class: 'small muted' }, 'La configuración técnica de LinkedIn. El cliente ve su estado en Canales.'),
+        dripifyPerfiles(clientId, sdr, reload));
     } else {
       const activos = sdr.tecnico.bots_activos;
       contenido = h('div', { class: 'stack' },
         h('p', { class: 'small muted' }, `Bots activos: ${activos.join(', ')}. Se cambian en Operación. Sin despertador, un bot corre sólo en su horario.`),
-        activos.includes('orquestador') ? despertadorCard(clientId, sdr, reload, 'orquestador') : null,
-        activos.includes('seguimiento') ? despertadorCard(clientId, sdr, reload, 'seguimiento') : null);
+        despertadoresDe(clientId, sdr, reload));
     }
   }
   return h('div', { class: 'side' }, nav, h('div', { class: 'stack' }, contenido));
@@ -2267,13 +2007,10 @@ const OPS = {
   'admin.domain.check': 'verificación de dominio', 'admin.domain.selectors': 'selectores DKIM',
   'admin.sdr.ajustes': 'cambio de ajustes del SDR', 'admin.sdr.campana.crear': 'campaña creada',
   'admin.sdr.campana.guardar': 'campaña cambiada', 'admin.sdr.campana.duplicar': 'campaña duplicada', 'admin.sdr.restaurar': 'ajustes vueltos a una versión anterior',
-  'admin.sdr.config': 'configuración técnica del SDR', 'admin.sdr.despertador': 'despertador de seguimiento',
+  'admin.sdr.config': 'configuración técnica del SDR', 'admin.sdr.despertador': 'despertador',
   'admin.sdr.despertador.apagar': 'despertador apagado',
   'admin.sdr.dripify': 'cuenta de Dripify', 'admin.sdr.dripify.webhook': 'URL del webhook de Dripify',
   'admin.sdr.no_contactar': 'alta en no contactar', 'admin.sdr.no_contactar.quitar': 'baja de no contactar',
-  'admin.sdr.whatsapp': 'reglas de WhatsApp', 'admin.sdr.whatsapp.reanudar': 'WhatsApp reanudado',
-  'admin.sdr.crm': 'conexión con el CRM', 'admin.sdr.crm.cargar': 'carga en el CRM pedida',
-  'admin.sdr.crm.reintentar': 'carga en el CRM reintentada',
 };
 
 async function activityView(clientId) {
@@ -2433,13 +2170,11 @@ const GUIA_ALTA = {
   sdr: 'Antes de cargar nada: si lo opera Biguá o el cliente, quién aprueba los mensajes y cuántos mails se calibran.',
   usuario: 'Quién del cliente entra al panel. Recibe un enlace de un solo uso para elegir su contraseña.',
   empresa: 'Cómo se presenta la empresa y qué hace en general, su dirección postal si va a escribirle a EE.UU. (CAN-SPAM la pide al pie de cada mail), y la firma de los buzones que no tengan una propia. Cómo habla, los casos, las objeciones, a quién se evita y quién toma a los interesados se definen en cada campaña: una campaña en inglés y otra en español, o un responsable por vertical, no comparten nada de eso.',
-  exclusiones: 'Las empresas o personas puntuales a las que no se les escribe nunca, desde ninguna campaña (clientes actuales, competidores, bajas), y si se escribe a mails deducidos. Los tipos de empresa y cargos a evitar van en cada campaña.',
+  exclusiones: 'Las empresas o personas puntuales a las que no se les escribe nunca, desde ninguna campaña (clientes actuales, competidores, bajas), y si se escribe a mails deducidos. Si el cliente tiene HubSpot, con qué listas o propiedades se lee allá a quién no escribirle: con eso guardian_crm sincroniza «No contactar» cada mañana. Los tipos de empresa y cargos a evitar van en cada campaña.',
   buzones: 'Las casillas de los dominios secundarios, cada una a nombre de una persona real del equipo del cliente, con su firma. Se cargan de a una o todas juntas con «Importar archivo» (la exportación de Infraforge, Instantly o Mailivery), y se prueban acá mismo.',
   dominios: 'SPF, DKIM y DMARC de cada dominio de envío: deciden si los mails llegan a la bandeja. Si algo está mal, la ayuda dice qué registro cargar.',
   linkedin: 'Si se suma LinkedIn: por cada perfil (una cuenta de Dripify), su API key, si invita sin nota, la prueba de conexión y la URL del webhook para su campaña.',
-  whatsapp: 'Sólo para seguir conversaciones con quien ya respondió: número, horario y tope del día.',
-  crm: 'Dónde entran solos los positivos: en HubSpot (el token de la app privada, la propiedad de origen y el dueño) o, si no tiene CRM, en una planilla de Google Sheets (la URL, compartida como Editor con el mail de la cuenta de servicio y verificada con una pestaña que lleva el código del panel). Después, «Probar conexión» y la vista previa.',
-  asci: 'El usuario de ASCI con el que el prospector busca cuentas y decisores.',
+  asci: 'El usuario de ASCI con el que senales investiga las cuentas y busca a quién escribirle.',
   token: 'Cómo llega la cuenta de Grok del cliente al gateway: «Conectar» en Grok con tu usuario de Biguá, eligiendo este cliente, o un token.',
   grok: 'La cuenta de Grok Bot del cliente: los bots, los conectores y la revisión automática. Se comprueba sola.',
   routines: 'Las routines de los bots, creadas por el orquestador. Se comprueban solas cuando corren.',
@@ -2452,8 +2187,8 @@ const LISTA_ALTA = {
     'La clave se muestra una sola vez: va directo al conector de ASCI en Grok, nunca por chat ni mail.',
   ],
   grok: [
-    'Tres bots con estos nombres exactos: orquestador, prospector y seguimiento (docs/33).',
-    'Conector SDRBOT (https://sdrbot.bigua.lat/mcp) sin cabeceras: «Conectar», tu usuario de Biguá y este cliente. ASCI (https://mcp.bigua.lat/mcp) en el prospector.',
+    'Un bot por cada uno de los activos del cliente, con el contexto permanente de su ficha (docs/bots/): orquestador (Director), senales, redactor, linkedin y correo; guardian_crm si tiene HubSpot.',
+    'Conector SDRBOT (https://sdrbot.bigua.lat/mcp) sin cabeceras: «Conectar», tu usuario de Biguá y este cliente. ASCI (https://mcp.bigua.lat/mcp) y Apify en senales; HubSpot en guardian_crm.',
     'Se marca solo cuando cada bot leyó sus reglas en el gateway.',
   ],
   routines: [
@@ -2462,7 +2197,7 @@ const LISTA_ALTA = {
   ],
 };
 // Los pasos que un cliente puede no usar.
-const PUEDE_NO_APLICAR = new Set(['usuario', 'exclusiones', 'linkedin', 'whatsapp', 'crm']);
+const PUEDE_NO_APLICAR = new Set(['usuario', 'exclusiones', 'linkedin']);
 
 function navAlta(alta, base, actual) {
   const nav = h('nav', { class: 'sidenav pasos', 'aria-label': 'Pasos del alta' },
@@ -2582,18 +2317,9 @@ async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
         'tu usuario de Biguá → este cliente. Si no, un token «GrokBot <Cliente>» con read, draft, send y sdr (sin manage), 120 días, ',
         'que se pega en la cabecera del conector.'), tokensView(data, reload));
     case 'linkedin': return sdr.activo ? dripifyPerfiles(clientId, sdr, reload) : faltaSdr(base);
-    case 'whatsapp': {
-      if (!sdr.activo) return faltaSdr(base);
-      const r = await api('GET', `/clients/${enc(clientId)}/resumen`);
-      return whatsappCard(clientId, sdr, r.whatsapp, reload);
-    }
-    case 'crm': return sdr.activo ? crmView(clientId, true, reload) : faltaSdr(base);
     case 'despertadores': {
       if (!sdr.activo) return faltaSdr(base);
-      const activos = sdr.tecnico.bots_activos;
-      return h('div', { class: 'stack' },
-        activos.includes('orquestador') ? despertadorCard(clientId, sdr, reload, 'orquestador') : null,
-        activos.includes('seguimiento') ? despertadorCard(clientId, sdr, reload, 'seguimiento') : null);
+      return h('div', { class: 'stack' }, despertadoresDe(clientId, sdr, reload));
     }
     default: return h('div');
   }
@@ -2637,11 +2363,11 @@ function camposAlta(v, alta, sdr, p, siguiente, formulario = {}) {
 
 const PASOS_CAMPANA = [
   { clave: 'objetivo', titulo: 'Objetivo', bloques: ['objetivo'],
-    guia: 'Qué se busca con esta campaña: prospectar por una señal, invitar a un evento o reactivar contactos viejos. El nombre y, si tiene, las fechas.' },
+    guia: 'Qué se busca con esta campaña: prospectar por una señal o trabajar una lista de cuentas del cliente. El nombre y, si tiene, las fechas.' },
   { clave: 'audiencia', titulo: 'Para quién', bloques: ['audiencia'],
     guia: 'A quién se le escribe: país, industrias, tamaño, los cargos y la señal que dispara el primer contacto. Qué tipos de empresa y cargos se evitan en esta campaña (las empresas puntuales van en «No contactar», en Empresa, y valen para todas).' },
   { clave: 'fuentes', titulo: 'Fuentes', bloques: ['fuentes'],
-    guia: 'De dónde salen las cuentas (los avisos de empleo de ASCI, el HubSpot del cliente o un actor de Apify) y los contactos. El detalle va con los nombres del cliente: su lista, propiedad o valor en HubSpot, o el actor y la búsqueda de Apify. Lo carga Biguá.' },
+    guia: 'De dónde salen las cuentas (un actor de Apify o el HubSpot del cliente; hace falta para activarla) y los contactos. El detalle va con los nombres del cliente: su lista, propiedad o valor en HubSpot, o el actor y la búsqueda de Apify. Lo carga Biguá.' },
   // Las cuentas que vienen de un archivo (docs/27): en una «Lista del cliente», las que se prospectan
   // (obligatorio); en las demás, las cuentas modelo del ICP (opcional).
   { clave: 'cuentas', titulo: 'Cuentas', bloques: ['lista'], archivo: true,

@@ -53,13 +53,14 @@ before(async () => {
     buzon[k] = rows[0].id;
   }
   // Las configuraciones van después de los buzones: la «principal» nace con todos.
-  await q(`insert into sdr.cliente_config (client_id, ajustes) values ($1, $2), ($3, '{"nombre_comercial":"B SA"}')`, [A, {
-    nombre_comercial: 'A SA', oferta: 'QA tercerizado', icp: 'Software B2B', roles_objetivo: ['CTO'], cuentas_por_dia: 5,
+  await q(`insert into sdr.cliente_config (client_id, ajustes) values ($1, '{"nombre_comercial":"A SA"}'), ($2, '{"nombre_comercial":"B SA"}')`, [A, B]);
+  // Lo de la campaña vive en la campaña: acá, la «principal», que trae sus cuentas de Apify.
+  await q(`update sdr.campana set cuentas_por_dia = 5, ajustes = $2 where client_id = $1 and clave = 'principal'`, [A, {
+    propuesta: 'QA tercerizado', icp: 'Software B2B', roles_objetivo: ['CTO'],
+    origen_cuentas: 'apify', origen_detalle: 'actor: empleos; búsqueda: QA',
     prueba_social: ['Banca: 5 días a 6 horas (caso publicado)', 'Retail: 40 % menos de regresión'],
     responsable_positivos: 'Ana Pérez', responsable_email: 'ana@cp-a.test', idioma: 'español',
-  }, B]);
-  // Un cliente de antes de la 024: lo de cómo habla y quién toma a los interesados pasa a la «principal».
-  await q(`select sdr.migrar_empresa_024($1, true)`, [A]);
+  }]);
   u.bigua = await loggedIn('operador@cp.test', 'bigua_admin');
   u.a = await loggedIn('usuario@cp-a.test', 'client_admin', A);
   u.b = await loggedIn('usuario@cp-b.test', 'client_admin', B);
@@ -73,7 +74,7 @@ after(async () => {
 
 let principal, webinar;
 
-test('campañas: la lista arranca con la «principal» migrada', async () => {
+test('campañas: la lista arranca con la «principal»', async () => {
   const d = ok(await u.a.call('GET', `/clients/${A}/sdr/campanas`));
   assert.equal(d.campanas.length, 1);
   principal = d.campanas[0];
@@ -91,7 +92,11 @@ test('campañas: la lista arranca con la «principal» migrada', async () => {
   assert.equal(v.campana.ajustes.responsable_email, 'ana@cp-a.test');
   assert.deepEqual(v.campana.ajustes.prueba_social, ['Banca: 5 días a 6 horas (caso publicado)', 'Retail: 40 % menos de regresión']);
   assert.equal(v.efectivos.valores.llamado_accion, 'Una charla corta para ver si tiene sentido.');
-  assert.equal(v.campos.find((x) => x.clave === 'senal_avisos').editable, false);
+  // De dónde salen las cuentas lo carga Biguá; la señal por avisos ya no existe.
+  assert.equal(v.campos.find((x) => x.clave === 'origen_cuentas').editable, false);
+  assert.deepEqual(v.campos.find((x) => x.clave === 'origen_cuentas').opciones, ['apify', 'hubspot']);
+  assert.ok(!v.campos.some((x) => ['senal_avisos', 'dias_aviso'].includes(x.clave)));
+  assert.deepEqual(v.columnas.find((x) => x.clave === 'tipo').opciones, ['prospeccion', 'lista']);
   assert.equal(v.columnas.find((x) => x.clave === 'estado').editable, false);
   assert.equal(v.columnas.find((x) => x.clave === 'nombre').editable, true);
   assert.equal(v.buzones_disponibles.length, 2);
@@ -105,8 +110,15 @@ test('campañas: la lista arranca con la «principal» migrada', async () => {
 });
 
 test('campañas: el cliente operado crea un borrador; el volumen y la activación son de Biguá', async () => {
-  const sinNombre = await u.a.call('POST', `/clients/${A}/sdr/campanas`, { tipo: 'evento' });
+  const sinNombre = await u.a.call('POST', `/clients/${A}/sdr/campanas`, { tipo: 'lista' });
   assert.equal(sinNombre.status, 400);
+  assert.match(sinNombre.body.error.message, /necesita un nombre/);
+  // Los tipos de antes ya no existen.
+  for (const tipo of ['evento', 'reactivacion']) {
+    const viejo = await u.bigua.call('POST', `/clients/${A}/sdr/campanas`, { nombre: 'De antes', tipo });
+    assert.equal(viejo.status, 400);
+    assert.match(viejo.body.error.message, /«Tipo» es uno de: prospeccion, lista/);
+  }
   const conVolumen = await u.a.call('POST', `/clients/${A}/sdr/campanas`, { nombre: 'Webinar', cuentas_por_dia: 4 });
   assert.equal(conVolumen.status, 403, JSON.stringify(conVolumen.body));
   const activa = await u.a.call('POST', `/clients/${A}/sdr/campanas`, { nombre: 'Webinar', estado: 'activa' });
@@ -114,7 +126,7 @@ test('campañas: el cliente operado crea un borrador; el volumen y la activació
   assert.match(activa.body.error.message, /arranca en borrador/);
 
   const d = ok(await u.a.call('POST', `/clients/${A}/sdr/campanas`, {
-    nombre: 'Webinar: automatización de pruebas', tipo: 'evento',
+    nombre: 'Webinar: automatización de pruebas',
     ajustes: { propuesta: 'Webinar de 45 minutos sobre automatización', prueba_social: ['Retail: 40 % menos de regresión'] },
   }));
   webinar = d.campana;
@@ -123,8 +135,11 @@ test('campañas: el cliente operado crea un borrador; el volumen y la activació
   assert.equal(webinar.calibracion_mails, 5);
   assert.deepEqual(d.efectivos.valores.prueba_social, ['Retail: 40 % menos de regresión']);
   // Quién toma a los interesados es de cada campaña: el de la «principal» no le vale al webinar.
-  assert.deepEqual(d.faltantes.map((f) => f.clave), ['icp', 'roles_objetivo', 'buzones', 'cuentas_por_dia', 'fin', 'links_permitidos',
+  assert.equal(webinar.tipo, 'prospeccion');
+  assert.deepEqual(d.faltantes.map((f) => f.clave), ['roles_objetivo', 'icp', 'origen_cuentas', 'origen_detalle', 'buzones', 'cuentas_por_dia',
     'responsable_positivos', 'responsable_email', 'idioma']);
+  // De dónde salen las cuentas no lo carga el cliente.
+  assert.equal((await u.a.call('PUT', `/clients/${A}/sdr/campanas/${webinar.id}`, { ajustes: { origen_cuentas: 'apify' } })).status, 403);
   assert.equal(d.efectivos.valores.responsable_email, undefined);
 
   // El orquestador se entera de lo que hace el cliente, en la campaña que corresponde.
@@ -158,6 +173,16 @@ test('campañas: activar pide todo lo que falta y respeta el tope de cuentas del
     ajustes: { icp: 'Equipos de QA', roles_objetivo: ['Líder de QA'], links_permitidos: 'https://cp-a.test/webinar',
       responsable_positivos: 'Bruno Díaz', responsable_email: 'bruno@cp-a.test', idioma: 'español, de vos' },
   }));
+  // Sin de dónde salen sus cuentas no se activa; ni con un origen que ningún bot del cliente trae.
+  const sinFuente = await u.bigua.call('PUT', url, { estado: 'activa' });
+  assert.equal(sinFuente.status, 400);
+  assert.match(sinFuente.body.error.message, /No se puede activar la campaña\. Falta de dónde salen las cuentas \(Apify o HubSpot\)\. Falta cómo se arman las cuentas en su fuente/);
+  assert.equal((await u.bigua.call('PUT', url, { ajustes: { origen_cuentas: 'avisos_asci' } })).status, 400);
+  ok(await u.bigua.call('PUT', url, { ajustes: { origen_cuentas: 'hubspot', origen_detalle: 'Empresas con sdr_segmento = qa' } }));
+  const sinBot = await u.bigua.call('PUT', url, { estado: 'activa' });
+  assert.equal(sinBot.status, 400);
+  assert.match(sinBot.body.error.message, /Faltan bots activos en el cliente .*guardian_crm, que trae las cuentas \(origen: hubspot\)/);
+  ok(await u.bigua.call('PUT', url, { ajustes: { origen_cuentas: 'apify', origen_detalle: 'actor: empleos; búsqueda: líder de QA' } }));
 
   // Con la «principal» activa y sin tope cargado, no puede haber otra activa.
   const sinTope = await u.bigua.call('PUT', url, { estado: 'activa' });
@@ -179,21 +204,22 @@ test('campañas: activar pide todo lo que falta y respeta el tope de cuentas del
   assert.match((await u.bigua.call('PUT', url, { cuentas_por_dia: 11 })).body.error.message, /sumarían 16/);
   assert.match((await u.bigua.call('PUT', url, { buzones: [] })).body.error.message, /la campaña está activa/);
   // Ni cambiar el tipo.
-  assert.match((await u.bigua.call('PUT', url, { tipo: 'prospeccion' })).body.error.message, /no cambia una vez activada/);
+  assert.match((await u.bigua.call('PUT', url, { tipo: 'lista' })).body.error.message, /no cambia una vez activada/);
 
   const lista = ok(await u.a.call('GET', `/clients/${A}/sdr/campanas`));
   assert.equal(lista.cuentas_activas, 15);
   assert.deepEqual(lista.campanas.slice(0, 2).map((x) => x.clave), ['principal', 'webinar-automatizacion-de-pruebas']);
 });
 
-test('campañas: en autogestionado el cliente pausa y fija el volumen, pero no toca la señal ni la calibración', async () => {
+test('campañas: en autogestionado el cliente pausa y fija el volumen, pero no toca las fuentes ni la calibración', async () => {
   ok(await u.bigua.call('PUT', `/clients/${A}/sdr/config`, { modo: 'autogestionado' }));
   const url = `/clients/${A}/sdr/campanas/${webinar.id}`;
   const d = ok(await u.a.call('PUT', url, { estado: 'pausada' }));
   assert.equal(d.campana.estado, 'pausada');
   assert.equal(ok(await u.a.call('PUT', url, { cuentas_por_dia: 8 })).campana.cuentas_por_dia, 8);
   assert.equal((await u.a.call('PUT', url, { calibracion_mails: 0 })).status, 403);
-  assert.equal((await u.a.call('PUT', url, { ajustes: { senal_avisos: 'texto: qa' } })).status, 403);
+  assert.equal((await u.a.call('PUT', url, { ajustes: { origen_detalle: 'actor: otro' } })).status, 403);
+  assert.equal((await u.a.call('PUT', url, { ajustes: { origen_cuentas: 'hubspot' } })).status, 403);
   assert.equal((await u.a.call('PUT', url, { dripify_campana_id: 99 })).status, 403);
   // Mandar el formulario entero, con lo que no puede tocar sin cambios, no es un error.
   const v = ok(await u.a.call('GET', url));
@@ -238,7 +264,7 @@ test('campañas: duplicar valida el nombre como crear y editar (una línea, sin 
 });
 
 test('campañas: la «principal» activa se puede editar aunque le falte algo, mientras no le falte más', async () => {
-  // Una «principal» migrada sin propuesta (el cliente no tenía oferta).
+  // Una «principal» que ya está activa y a la que le falta la propuesta.
   await q(`update sdr.campana set ajustes = ajustes - 'propuesta' where id = $1`, [principal.id]);
   const url = `/clients/${A}/sdr/campanas/${principal.id}`;
   assert.equal(ok(await u.a.call('PUT', url, { nombre: 'Principal AR' })).campana.nombre, 'Principal AR');
@@ -262,8 +288,7 @@ test('campañas: queda todo en el historial de la campaña y en la auditoría', 
   const h = (await q(`select cambios, por_email from sdr.ajustes_historial where client_id = $1 and campana_id = $2 order by id`, [A, webinar.id])).rows;
   assert.equal(h[0].cambios[0], 'creada');
   assert.ok(h.some((x) => x.cambios.includes('estado') && x.por_email === 'operador@cp.test'));
-  const empresa = (await q(`select count(*)::int n from sdr.ajustes_historial where client_id = $1 and campana_id is null
-      and coalesce(nota, '') not ilike '%migración 024%'`, [A])).rows[0].n;
+  const empresa = (await q(`select count(*)::int n from sdr.ajustes_historial where client_id = $1 and campana_id is null`, [A])).rows[0].n;
   assert.equal(empresa, 0, 'las campañas no ensucian el historial de Empresa');
   // Los títulos son los de la campaña (los buzones elegidos, no el texto libre de Empresa), y lo
   // que leen los bots lleva el título general de cada clave.
@@ -297,142 +322,26 @@ test('campañas: muchas listas a la vez no traban el pool de conexiones', async 
   for (const x of r) assert.equal(x.status, 200, JSON.stringify(x.body));
 });
 
-test('migración 014: lo de la campaña pasa a la «principal» y Empresa se queda con lo común, también si vuelve por el historial', async () => {
-  const M = 'cp-m';
-  await store.upsertClient(M, 'Campañas M');
-  await q(`insert into sdr.cliente_config (client_id, modo, ajustes) values ($1, 'autogestionado', $2)`, [M, {
-    nombre_comercial: 'M SA', oferta: 'QA tercerizado', icp: 'Software B2B', roles_objetivo: ['CTO'], cuentas_por_dia: 5,
-    buzones: 'ventas@ para todo', acepta_mails_extrapolados: true, prueba_social: ['Banca: 5 días a 6 horas'],
-    links_permitidos: ['https://m.test/caso'],
-  }]);
-  try {
-    // Después de la 012 el formulario de Empresa siguió editando: Empresa gana.
-    await q(`update sdr.cliente_config set ajustes = ajustes || '{"icp": "Software B2B de Chile", "cuentas_por_dia": 7}' where client_id = $1`, [M]);
-    const cli = await loggedIn('usuario@cp-m.test', 'client_admin', M);
-
-    assert.equal((await q(`select sdr.migrar_empresa_014($1) as hecho`, [M])).rows[0].hecho, true);
-    assert.equal((await q(`select sdr.migrar_empresa_014($1) as hecho`, [M])).rows[0].hecho, false, 'una segunda vez no cambia nada');
-
-    const e = (await q(`select ajustes from sdr.cliente_config where client_id = $1`, [M])).rows[0].ajustes;
-    assert.deepEqual(Object.keys(e).sort(), ['acepta_mails_extrapolados', 'descripcion', 'nombre_comercial', 'prueba_social']);
-    assert.equal(e.descripcion, 'QA tercerizado');
-    const k = (await q(`select ajustes, cuentas_por_dia from sdr.campana where client_id = $1 and clave = 'principal'`, [M])).rows[0];
-    assert.deepEqual(k.ajustes, { propuesta: 'QA tercerizado', icp: 'Software B2B de Chile', roles_objetivo: ['CTO'],
-      links_permitidos: ['https://m.test/caso'] }, 'sin su copia de los extrapolados: los hereda de Empresa');
-    assert.equal(k.cuentas_por_dia, 7);
-
-    const sdr = ok(await cli.call('GET', `/clients/${M}/sdr`));
-    assert.ok(sdr.campos.some((c) => c.clave === 'descripcion'));
-    assert.ok(!sdr.campos.some((c) => ['oferta', 'icp', 'cuentas_por_dia', 'buzones'].includes(c.clave)));
-    assert.deepEqual(sdr.historial.slice(0, 2).map((h) => h.nota), [
-      'Migración 014: lo de cada campaña pasó a la campaña (la «principal»). Lo de antes, en la versión anterior.',
-      'Antes de la migración 014.',
-    ]);
-    // El Resumen pide revisar la descripción mientras sea la copia de la oferta.
-    assert.equal(ok(await cli.call('GET', `/clients/${M}/resumen`)).revisar_descripcion, true);
-    ok(await cli.call('PUT', `/clients/${M}/sdr/ajustes`, { ajustes: { descripcion: 'Testing para empresas de software.' } }));
-    assert.equal(ok(await cli.call('GET', `/clients/${M}/resumen`)).revisar_descripcion, false);
-    // El formulario nuevo no acepta lo de la campaña, y volver a la versión de antes (el cliente) tampoco lo trae.
-    assert.equal((await cli.call('PUT', `/clients/${M}/sdr/ajustes`, { ajustes: { icp: 'otro' } })).status, 400);
-    const antes = sdr.historial.find((h) => h.nota === 'Antes de la migración 014.');
-    ok(await cli.call('POST', `/clients/${M}/sdr/historial/${antes.id}/restaurar`));
-    assert.equal((await q(`select ajustes->'icp' as icp from sdr.cliente_config where client_id = $1`, [M])).rows[0].icp, null);
-    // Biguá vuelve a la versión tal cual, pero Empresa no guarda lo de la campaña (migración 022): pasa
-    // otra vez a la «principal», con lo de esa versión (Empresa gana, como en la 014).
-    const bigua = await loggedIn('operador-m@cp.test', 'bigua_admin');
-    await q(`update sdr.campana set ajustes = ajustes || '{"icp": "Otro ICP"}' where client_id = $1 and clave = 'principal'`, [M]);
-    ok(await bigua.call('POST', `/clients/${M}/sdr/historial/${antes.id}/restaurar`));
-    const e2 = (await q(`select ajustes from sdr.cliente_config where client_id = $1`, [M])).rows[0].ajustes;
-    assert.ok(!['oferta', 'icp', 'cuentas_por_dia', 'buzones'].some((x) => x in e2), JSON.stringify(e2));
-    const k2 = (await q(`select ajustes, cuentas_por_dia from sdr.campana where client_id = $1 and clave = 'principal'`, [M])).rows[0];
-    assert.equal(k2.ajustes.icp, 'Software B2B de Chile');
-    assert.equal(k2.cuentas_por_dia, 7);
-    // La historia de la campaña no aparece en la de Empresa ni se puede restaurar como si fuera de Empresa.
-    const deCampana = (await q(`select id from sdr.ajustes_historial where client_id = $1 and campana_id is not null`, [M])).rows[0].id;
-    assert.ok(!sdr.historial.some((h) => h.id === Number(deCampana)));
-    assert.equal((await cli.call('POST', `/clients/${M}/sdr/historial/${deCampana}/restaurar`)).status, 404);
-
-  } finally {
-    await q(`delete from mailgw.client where id = $1`, [M]);
-  }
-});
-
-test('migración 024: el tono, los casos, las objeciones, las exclusiones y quién toma a los interesados pasan a cada campaña', async () => {
-  const M = 'cp-m24';
-  await store.upsertClient(M, 'Campañas M24');
-  await q(`insert into sdr.cliente_config (client_id, ajustes) values ($1, $2)`, [M, {
-    nombre_comercial: 'M24 SA', descripcion: 'QA.', firma: 'Equipo M24', acepta_mails_extrapolados: false,
-    tono: 'formal', idioma: 'español', excluir: ['consultoras'], objeciones: ['«Caro»: se paga solo'],
-    prueba_social: ['Caso 1', 'Caso 2'], responsable_positivos: 'Ana Pérez', responsable_email: 'ana@m24.test',
-    link_agenda: 'https://agenda.test/ana',
-  }]);
-  try {
-    // La «principal» ya cambiaba el tono, sumaba una exclusión y elegía un caso de la biblioteca.
-    await q(`update sdr.campana set ajustes = ajustes || $2 where client_id = $1 and clave = 'principal'`,
-      [M, { tono: 'cercano', excluir: ['estudios', 'consultoras'], prueba_social: ['Caso 2'] }]);
-    await q(`insert into sdr.campana (client_id, clave, nombre, tipo, estado, ajustes) values
-      ($1, 'ingles', 'English', 'prospeccion', 'pausada', '{"idioma": "inglés", "responsable_positivos": "John Doe", "responsable_email": "john@m24.test"}'),
-      ($1, 'vieja', 'Vieja', 'prospeccion', 'pausada', '{"prueba_social": ["Un caso que ya no está"]}')`, [M]);
-
-    assert.equal((await q(`select sdr.migrar_empresa_024($1, true) as hecho`, [M])).rows[0].hecho, true);
-    assert.equal((await q(`select sdr.migrar_empresa_024($1, true) as hecho`, [M])).rows[0].hecho, false, 'una segunda vez no cambia nada');
-
-    const e = (await q(`select ajustes from sdr.cliente_config where client_id = $1`, [M])).rows[0].ajustes;
-    assert.deepEqual(Object.keys(e).sort(), ['acepta_mails_extrapolados', 'descripcion', 'firma', 'nombre_comercial']);
-    const k = Object.fromEntries((await q(`select clave, ajustes from sdr.campana where client_id = $1`, [M])).rows.map((r) => [r.clave, r.ajustes]));
-    // Cada campaña ve lo mismo que veía antes: lo suyo, y lo de Empresa donde no tenía nada.
-    assert.equal(k.principal.tono, 'cercano');
-    assert.equal(k.principal.idioma, 'español');
-    assert.deepEqual(k.principal.excluir, ['consultoras', 'estudios']);
-    assert.deepEqual(k.principal.objeciones, ['«Caro»: se paga solo']);
-    assert.deepEqual(k.principal.prueba_social, ['Caso 2'], 'los casos que había elegido');
-    assert.equal(k.principal.responsable_email, 'ana@m24.test');
-    assert.equal(k.principal.link_agenda, 'https://agenda.test/ana');
-    assert.equal(k.ingles.idioma, 'inglés');
-    assert.equal(k.ingles.tono, 'formal');
-    assert.equal(k.ingles.responsable_email, 'john@m24.test', 'su propio responsable no se pisa');
-    assert.deepEqual(k.ingles.prueba_social, ['Caso 1', 'Caso 2'], 'sin casos elegidos, citaba todos');
-    assert.equal(k.vieja.prueba_social, undefined, 'había elegido uno que ya no estaba: no citaba ninguno');
-    const notas = (await q(`select nota from sdr.ajustes_historial where client_id = $1 order by id`, [M])).rows.map((r) => r.nota);
-    assert.equal(notas[0], 'Antes de la migración 024.');
-    assert.match(notas.at(-1), /^Migración 024: /);
-
-    // Si una versión vieja de Empresa vuelve (Biguá la restaura tal cual), lo de la campaña pasa
-    // otra vez a las campañas sin pisar lo suyo, y Empresa queda sólo con quién es.
-    const bigua = await loggedIn('operador-m24@cp.test', 'bigua_admin');
-    const antes = (await q(`select id from sdr.ajustes_historial where client_id = $1 and nota = 'Antes de la migración 024.'`, [M])).rows[0].id;
-    await q(`update sdr.campana set ajustes = ajustes || '{"prueba_social": ["Caso 3"]}' where client_id = $1 and clave = 'ingles'`, [M]);
-    ok(await bigua.call('POST', `/clients/${M}/sdr/historial/${antes}/restaurar`));
-    const e2 = (await q(`select ajustes from sdr.cliente_config where client_id = $1`, [M])).rows[0].ajustes;
-    assert.deepEqual(Object.keys(e2).sort(), ['acepta_mails_extrapolados', 'descripcion', 'firma', 'nombre_comercial']);
-    const ingles = (await q(`select ajustes from sdr.campana where client_id = $1 and clave = 'ingles'`, [M])).rows[0].ajustes;
-    assert.equal(ingles.idioma, 'inglés');
-    assert.deepEqual(ingles.prueba_social, ['Caso 1', 'Caso 2', 'Caso 3'], 'los casos de Empresa se suman a los de la campaña');
-  } finally {
-    await q(`delete from mailgw.client where id = $1`, [M]);
-  }
-});
-
 test('campañas: volver a una versión anterior del historial, con los mismos permisos que un cambio a mano', async () => {
   const lista = ok(await u.a.call('GET', `/clients/${A}/sdr/campanas`));
   const creada = ok(await u.a.call('POST', `/clients/${A}/sdr/campanas`, { nombre: 'Para restaurar', tipo: 'prospeccion',
     ajustes: { propuesta: 'Versión uno', icp: 'Software' } }));
   const path = `/clients/${A}/sdr/campanas/${creada.campana.id}`;
   ok(await u.a.call('PUT', path, { ajustes: { propuesta: 'Versión dos', icp: 'Bancos' } }));
-  ok(await u.bigua.call('PUT', path, { ajustes: { senal_avisos: 'texto: qa' } }));
+  ok(await u.bigua.call('PUT', path, { ajustes: { origen_detalle: 'actor: qa' } }));
   let v = ok(await u.a.call('GET', path));
   const primera = v.historial.at(-1);
   assert.deepEqual(primera.cambios.slice(0, 1), ['creada']);
 
-  // El cliente vuelve a la primera: lo suyo vuelve; la señal, que es de Biguá, queda como está.
+  // El cliente vuelve a la primera: lo suyo vuelve; la fuente, que es de Biguá, queda como está.
   const r = ok(await u.a.call('POST', `${path}/historial/${primera.id}/restaurar`));
   assert.deepEqual(r.cambios.sort(), ['icp', 'propuesta']);
   assert.equal(r.campana.ajustes.propuesta, 'Versión uno');
-  assert.equal(r.campana.ajustes.senal_avisos, 'texto: qa');
+  assert.equal(r.campana.ajustes.origen_detalle, 'actor: qa');
   assert.match(r.historial[0].nota, /^Vuelta a la versión del /);
   // Biguá sí la vuelve entera.
   const rb = ok(await u.bigua.call('POST', `${path}/historial/${primera.id}/restaurar`));
-  assert.deepEqual(rb.cambios, ['senal_avisos']);
+  assert.deepEqual(rb.cambios, ['origen_detalle']);
 
   // Una versión de otra campaña, o de Empresa, no sirve acá; ni una de otro cliente.
   const otra = lista.campanas.find((x) => x.clave === 'principal');
@@ -441,19 +350,27 @@ test('campañas: volver a una versión anterior del historial, con los mismos pe
   assert.equal((await u.b.call('POST', `${path}/historial/${primera.id}/restaurar`)).status, 404);
 });
 
-test('clientes nuevos: arrancan con el formulario de Empresa sola, y lo de la campaña que trae la CLI va a la principal', async () => {
+test('clientes nuevos: arrancan con el formulario de Empresa sola, y lo de la campaña no entra por Empresa', async () => {
   const N = 'cp-n';
   await store.upsertClient(N, 'Campañas N');
   try {
     const sdr = await import('../src/sdr/store.mjs');
-    await sdr.setConfig(N, { ajustes: { nombre_comercial: 'N SA', oferta: 'Datos', icp: 'Retail', cuentas_por_dia: 3 } });
-    const cfg = (await q(`select formulario, ajustes from sdr.cliente_config where client_id = $1`, [N])).rows[0];
+    // Lo de la campaña (y lo que ya no existe) se rechaza entero: no se guarda ni lo que sí es de Empresa.
+    for (const ajeno of [{ icp: 'Retail' }, { oferta: 'Datos' }, { cuentas_por_dia: 3 }, { tono: 'cercano' }, { responsable_email: 'ana@n.test' }, { senal_avisos: 'qa' }]) {
+      await assert.rejects(sdr.setConfig(N, { ajustes: { nombre_comercial: 'N SA', ...ajeno } }),
+        (e) => e.code === 'invalid_request' && e.status === 400 && new RegExp(`En Empresa no va ${Object.keys(ajeno)[0]}`).test(e.message));
+    }
+    assert.equal((await q(`select count(*)::int as n from sdr.cliente_config where client_id = $1`, [N])).rows[0].n, 0);
+    await sdr.setConfig(N, { ajustes: { nombre_comercial: 'N SA', descripcion: 'Datos', crm_no_contactar: 'Clientes actuales: lifecyclestage = customer' } });
+    const cfg = (await q(`select formulario, ajustes, bots_activos from sdr.cliente_config where client_id = $1`, [N])).rows[0];
     assert.equal(cfg.formulario, 'empresa');
-    assert.deepEqual(Object.keys(cfg.ajustes).sort(), ['descripcion', 'nombre_comercial']);
-    const k = (await q(`select ajustes, cuentas_por_dia from sdr.campana where client_id = $1 and clave = 'principal'`, [N])).rows[0];
-    assert.equal(k.ajustes.icp, 'Retail');
-    assert.equal(k.ajustes.propuesta, 'Datos');
-    assert.equal(k.cuentas_por_dia, 3);
+    assert.deepEqual(Object.keys(cfg.ajustes).sort(), ['crm_no_contactar', 'descripcion', 'nombre_comercial']);
+    assert.deepEqual(cfg.bots_activos, ['orquestador', 'senales', 'redactor', 'linkedin', 'correo'], 'el equipo con el que nace un cliente');
+    // La «principal» nace sin nada de la campaña: se carga en ella, y sin su fuente no está para activar.
+    const k = (await q(`select id, ajustes from sdr.campana where client_id = $1 and clave = 'principal'`, [N])).rows[0];
+    assert.deepEqual(k.ajustes, {});
+    const v = ok(await u.bigua.call('GET', `/clients/${N}/sdr/campanas/${k.id}`));
+    for (const clave of ['propuesta', 'icp', 'origen_cuentas', 'origen_detalle']) assert.ok(v.faltantes.some((f) => f.clave === clave), clave);
   } finally {
     await q(`delete from mailgw.client where id = $1`, [N]);
   }
@@ -476,6 +393,7 @@ test('campañas: el perfil de LinkedIn lo elige Biguá, tiene que existir, y alc
   ok(await u.bigua.call('PUT', url, {
     dripify_perfil: 'lara', cuentas_por_dia: 0,
     ajustes: { propuesta: 'Integración para lenders', icp: 'Credit unions de EE.UU.', roles_objetivo: ['Chief Lending Officer'],
+      origen_cuentas: 'apify', origen_detalle: 'actor: empleos; búsqueda: loan servicing',
       responsable_positivos: 'Lara', responsable_email: 'lara@cp-a.test', idioma: 'inglés' },
   }));
   const k = ok(await u.bigua.call('GET', url));
@@ -484,7 +402,7 @@ test('campañas: el perfil de LinkedIn lo elige Biguá, tiene que existir, y alc
   // Sin buzones ya no falta nada de canales: lo que queda es el volumen.
   const falta = await u.bigua.call('PUT', url, { estado: 'activa' });
   assert.doesNotMatch(falta.body.error.message, /buzón/);
-  assert.match(falta.body.error.message, /cuentas nuevas por día/);
+  assert.equal(falta.body.error.message, 'No se puede activar la campaña. Faltan las cuentas nuevas por día.');
   // Duplicar copia el perfil.
   const copia = ok(await u.bigua.call('POST', `${url}/duplicar`, {}));
   assert.equal(ok(await u.bigua.call('GET', `/clients/${A}/sdr/campanas/${copia.id}`)).campana.dripify_perfil, 'lara');

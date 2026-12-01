@@ -18,21 +18,22 @@ import { verifySmtp } from '../mail/smtp.mjs';
 import { validateHostSyntax, validatePort } from '../mail/net.mjs';
 import {
   aplicarCambiosCampana, aplicarColumnasCampana, CAMPOS_CAMPANA, CAMPOS_EMPRESA, COLUMNAS_CAMPANA, diferencias, editable,
-  FORMULARIO_EMPRESA, tieneLegado, tieneLegado024, TIPOS, tituloCampana, tituloDe,
+  FORMULARIO_EMPRESA, TIPOS, tituloCampana, tituloDe,
 } from '../sdr/ajustes.mjs';
 import { extraAjustes, renderAjustes, pedir as pedirABot, setConfig } from '../sdr/store.mjs';
 import * as registro from '../sdr/store.mjs';
 import * as noContactar from '../sdr/no_contactar.mjs';
-import * as whatsapp from '../sdr/whatsapp.mjs';
 import * as monitor from '../sdr/monitor.mjs';
 import { configurarDespertador, verDespertador, BOTS_CON_AVISO } from '../sdr/correo.mjs';
 import * as dripify from '../sdr/dripify.mjs';
-import * as crm from '../sdr/crm.mjs';
 import * as campanas from '../sdr/campanas.mjs';
 import * as carga from '../sdr/carga.mjs';
 import { leerBuzones } from './buzones_csv.mjs';
 import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.mjs';
-import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena } from '../sdr/bots.mjs';
+import * as mensajes from '../sdr/mensajes.mjs';
+import * as ncSync from '../sdr/no_contactar_sync.mjs';
+import * as metricas from '../sdr/metricas.mjs';
+import { BOTS as BOTS_CATALOGO, BOTS_POR_DEFECTO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena, sinReglas } from '../sdr/bots.mjs';
 
 const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false });
 const forbidden = () => new GatewayError('forbidden', 'No tenés permiso para esto.', 403);
@@ -65,21 +66,6 @@ const mailboxFields = {
   sent_folder: { type: ['string', 'null'], maxLength: 200 },
   drafts_folder: { type: ['string', 'null'], maxLength: 200 },
   firma: { type: ['string', 'null'], maxLength: 600 },
-};
-
-// Las reglas del turno de WhatsApp (docs/22): las mismas en el panel, en whatsapp_configurar y en la
-// ficha de alta_cargar.
-export const WHATSAPP_PROPS = {
-  activo: { type: 'boolean', description: 'Si el bot de WhatsApp trabaja.' },
-  numero: { type: ['string', 'null'], pattern: '^\\+?[0-9 ]{6,20}$', description: 'El número desde el que escribe, con código de país.' },
-  hora_desde: { type: 'integer', minimum: 0, maximum: 23, description: 'Desde qué hora (de la zona del cliente).' },
-  hora_hasta: { type: 'integer', minimum: 1, maximum: 24, description: 'Hasta qué hora.' },
-  dias: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'integer', minimum: 1, maximum: 7 }, description: 'Días: 1 es lunes, 7 domingo.' },
-  pausa_min_seg: { type: 'integer', minimum: 5, maximum: 600, description: 'Pausa mínima entre mensajes, en segundos.' },
-  pausa_max_seg: { type: 'integer', minimum: 5, maximum: 1800, description: 'Pausa máxima entre mensajes, en segundos.' },
-  tope_contacto_dia: { type: 'integer', minimum: 1, maximum: 50, description: 'Mensajes por día a una misma persona.' },
-  tope_dia: { type: 'integer', minimum: 1, maximum: 500, description: 'Mensajes por día en total.' },
-  aprobar_primero: { type: 'boolean', description: 'Si cada mensaje espera una aprobación antes de salir.' },
 };
 
 const V = {
@@ -161,8 +147,6 @@ const V = {
       valores: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'object', required: ['valor'], additionalProperties: false,
         properties: { valor: { type: 'string', maxLength: 300 }, motivo: { type: 'string', maxLength: 200 } } } },
     } }),
-  whatsapp: validator({ type: 'object', additionalProperties: false, minProperties: 1,
-    properties: { ...WHATSAPP_PROPS, reanudar: { type: 'boolean' } } }),
   carga: validator({ type: 'object', required: ['archivo', 'nombre'], additionalProperties: false,
     properties: {
       // El archivo en base64: hasta 3 MB (carga.MAX_BYTES), que en base64 son unos 4 millones de caracteres.
@@ -183,8 +167,8 @@ const V = {
       dias: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'integer', minimum: 1, maximum: 7 } },
       espera_min: { type: 'integer', minimum: 1, maximum: 240 },
       apagar: { type: 'boolean' },
-      bot: { enum: ['seguimiento', 'orquestador'], default: 'seguimiento' },
-    } }),
+      bot: { enum: BOTS_CON_AVISO },
+    }, required: ['bot'] }),
   dripify: validator({ type: 'object', additionalProperties: false, minProperties: 1,
     properties: {
       // Sin perfil, el principal (docs/32 §6.4: un perfil de LinkedIn por cuenta de Dripify).
@@ -194,24 +178,10 @@ const V = {
       api_key: { type: 'string', minLength: 10, maxLength: 500, pattern: '^\\S+$' },
       campana_id: { type: 'integer', minimum: 1 },
       nota_max: { type: 'integer', minimum: 100, maximum: 300 },
+      // Cuántas personas carga este perfil por día, como mucho (docs/35 §10). null: sin tope.
+      tope_carga_dia: { type: ['integer', 'null'], minimum: 1, maximum: 500 },
       activo: { type: 'boolean' },
     } }),
-  crm: validator({ type: 'object', additionalProperties: false, minProperties: 1,
-    properties: {
-      // hubspot, o sheets para el cliente sin CRM que lleva una planilla de Google (docs/23 §14).
-      proveedor: { enum: ['hubspot', 'sheets'] },
-      planilla_url: { type: 'string', minLength: 40, maxLength: 500, pattern: '^https://docs\\.google\\.com/spreadsheets/d/[A-Za-z0-9_-]{20,}' },
-      token: { type: 'string', minLength: 20, maxLength: 500, pattern: '^\\S+$' },
-      origen_campo: { type: ['string', 'null'], maxLength: 100, pattern: '^$|^[a-z0-9_]+$' },
-      origen_valor: { type: ['string', 'null'], maxLength: 200 },
-      dueno_defecto: { type: ['string', 'null'], maxLength: 30, pattern: '^$|^[0-9]+$' },
-      campos_fijos: { type: 'object', maxProperties: 20, propertyNames: { pattern: '^[a-z0-9_]{1,100}$' },
-        additionalProperties: { type: 'string', minLength: 1, maxLength: 200 } },
-      estado: { enum: ['activa', 'pausada'] },
-      tope_dia: { type: 'integer', minimum: 1, maximum: 1000 },
-    } }),
-  crmProspecto: validator({ type: 'object', additionalProperties: false,
-    properties: { prospecto_id: { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' } } }),
   token: validator({ type: 'object', required: ['name', 'scopes'], additionalProperties: false,
     properties: { name: { type: 'string', minLength: 1, maxLength: 120 },
       scopes: { type: 'array', items: { enum: SCOPES }, minItems: 1, uniqueItems: true },
@@ -633,14 +603,14 @@ async function leerSdr(c, user, clientId) {
       aprueba: cfg.aprueba ?? 'bigua',
     } : null;
     out.bots = BOTS;
-    // Qué hace cada bot (docs/34), para el panel.
-    out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { etapa: CATALOGO_BOTS[b].etapa, descripcion: CATALOGO_BOTS[b].descripcion, legado: Boolean(CATALOGO_BOTS[b].legado) }]));
-    out.despertador = await verDespertador(c, clientId, 'seguimiento');
+    out.bots_por_defecto = BOTS_POR_DEFECTO;
+    // Qué hace cada bot (docs/35 §4), para el panel.
+    out.bots_con_aviso = BOTS_CON_AVISO;
+    out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { etapa: CATALOGO_BOTS[b].etapa, sin_reglas: Boolean(CATALOGO_BOTS[b].sinReglas), descripcion: CATALOGO_BOTS[b].descripcion }]));
     out.despertadores = {};
     for (const b of BOTS_CON_AVISO) out.despertadores[b] = await verDespertador(c, clientId, b);
     out.dripify = await dripify.ver(c, clientId);
     out.dripify_perfiles = await dripify.perfiles(c, clientId);
-    out.whatsapp = await whatsapp.ver(c, clientId);
   }
   return out;
 }
@@ -679,11 +649,6 @@ async function guardarAjustes(user, clientId, cambios, nota, { restaurado = fals
     await c.query(
       `insert into sdr.ajustes_historial (client_id, ajustes, cambios, por_email, por_rol, nota) values ($1, $2, $3, $4, $5, $6)`,
       [clientId, JSON.stringify(nuevo), cambiados, user.email, user.role, nota ?? null]);
-    // Una versión de antes de la 014 trae lo de la campaña a Empresa: pasa a la «principal», como en
-    // la migración (Empresa gana). Empresa nunca guarda lo de la campaña (migración 022). Una de antes
-    // de la 024 trae el tono, los casos o el responsable: pasan a todas las campañas, como en la 024.
-    if (tieneLegado(nuevo)) await c.query(`select sdr.migrar_empresa_014($1)`, [clientId]);
-    if (tieneLegado024(nuevo)) await c.query(`select sdr.migrar_empresa_024($1)`, [clientId]);
     await audit(c, user, clientId, restaurado ? 'admin.sdr.restaurar' : 'admin.sdr.ajustes', { campos: cambiados });
     return { cambios: cambiados };
   }));
@@ -722,10 +687,16 @@ export const ajustesRestaurar = async ({ user, params, simular = false }) => {
   return { ...r, sdr: await scoped(user, params.client, (c) => leerSdr(c, user, params.client)) };
 };
 
-// Sacar un bot que una campaña activa necesita la dejaría sin trabajar (docs/34 §5): no se puede.
+// Sacar un bot que una campaña activa necesita la dejaría sin trabajar (docs/35 §4): no se puede.
 async function controlarCadenas(clientId, bots) {
+  const verdes = sinReglas(bots);
+  if (verdes.length) {
+    throw errors.invalid(`Todavía no se ${verdes.length > 1 ? 'pueden' : 'puede'} activar ${verdes.join(', ')}: sus reglas no están publicadas (docs/35 §11).`);
+  }
   const activas = (await asOwner((c) => c.query(
-    `select nombre, tipo, ajustes from sdr.campana where client_id = $1 and estado = 'activa' order by creado_at`, [clientId]))).rows;
+    `select k.nombre, k.tipo, k.ajustes, k.dripify_perfil,
+            (select coalesce(array_agg(b.account_id), '{}') from sdr.campana_buzon b where b.client_id = k.client_id and b.campana_id = k.id) as buzones
+       from sdr.campana k where k.client_id = $1 and k.estado = 'activa' order by k.creado_at`, [clientId]))).rows;
   const problemas = activas.map((k) => ({ k, faltan: faltanEnLaCadena(bots, k, TIPOS[k.tipo] ?? TIPOS.prospeccion) }))
     .filter((x) => x.faltan.length);
   if (problemas.length) {
@@ -801,116 +772,6 @@ export const dripifyWebhook = async ({ user, params, body }) => {
   const r = await dripify.generarWebhook(params.client, perfil);
   await asOwner((c) => audit(c, user, params.client, 'admin.sdr.dripify.webhook', { perfil }));
   return r;
-};
-
-// ----- CRM (docs/23, capa 1): la conexión con HubSpot o con una planilla de Google Sheets
-// (§14), la cola de cargas y la vista previa. La conecta el cliente o Biguá; los campos fijos y el
-// tope por día, sólo Biguá.
-
-async function sdrActivo(user, clientId) {
-  await scoped(user, clientId, (c) => clienteExiste(c, clientId));
-  const { rowCount } = await asOwner((c) => c.query(`select 1 from sdr.cliente_config where client_id = $1`, [clientId]));
-  if (!rowCount) throw notFound('El SDR no está activado para este cliente.');
-}
-
-async function verCrm(clientId) {
-  const conexion = await asOwner((c) => crm.ver(c, clientId));
-  return { conexion, ...(conexion ? await crm.cargas(clientId) : { cargas: [], positivos_sin_cargar: [], conteo: {} }) };
-}
-
-export const crmVer = async ({ user, params }) => {
-  await scoped(user, params.client, (c) => clienteExiste(c, params.client));
-  return verCrm(params.client);
-};
-
-export const crmGuardar = async ({ user, params, body }) => {
-  const b = V.crm(body);
-  if (!isBigua(user) && (b.campos_fijos !== undefined || b.tope_dia !== undefined)) throw forbidden();
-  await sdrActivo(user, params.client);
-  const actual = await asOwner((c) => crm.ver(c, params.client));
-  const proveedor = b.proveedor ?? actual?.proveedor ?? 'hubspot';
-  if (proveedor === 'hubspot' && !actual?.token && !b.token) throw errors.invalid('Falta el token de la app privada de HubSpot.');
-  if (proveedor === 'sheets' && !(actual?.proveedor === 'sheets' && actual.planilla_url) && !b.planilla_url) {
-    throw errors.invalid('Falta la URL de la planilla de Google Sheets.');
-  }
-  if (proveedor === 'sheets' && ['token', 'origen_campo', 'dueno_defecto', 'campos_fijos'].some((k) => b[k] !== undefined && b[k] !== null)) {
-    throw errors.invalid('Con una planilla no hay token, propiedad de origen, dueño ni campos fijos: eso es de HubSpot.');
-  }
-  try {
-    await crm.configurar(params.client, b);
-  } catch (e) {
-    if (e.code === 'crm_error') throw errors.invalid(e.message);
-    throw e;
-  }
-  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.crm', {
-    proveedor: b.proveedor, planilla_url: b.planilla_url, token_nuevo: Boolean(b.token), origen_campo: b.origen_campo, dueno_defecto: b.dueno_defecto, estado: b.estado,
-    tope_dia: b.tope_dia, campos_fijos: b.campos_fijos ? Object.keys(b.campos_fijos) : undefined }));
-  return verCrm(params.client);
-};
-
-export const crmProbar = async ({ user, params }) => {
-  await sdrActivo(user, params.client);
-  try {
-    return { prueba: await crm.probar(params.client) };
-  } catch (e) {
-    if (e instanceof GatewayError) return { prueba: { listo: false, problemas: [e.message], avisos: [], duenos: [], propiedades: [] } };
-    throw e;
-  }
-};
-
-export const crmVistaPrevia = async ({ user, params, body }) => {
-  const b = V.crmProspecto(body);
-  await sdrActivo(user, params.client);
-  return { vista: await crm.vistaPrevia(params.client, b.prospecto_id) };
-};
-
-export const crmCargar = async ({ user, params, body }) => {
-  const b = V.crmProspecto(body);
-  if (!b.prospecto_id) throw errors.invalid('Falta prospecto_id.');
-  await sdrActivo(user, params.client);
-  const r = await crm.encolar(params.client, b.prospecto_id, { motivo: 'pedido', pedida_por: user.email });
-  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.crm.cargar', { prospecto_id: b.prospecto_id, carga: r.carga.id }));
-  return { ...r, ...(await verCrm(params.client)) };
-};
-
-export const crmReintentar = async ({ user, params }) => {
-  if (!/^\d{1,15}$/.test(params.id)) throw notFound('No existe esa carga.');
-  await sdrActivo(user, params.client);
-  const carga = await crm.reintentar(params.client, Number(params.id), user.email);
-  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.crm.reintentar', { carga: carga.id }));
-  return { carga, ...(await verCrm(params.client)) };
-};
-
-// ----- WhatsApp: las reglas del turno (docs/22). Las carga Biguá; el cliente ve el estado.
-
-// Lo que se valida contra lo que ya está guardado (actual: la fila de sdr.whatsapp_config o null).
-function controlarWhatsapp(b, actual) {
-  const desde = b.hora_desde ?? actual?.hora_desde ?? 8;
-  const hasta = b.hora_hasta ?? actual?.hora_hasta ?? 24;
-  if (desde >= hasta) throw errors.invalid('La hora de inicio tiene que ser anterior a la de fin.');
-  if ((b.pausa_min_seg ?? actual?.pausa_min_seg ?? 20) > (b.pausa_max_seg ?? actual?.pausa_max_seg ?? 60)) {
-    throw errors.invalid('La pausa mínima no puede ser mayor que la máxima.');
-  }
-}
-
-export const whatsappGuardar = async ({ user, params, body, simular = false }) => {
-  requireBigua(user);
-  const b = V.whatsapp(body);
-  const exists = await asOwner((c) => c.query(`select 1 from sdr.cliente_config where client_id = $1`, [params.client]));
-  if (!exists.rowCount) throw notFound('El SDR no está activado para este cliente.');
-  const actual = await asOwner((c) => whatsapp.ver(c, params.client));
-  controlarWhatsapp(b, actual);
-  if (simular) {
-    const cambios = Object.keys(WHATSAPP_PROPS).filter((k) => b[k] !== undefined && JSON.stringify(b[k]) !== JSON.stringify(actual?.[k] ?? null))
-      .map((k) => ({ campo: k, antes: actual?.[k] ?? null, despues: b[k] }));
-    const reanuda = Boolean(b.reanudar && actual?.pausado);
-    return { vista_previa: true, aviso: cambios.length || reanuda ? AVISO_CONFIRMAR : 'No cambia nada: ya está así.', cambios, reanuda,
-      ...(actual?.pausado ? { pausado: { motivo: actual.pausa_motivo, desde: actual.pausado_at } } : {}) };
-  }
-  await whatsapp.configurar(params.client, b);
-  await asOwner((c) => audit(c, user, params.client, b.reanudar ? 'admin.sdr.whatsapp.reanudar' : 'admin.sdr.whatsapp',
-    Object.fromEntries(Object.entries(b).filter(([k]) => k !== 'numero'))));
-  return { sdr: await asOwner((c) => leerSdr(c, user, params.client)) };
 };
 
 // ----- campañas (docs/21 §3.2 y §6.2; etapa C1)
@@ -1065,11 +926,11 @@ const OPS_PANEL = {
   'admin.mailbox.check': 'prueba de buzón', 'admin.mailbox.pause': 'buzón pausado', 'admin.mailbox.activate': 'buzón reactivado',
   'admin.mailbox.delete': 'buzón eliminado', 'admin.sdr.ajustes': 'ajustes cambiados', 'admin.sdr.restaurar': 'ajustes vueltos atrás',
   'admin.sdr.config': 'configuración del SDR', 'admin.sdr.no_contactar': 'alta en no contactar',
-  'admin.sdr.no_contactar.quitar': 'baja de no contactar', 'admin.sdr.whatsapp': 'reglas de WhatsApp',
-  'admin.sdr.whatsapp.reanudar': 'WhatsApp reanudado', 'admin.domain.check': 'dominio verificado',
+  'admin.sdr.no_contactar.quitar': 'baja de no contactar', 'admin.sdr.no_contactar.sync': 'bajas de una sincronización aceptadas', 
+  'admin.domain.check': 'dominio verificado',
   'admin.sdr.dripify': 'cuenta de Dripify', 'admin.sdr.despertador': 'despertador', 'admin.user.create': 'alta de usuario', 'admin.user.bot': 'alta del usuario bot',
   'admin.sdr.aprobacion': 'aprobación decidida en el panel',
-  'admin.sdr.crm': 'conexión con el CRM', 'admin.sdr.crm.cargar': 'carga en el CRM pedida', 'admin.sdr.crm.reintentar': 'carga en el CRM reintentada',
+  
   'admin.token.create': 'token generado', 'admin.token.revoke': 'token revocado',
   'admin.sdr.campana.crear': 'campaña creada', 'admin.sdr.campana.guardar': 'campaña cambiada',
   'admin.sdr.campana.duplicar': 'campaña duplicada', 'admin.sdr.carga': 'carga de un archivo', 'admin.sdr.carga.deshacer': 'carga deshecha', 'admin.conexion.revocar': 'conexión de Claude desconectada',
@@ -1097,7 +958,7 @@ export const monitorVer = async ({ user, params }) => {
     ahora: new Date().toISOString(),
     zona_horaria: base.cfg?.zona_horaria ?? 'America/Argentina/Buenos_Aires',
     sdr_activo: Boolean(base.cfg),
-    canales: m ? monitor.canales({ cfg: base.cfg, calibracion: m.calibracion, buzones: base.buzones, dripify: m.dripify, wa: m.wa }) : [],
+    canales: m ? monitor.canales({ cfg: base.cfg, calibracion: m.calibracion, buzones: base.buzones, dripify: m.dripify }) : [],
     esperando_ok: m?.esperando_ok ?? 0,
     eventos,
   };
@@ -1112,11 +973,16 @@ async function clienteExiste(c, clientId) {
 
 async function listaNoContactar(c, clientId) {
   const { rows } = await c.query(
-    `select n.valor, n.tipo, n.nombre, n.motivo, n.por_email, n.at, n.lote_id, l.archivo as lote_archivo
+    `select n.valor, n.tipo, n.nombre, n.motivo, n.por_email, n.at, n.lote_id, l.archivo as lote_archivo, n.origenes, n.sincronizado_at
        from sdr.no_contactar n left join sdr.lote_carga l on l.id = n.lote_id and l.client_id = n.client_id
       where n.client_id = $1 order by n.at desc, n.valor limit $2`,
     [clientId, noContactar.MAX_FILAS]);
-  return { no_contactar: rows, totales: await noContactar.contar(c, clientId) };
+  // Con qué viene la sincronización desde el CRM, si el cliente la usa (docs/35 §8.1).
+  const { rows: sync } = await c.query(
+    `select origen, estado, cerrada_at as ultima_at, resultado, (cerrada_at is null or cerrada_at < now() - make_interval(hours => $2)) as atrasada
+       from sdr.no_contactar_sync where client_id = $1 order by origen`, [clientId, ncSync.HORAS_ATRASADA]);
+  return { no_contactar: rows, totales: await noContactar.contar(c, clientId),
+    sincronizacion: sync.map((s) => ({ origen: s.origen, estado: s.estado, ultima_at: s.ultima_at, atrasada: s.atrasada, ...s.resultado })) };
 }
 
 export const noContactarListar = async ({ user, params }) => scoped(user, params.client, async (c) => {
@@ -1126,15 +992,20 @@ export const noContactarListar = async ({ user, params }) => scoped(user, params
 
 // Guarda filas en la lista (las que ya estaban no se tocan) y devuelve las nuevas. filas: { valor,
 // tipo, motivo, nombre? } con la clave ya puesta en las empresas (noContactar.conClaves).
+// Una que ya estaba sólo por otro origen (el CRM, una baja) suma el suyo, «manual» o «archivo»: así
+// no se va cuando el CRM deje de traerla (docs/35 §8.1). No cuenta como nueva: ya frenaba.
 export async function insertarNoContactar(c, clientId, filas, porEmail, loteId = null) {
   const { rows } = await c.query(
-    `insert into sdr.no_contactar (client_id, valor, tipo, motivo, nombre, por_email, lote_id)
-     select $1, f.valor, f.tipo, f.motivo, f.nombre, $6, $7
+    `insert into sdr.no_contactar (client_id, valor, tipo, motivo, nombre, por_email, lote_id, origenes)
+     select $1, f.valor, f.tipo, f.motivo, f.nombre, $6, $7, array[$8::text]
        from unnest($2::text[], $3::text[], $4::text[], $5::text[]) as f(valor, tipo, motivo, nombre)
-     on conflict (client_id, valor) do nothing returning valor, tipo`,
+     on conflict (client_id, valor) do update set origenes = sdr.no_contactar.origenes || $8::text,
+         lote_id = coalesce(sdr.no_contactar.lote_id, excluded.lote_id)
+       where not ($8 = any(sdr.no_contactar.origenes))
+     returning valor, tipo, (xmax = 0) as nueva`,
     [clientId, filas.map((f) => f.valor), filas.map((f) => f.tipo), filas.map((f) => f.motivo ?? null),
-      filas.map((f) => (f.tipo === 'empresa' ? f.nombre ?? null : null)), porEmail, loteId]);
-  return rows;
+      filas.map((f) => (f.tipo === 'empresa' ? f.nombre ?? null : null)), porEmail, loteId, loteId ? 'archivo' : 'manual']);
+  return rows.filter((r) => r.nueva).map(({ valor, tipo }) => ({ valor, tipo }));
 }
 
 // Lo que la lista nueva cambia en el registro (cuentas excluidas, Dripify frenado), y el aviso al
@@ -1201,18 +1072,42 @@ export const noContactarAgregar = async ({ user, params, body, simular = false }
 
 export const noContactarQuitar = async ({ user, params, body, simular = false }) => {
   const b = V.noContactarBaja(body);
-  const valores = b.valores.map((v) => noContactar.normalizar(v)?.valor ?? v.trim().toLowerCase());
+  const valores = b.valores.map((v) => (/linkedin\.com\/in\//i.test(v) ? v.trim().toLowerCase() : noContactar.normalizar(v)?.valor ?? v.trim().toLowerCase()));
   return simulable(scoped(user, params.client, async (c) => {
     await clienteExiste(c, params.client);
-    const { rowCount, rows } = await c.query(`delete from sdr.no_contactar where client_id = $1 and valor = any($2) returning valor, tipo, motivo`,
-      [params.client, valores]);
+    // Desde acá se quita lo cargado a mano o por archivo. Lo que además viene del CRM o de una baja
+    // sigue en la lista por ese origen (docs/35 §8.1): el CRM lo saca cuando deje de traerlo, y una
+    // baja no se saca.
+    const { rows: todas } = await c.query(
+      `with q as (select valor, tipo, motivo, origenes from sdr.no_contactar where client_id = $1 and valor = any($2) for update),
+            sale as (delete from sdr.no_contactar n using q where n.client_id = $1 and n.valor = q.valor and q.origenes <@ array['manual', 'archivo']::text[] returning n.valor),
+            sigue as (update sdr.no_contactar n set origenes = (select array_agg(o) from unnest(q.origenes) o where o not in ('manual', 'archivo')), lote_id = null
+                        from q where n.client_id = $1 and n.valor = q.valor and not (q.origenes <@ array['manual', 'archivo']::text[]) returning n.valor)
+       select q.valor, q.tipo, q.motivo, q.origenes, (q.valor in (select valor from sale)) as sale from q`, [params.client, valores]);
+    const rows = todas.filter((x) => x.sale).map(({ valor, tipo, motivo }) => ({ valor, tipo, motivo }));
+    const siguen = todas.filter((x) => !x.sale).map((x) => ({ valor: x.valor, tipo: x.tipo, sigue_por: x.origenes.filter((o) => !['manual', 'archivo'].includes(o)) }));
     if (simular) {
-      throw new Simulacion({ vista_previa: true, aviso: rowCount ? AVISO_CONFIRMAR : 'No quita nada: ninguno estaba en la lista.',
-        quitaria: rows, no_estaban: valores.filter((v) => !rows.some((x) => x.valor === v)) });
+      throw new Simulacion({ vista_previa: true, aviso: rows.length ? AVISO_CONFIRMAR : 'No quita nada: ninguno estaba en la lista, o siguen por otro origen.',
+        quitaria: rows, siguen_por_otro_origen: siguen, no_estaban: valores.filter((v) => !todas.some((x) => x.valor === v)) });
     }
-    await audit(c, user, params.client, 'admin.sdr.no_contactar.quitar', { quitados: rowCount });
-    return { quitados: rowCount, ...(await listaNoContactar(c, params.client)) };
+    await audit(c, user, params.client, 'admin.sdr.no_contactar.quitar', { quitados: rows.length, siguen_por_otro_origen: siguen.length });
+    return { quitados: rows.length, siguen_por_otro_origen: siguen, ...(await listaNoContactar(c, params.client)) };
   }));
+};
+
+// Una sincronización completa que habría quitado demasiado de una vez no quita nada (docs/35 §8.1):
+// un operador de Biguá mira qué saldría y lo acepta acá.
+V.noContactarSync = validator({ type: 'object', additionalProperties: false, properties: { origen: { enum: ncSync.ORIGENES_SYNC, default: 'hubspot' }, previa: { type: 'boolean' } } });
+export const noContactarSyncAceptar = async ({ user, params, body, simular = false }) => {
+  requireBigua(user);
+  const b = V.noContactarSync(body ?? {});
+  await scoped(user, params.client, (c) => clienteExiste(c, params.client));
+  // previa: la vista previa que pide el panel antes de confirmar (el MCP usa simular).
+  const sim = simular || b.previa === true;
+  const r = await ncSync.aceptarBajas(params.client, b.origen ?? 'hubspot', { simular: sim });
+  if (sim) return { ...r, aviso: AVISO_CONFIRMAR };
+  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.no_contactar.sync', r));
+  return { ...r, ...(await scoped(user, params.client, (c) => listaNoContactar(c, params.client))) };
 };
 
 // ----- carga por archivo (docs/27): la lista de no contactar o las semillas de una campaña
@@ -1292,6 +1187,8 @@ export const noContactarCargaAplicar = async ({ user, params, body }) => {
       [params.client, nombreArchivo(b.nombre), prep.hoja, prep.mapeo, prep.mapeo_nombres, totales,
         JSON.stringify(carga.informeNoContactar(filas)), user.email]);
     const nuevas = await carga.insertarEnTandas(plan.nuevas, (t) => insertarNoContactar(c, params.client, t, user.email, lote.id));
+    // Las que ya estaban suman el archivo como origen (no cuentan como nuevas ni frenan nada: ya frenaban).
+    await carga.insertarEnTandas(plan.yaEstaban ?? [], (t) => insertarNoContactar(c, params.client, t, user.email, lote.id));
     // Entre la vista previa y acá otra persona pudo cargar la misma fila: el resumen dice lo que entró.
     const resumen = { ...totales, nuevas: nuevas.length, ya_estaban: totales.ya_estaban + (plan.nuevas.length - nuevas.length) };
     await c.query(`update sdr.lote_carga set resumen = $3 where client_id = $1 and id = $2`, [params.client, lote.id, resumen]);
@@ -1394,6 +1291,27 @@ export const campanaCargaAplicar = async ({ user, params, body }) => {
   return { lote: r.lote };
 };
 
+// Los mensajes guardados de una campaña (docs/35 §6): cuántos hay por estado y canal y los últimos,
+// con su texto. Sólo hay en clientes con un bot por canal. Con el rol de la aplicación, ya
+// comprobado que la persona ve este cliente.
+export const campanaMensajesVer = async ({ user, params }) => {
+  await scoped(user, params.client, (c) => clienteExiste(c, params.client));
+  if (!UUID.test(String(params.id))) throw notFound('No existe esa campaña.');
+  return mensajes.deCampana(params.client, params.id);
+};
+
+// Las métricas del SDR abiertas por campaña, carnada, canal, perfil y buzón (docs/35 §8.4). Sin
+// fechas, los últimos 30 días. Es una lectura; va por POST sólo para llevar el período en el cuerpo.
+V.metricas = validator({ type: 'object', additionalProperties: false, properties: {
+  desde: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, hasta: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+  campana: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,40}$' } } });
+export const metricasVer = async ({ user, params, body }) => {
+  const b = V.metricas(body ?? {});
+  await scoped(user, params.client, (c) => clienteExiste(c, params.client));
+  if (b.desde && b.hasta && b.desde > b.hasta) throw errors.invalid('El período empieza después de terminar.');
+  return metricas.calcular(params.client, b);
+};
+
 // Cómo viene la lista de una campaña: cuántas cuentas cargadas quedan sin trabajar. Con el rol de
 // la aplicación (el portal no lee el registro), ya comprobado que la persona ve este cliente.
 export const campanaListaVer = async ({ user, params }) => {
@@ -1454,7 +1372,8 @@ export const cargaDeshacer = async ({ user, params, simular = false }) => {
     // deshecha) vuelve igual que sin vista previa.
     if (simular && !x.r.error) {
       throw new Simulacion({ vista_previa: true, aviso: AVISO_CONFIRMAR,
-        deshace: { cuentas: x.r.cuentas, personas: x.r.personas, filas: x.r.filas, destino: l.destino } });
+        deshace: { cuentas: x.r.cuentas, personas: x.r.personas, filas: x.r.filas, destino: l.destino,
+          ...(x.r.siguen_por_otro_origen ? { siguen_por_otro_origen: x.r.siguen_por_otro_origen } : {}) } });
     }
     return { ...x.r, lote: l ?? null };
   }));
@@ -1552,8 +1471,9 @@ export const resumenVer = async ({ user, params }) => {
             order by inicio desc limit 5`, [params.client])).rows : undefined,
       };
     }));
-    out.whatsapp = await whatsapp.estado(params.client);
-    out.crm = await crm.estado(params.client);
+    // «No contactar» desde el CRM (docs/35 §8.1): atrasada o con bajas esperando, necesita atención.
+    out.no_contactar_sync = (await ncSync.estado(params.client)).filter((s) => s.atrasada || s.estado === 'sospechosa')
+      .map((s) => ({ origen: s.origen, estado: s.estado, ultima_at: s.ultima_at, atrasada: s.atrasada }));
     if (isBigua(user)) {
       out.despertadores = await asOwner(async (c) => {
         const r = {};
@@ -1774,12 +1694,10 @@ export const PASOS_ALTA = [
   // campaña (migración 024): se cargan en su asistente, no acá.
   { etapa: 'La empresa', clave: 'empresa', titulo: 'Quién es',
     campos: ['nombre_comercial', 'descripcion', 'direccion_postal', 'firma'], requeridos: ['nombre_comercial', 'descripcion'] },
-  { etapa: 'La empresa', clave: 'exclusiones', titulo: 'A quién no escribirle nunca', campos: ['acepta_mails_extrapolados'], manual: true },
+  { etapa: 'La empresa', clave: 'exclusiones', titulo: 'A quién no escribirle nunca', campos: ['acepta_mails_extrapolados', 'crm_no_contactar'], manual: true },
   { etapa: 'Correo', clave: 'buzones', titulo: 'Buzones' },
   { etapa: 'Correo', clave: 'dominios', titulo: 'Dominios: SPF, DKIM y DMARC' },
   { etapa: 'Canales', clave: 'linkedin', titulo: 'LinkedIn · Dripify' },
-  { etapa: 'Canales', clave: 'whatsapp', titulo: 'WhatsApp' },
-  { etapa: 'Canales', clave: 'crm', titulo: 'CRM · HubSpot o planilla' },
   { etapa: 'Bots', clave: 'asci', titulo: 'Usuario de ASCI', manual: true },
   { etapa: 'Bots', clave: 'token', titulo: 'Acceso de los bots al gateway' },
   { etapa: 'Bots', clave: 'grok', titulo: 'Cuenta de Grok Bot' },
@@ -1819,7 +1737,6 @@ async function datosDelAlta(c, user, clientId) {
           + (select count(distinct t.familia) from mailgw.oauth_token t join mailgw.admin_user u on u.id = t.user_id
               where u.client_id = $1 and u.role = 'bot' and u.active and t.tipo = 'renovacion'
                 and t.revoked_at is null and t.used_at is null and t.expires_at > now()) as n`, [clientId])).rows[0].n;
-  const crmCx = (await c.query(`select proveedor, estado, token_enc, planilla_id, planilla_verificada_at from sdr.crm_conexion where client_id = $1`, [clientId])).rows[0];
   const titulos = Object.fromEntries(sdr.campos.map((x) => [x.clave, x.titulo]));
   const faltanCampos = (claves) => claves.filter((k) => titulos[k] && vacio(cfg[k])).map((k) => titulos[k]);
   const dominiosBuzones = [...new Set(buzones.map((b) => b.email.split('@')[1]))];
@@ -1842,11 +1759,6 @@ async function datosDelAlta(c, user, clientId) {
   const d = sdr.dripify;
   out.linkedin = d?.api_key && d?.ultimo_ok_at && !d?.ultimo_error ? { hecho: true }
     : { hecho: false, falta: !d?.api_key ? 'Sin la API key de Dripify.' : d.ultimo_error ? `Error: ${d.ultimo_error}` : 'Falta probar la conexión.' };
-  out.whatsapp = sdr.whatsapp?.activo ? { hecho: true } : { hecho: false, falta: 'WhatsApp no está activado.' };
-  out.crm = crm.conectada(crmCx) && crmCx.estado === 'activa' ? { hecho: true }
-    : { hecho: false, falta: crm.conectada(crmCx) ? `La conexión está ${crmCx.estado}.`
-      : crmCx?.proveedor === 'sheets' && crmCx.planilla_id ? 'Falta verificar la planilla: la pestaña con el código que muestra el panel.'
-        : 'Ni HubSpot ni una planilla de Google Sheets están conectados.' };
   out.token = Number(tokens) ? { hecho: true }
     : { hecho: false, falta: 'Los bots no están conectados: en Grok, «Conectar» en el conector SDRBOT con tu usuario de Biguá, eligiendo este cliente (o un token vigente con el permiso sdr).' };
   // La cuenta de Grok y sus routines no se ven desde acá: se comprueban con lo que los bots hacen en
@@ -1983,8 +1895,6 @@ export const ALTA_DESDE_CLAUDE = {
   buzones: { como: 'fuera', motivo: 'La contraseña de cada buzón es un secreto: se carga en el panel (Canales → Correo, de a uno o con «Importar archivo»), nunca por el chat.' },
   dominios: { como: 'fuera', motivo: 'Se verifican después de cargar los buzones; dominios_ver dice qué publicar en el DNS.' },
   linkedin: { como: 'fuera', motivo: 'La API key de Dripify es un secreto: se carga en Administración → LinkedIn.' },
-  whatsapp: { como: 'datos', con: 'whatsapp' },
-  crm: { como: 'fuera', motivo: 'El token de HubSpot es un secreto, y la planilla se verifica en el panel: Canales → CRM.' },
   asci: { como: 'marcar' },
   token: { como: 'fuera', motivo: 'Se hace en Grok: «Conectar» en el conector SDRBOT, entrando con un usuario de Biguá y eligiendo ' +
     'el cliente (o con un token mgw_, que se ve una sola vez).' },
@@ -2043,7 +1953,6 @@ export function esquemaFichaAlta() {
     no_contactar: { type: 'array', maxItems: 500, items: objeto({ valor: { type: 'string', maxLength: 300 }, motivo: { type: 'string', maxLength: 200 } }, ['valor']),
       description: 'Dominios, mails o empresas por nombre a los que no se les escribe nunca.' },
     campana: campana,
-    whatsapp: objeto(WHATSAPP_PROPS, [], { description: 'Las reglas del turno de WhatsApp (Administración → WhatsApp): número, horario, días, pausas y topes.' }),
     pasos: objeto(Object.fromEntries(PASOS_ALTA.map((p) => [p.clave, PASO_MARCA])), [],
       { description: 'Para marcar un paso: listo (sólo los que se hacen a mano), no_aplica, o esperando una definición (con qué falta y quién lo define).' }),
     campos_pendientes: objeto(Object.fromEntries(CAMPOS_EMPRESA.map((c) => [c.clave, objeto({ que: { type: 'string', maxLength: 500 }, quien: { type: 'string', maxLength: 120 } }, ['que'])])), [],
@@ -2067,7 +1976,7 @@ async function planDelAlta(user, f) {
   const errores = [];
   const prueba = (que, fn) => { try { return fn(); } catch (e) { errores.push(`${que}: ${e.message}`); return undefined; } };
   const id = f.cliente.id;
-  const { existe, cfg, nombre, usuarios, campanasExistentes, wa } = await asOwner(async (c) => {
+  const { existe, cfg, nombre, usuarios, campanasExistentes } = await asOwner(async (c) => {
     const cl = (await c.query(`select name from mailgw.client where id = $1`, [id])).rows[0];
     return {
       existe: Boolean(cl), nombre: cl?.name,
@@ -2075,7 +1984,6 @@ async function planDelAlta(user, f) {
       usuarios: (await c.query(`select email, client_id from mailgw.admin_user where email = any($1::text[])`,
         [(f.usuarios ?? []).map((u) => String(u.email).trim().toLowerCase())])).rows,
       campanasExistentes: (await c.query(`select nombre from sdr.campana where client_id = $1`, [id])).rows.map((r) => r.nombre),
-      wa: await whatsapp.ver(c, id),
     };
   });
   if (!existe) plan.push({ paso: 'cliente', que: `Crear el cliente ${id} («${f.cliente.nombre}»).` });
@@ -2122,13 +2030,6 @@ async function planDelAlta(user, f) {
       if (ok) plan.push({ paso: 'campana', que: `Crear la campaña «${cols.nombre}» (${TIPOS[cols.tipo ?? 'prospeccion'].titulo}) en borrador.` });
     }
   }
-  if (f.whatsapp && Object.keys(f.whatsapp).length) {
-    const ok = prueba('WhatsApp', () => { controlarWhatsapp(V.whatsapp(f.whatsapp), wa); return true; });
-    if (ok) {
-      const w = f.whatsapp;
-      plan.push({ paso: 'whatsapp', que: `WhatsApp: ${Object.keys(w).join(', ')}${w.activo === true ? ' (queda activo)' : w.activo === false ? ' (queda apagado)' : ''}.` });
-    }
-  }
   for (const [clave, m] of Object.entries(f.pasos ?? {})) {
     const p = PASOS_ALTA.find((x) => x.clave === clave);
     if (m.estado === 'listo' && !p.manual) { errores.push(`Paso «${p.titulo}»: queda listo solo, cuando los datos están completos; no se marca a mano.`); continue; }
@@ -2171,10 +2072,6 @@ export const altaCargar = async ({ user, body }) => {
       const { ajustes: aj = {}, ...cols } = f.campana;
       await campanaCrear({ user, params, body: { tipo: 'prospeccion', ...cols, ajustes: aj, nota: 'Creada desde Claude (alta)' } });
       hecho.push('campana');
-    }
-    if (f.whatsapp && Object.keys(f.whatsapp).length) {
-      await whatsappGuardar({ user, params, body: f.whatsapp });
-      hecho.push('whatsapp');
     }
     for (const [clave, m] of Object.entries(f.pasos ?? {})) {
       await asistentePasoGuardar({ user, params: { client: id, ambito: 'alta', paso: clave }, body: m });

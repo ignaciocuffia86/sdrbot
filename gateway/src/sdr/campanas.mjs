@@ -83,7 +83,7 @@ async function buzonesDelCliente(c, clientId) {
 export async function numeros(clientId) {
   const { rows } = await asRole('mailgw_app', clientId, (c) => c.query(
     `select campana_id, count(*)::int as prospectos,
-            count(*) filter (where estado in ('respondio', 'positivo', 'en_crm'))::int as respondieron
+            count(*) filter (where estado in ('respondio', 'positivo'))::int as respondieron
        from sdr.prospecto where client_id = $1 group by campana_id`, [clientId]));
   return Object.fromEntries(rows.map((r) => [r.campana_id, r]));
 }

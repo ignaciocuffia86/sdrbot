@@ -51,7 +51,7 @@ const principal = async (clientId) =>
 test('el alta de la configuración crea la «principal» con los ajustes de hoy', async () => {
   const ajustes = {
     nombre_comercial: 'A SA', oferta: 'QA tercerizado', icp: 'Software B2B', roles_objetivo: ['CTO'],
-    senal_avisos: 'avisos de QA', dias_aviso: 14, llamado_accion: 'Una charla', positivos: ['pide reunión'],
+    llamado_accion: 'Una charla', positivos: ['pide reunión'],
     acepta_mails_extrapolados: true, cuentas_por_dia: 12, excluir: ['consultoras'], tono: 'directo',
   };
   await owner.query(`insert into sdr.cliente_config (client_id, ajustes, calibracion_mails) values ('cmp-a', $1, 7)`, [ajustes]);
@@ -64,8 +64,8 @@ test('el alta de la configuración crea la «principal» con los ajustes de hoy'
   assert.equal(p.calibracion_mails, 7);
   assert.equal(Number(p.dripify_campana_id), 777);
   assert.deepEqual(p.ajustes, {
-    propuesta: 'QA tercerizado', icp: 'Software B2B', roles_objetivo: ['CTO'], senal_avisos: 'avisos de QA',
-    dias_aviso: 14, llamado_accion: 'Una charla', positivos: ['pide reunión'], acepta_mails_extrapolados: true,
+    propuesta: 'QA tercerizado', icp: 'Software B2B', roles_objetivo: ['CTO'],
+    llamado_accion: 'Una charla', positivos: ['pide reunión'], acepta_mails_extrapolados: true,
   });
 
   const bz = await owner.query(`select account_id from sdr.campana_buzon where campana_id = $1 order by account_id`, [p.id]);
@@ -93,9 +93,9 @@ test('lo que el código de hoy guarda sin campaña queda en la «principal»', a
   assert.equal(pr.rows[0].campana_id, pa.id);
   const ev = await app('cmp-a', `insert into sdr.evento (client_id, prospecto_id, tipo) values ('cmp-a', $1, 'nota') returning campana_id`, [pr.rows[0].id]);
   assert.equal(ev.rows[0].campana_id, pa.id);
-  const ap = await app('cmp-a', `insert into sdr.aprobacion (client_id, tipo, pedida_por, contenido) values ('cmp-a', 'calibracion_mail', 'prospector', '{}') returning campana_id`);
+  const ap = await app('cmp-a', `insert into sdr.aprobacion (client_id, tipo, pedida_por, contenido) values ('cmp-a', 'calibracion_mail', 'redactor', '{}') returning campana_id`);
   assert.equal(ap.rows[0].campana_id, pa.id);
-  const pe = await app('cmp-a', `insert into sdr.pedido (client_id, de_bot, para_bot, que) values ('cmp-a', 'orquestador', 'prospector', '3 cuentas') returning campana_id`);
+  const pe = await app('cmp-a', `insert into sdr.pedido (client_id, de_bot, para_bot, que) values ('cmp-a', 'orquestador', 'senales', '3 cuentas') returning campana_id`);
   assert.equal(pe.rows[0].campana_id, pa.id);
   const dc = await app('cmp-a', `insert into sdr.dripify_carga (client_id, clave, dripify_campana_id, prospectos) values ('cmp-a', 'carga-1', 777, '{}') returning campana_id`);
   assert.equal(dc.rows[0].campana_id, pa.id);
@@ -137,7 +137,7 @@ test('cada cliente ve sólo sus campañas; la aplicación no las escribe', async
 });
 
 test('el panel crea campañas de su cliente y no de otro', async () => {
-  const r = await portal('cmp-a', `insert into sdr.campana (client_id, clave, nombre, tipo) values ('cmp-a', 'webinar-2026-11', 'Webinar', 'evento') returning *`);
+  const r = await portal('cmp-a', `insert into sdr.campana (client_id, clave, nombre, tipo) values ('cmp-a', 'webinar-2026-11', 'Webinar', 'lista') returning *`);
   assert.equal(r.rows[0].estado, 'borrador');
   assert.equal(r.rows[0].calibracion_mails, 5);
   await portal('cmp-a', `insert into sdr.campana_buzon (client_id, campana_id, account_id) values ('cmp-a', $1, $2)`, [r.rows[0].id, buzon.a1]);
@@ -145,6 +145,11 @@ test('el panel crea campañas de su cliente y no de otro', async () => {
     portal('cmp-a', `insert into sdr.campana (client_id, clave, nombre) values ('cmp-b', 'ajena', 'Ajena')`), /row-level security/);
   const vistas = await portal('cmp-b', `select clave from sdr.campana where client_id like 'cmp-%'`);
   assert.deepEqual(vistas.rows.map((x) => x.clave), ['principal']);
+  // Los tipos son dos: «prospeccion» y «lista». Los de antes no entran ni por el panel ni como dueño.
+  for (const tipo of ['evento', 'reactivacion']) {
+    await assert.rejects(portal('cmp-a', `insert into sdr.campana (client_id, clave, nombre, tipo) values ('cmp-a', $1, 'Vieja', $1)`, [tipo]), /campana_tipo_check/);
+    await assert.rejects(owner.query(`update sdr.campana set tipo = $1 where client_id = 'cmp-a' and clave = 'principal'`, [tipo]), /campana_tipo_check/);
+  }
 });
 
 test('una campaña terminada lleva su fecha, y el fin no va antes del inicio', async () => {

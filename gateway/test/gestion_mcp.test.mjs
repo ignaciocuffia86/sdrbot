@@ -31,7 +31,7 @@ before(async () => {
       imap_host: 'imap.test', imap_port: 993, imap_security: 'tls', smtp_host: 'smtp.test', smtp_port: 465, smtp_security: 'tls',
       timezone: 'America/Argentina/Buenos_Aires', daily_send_cap: 40, append_sent: false,
     });
-    await sdr.setConfig(id, { bots_activos: ['orquestador', 'prospector'], modo, tope_cuentas_dia: 20 });
+    await sdr.setConfig(id, { bots_activos: ['orquestador', 'senales', 'redactor', 'linkedin', 'correo'], modo, tope_cuentas_dia: 20 });
   }
 });
 
@@ -77,6 +77,7 @@ test('Empresa: volver a una versión, con vista previa', async () => {
 test('campañas: crear con vista previa, por mail de buzón, y no crea nada hasta confirmar', async () => {
   const datos = { cliente: C, nombre: 'Bancos', cuentas_por_dia: 5, buzones: [`hola@${C}.test`],
     ajustes: { propuesta: 'Testing para bancos.', icp: 'Bancos medianos.', roles_objetivo: ['CTO'],
+      origen_cuentas: 'apify', origen_detalle: 'actor: empleos; búsqueda: QA en bancos',
       responsable_positivos: 'Ana Pérez', responsable_email: 'ana@gest.test', idioma: 'español' } };
   // En modo operado el volumen y los buzones los elige Biguá, como en el panel.
   await assert.rejects(tool(cli, 'campana_crear', { ...datos, cliente: undefined }), (e) => e.code === 'forbidden');
@@ -86,6 +87,14 @@ test('campañas: crear con vista previa, por mail de buzón, y no crea nada hast
   assert.equal(previa.campana.id, undefined, 'la vista previa no tiene id: la campaña no llega a existir');
   assert.deepEqual(previa.cambios.find((x) => x.campo === 'buzones').despues, [`hola@${C}.test`]);
   assert.deepEqual(previa.faltantes, []);
+  // Sin de dónde salen las cuentas, o con un origen que no trae ningún bot del cliente, lo dice.
+  const sinFuente = await tool(op, 'campana_crear', { ...datos, ajustes: { ...datos.ajustes, origen_cuentas: undefined, origen_detalle: undefined } });
+  assert.deepEqual(sinFuente.faltantes.map((f) => f.clave ?? f), ['origen_cuentas', 'origen_detalle'], JSON.stringify(sinFuente.faltantes));
+  const sinBot = await tool(op, 'campana_crear', { ...datos, ajustes: { ...datos.ajustes, origen_cuentas: 'hubspot' } });
+  assert.match(JSON.stringify(sinBot.faltantes), /guardian_crm/);
+  // Los tipos y los orígenes de antes no existen.
+  await assert.rejects(tool(op, 'campana_crear', { ...datos, tipo: 'evento' }), (e) => e.code === 'invalid_request');
+  await assert.rejects(tool(op, 'campana_crear', { ...datos, ajustes: { ...datos.ajustes, origen_cuentas: 'avisos_asci' } }), (e) => e.code === 'invalid_request');
   assert.equal(await cuenta(`select count(*)::int as n from sdr.campana where client_id = $1 and nombre = 'Bancos'`, [C]), 0);
   await assert.rejects(tool(op, 'campana_crear', { ...datos, buzones: ['ajeno@otro.test'] }), (e) => e.code === 'invalid_request');
 
@@ -120,12 +129,19 @@ test('campañas: activar sólo en autogestionado, con lo que falta a la vista y 
   assert.equal(falta.se_puede, false);
   assert.ok(falta.faltantes.some((m) => /buzón/.test(m)) && falta.faltantes.some((m) => /cargos/.test(m)), falta.faltantes.join(' | '));
   assert.ok(falta.faltantes.some((m) => /quién toma a los interesados/.test(m)), falta.faltantes.join(' | '));
+  assert.ok(falta.faltantes.some((m) => /de dónde salen las cuentas/.test(m)), falta.faltantes.join(' | '));
   // Con confirmar tampoco: lo que falta frena antes.
   assert.equal((await tool(auto, 'campana_estado', { campana: 'retail', estado: 'activa', confirmar: true })).se_puede, false);
   assert.equal((await q(`select estado from sdr.campana where client_id = $1 and clave = 'retail'`, [AUTO])).rows[0].estado, 'borrador');
 
   await tool(auto, 'campana_editar', { campana: 'retail', cambios: { buzones: [`hola@${AUTO}.test`], ajustes: { icp: 'Retail.', roles_objetivo: ['CMO'],
     responsable_positivos: 'Bruno Díaz', responsable_email: 'bruno@auto.test', idioma: 'español' } }, confirmar: true });
+  // De dónde salen las cuentas lo carga Biguá, también en autogestionado: sin eso el cliente no la activa.
+  await assert.rejects(tool(auto, 'campana_editar', { campana: 'retail', cambios: { ajustes: { origen_cuentas: 'apify' } }, confirmar: true }), (e) => e.code === 'forbidden');
+  const sinFuente = await tool(auto, 'campana_estado', { campana: 'retail', estado: 'activa' });
+  assert.equal(sinFuente.se_puede, false);
+  assert.ok(sinFuente.faltantes.every((m) => /cuentas/.test(m)) && sinFuente.faltantes.length === 2, sinFuente.faltantes.join(' | '));
+  await tool(op, 'campana_editar', { cliente: AUTO, campana: 'retail', cambios: { ajustes: { origen_cuentas: 'apify', origen_detalle: 'actor: empleos; búsqueda: retail' } }, confirmar: true });
   const previa = await tool(auto, 'campana_estado', { campana: 'retail', estado: 'activa' });
   assert.equal(previa.vista_previa, true);
   assert.equal(previa.se_puede, true);
@@ -242,7 +258,7 @@ test('lista de cuentas pegada: vista previa con huella, carga, y deshacer con vi
     (e) => e.code === 'invalid_request' && /panel/.test(e.message));
 });
 
-// ---------------------------------------------------------------- buzones, dominios y WhatsApp
+// ---------------------------------------------------------------- buzones y dominios
 
 test('buzones: pausar y reactivar con vista previa; probar no muestra la contraseña', async () => {
   const previa = await tool(cli, 'buzon_estado', { buzon: `hola@${C}.test`, estado: 'paused' });
@@ -263,25 +279,3 @@ test('dominios: los selectores DKIM con vista previa; verificar sólo los domini
   await assert.rejects(tool(cli, 'dominio_verificar', { dominio: 'ajeno.test' }), (e) => e.code === 'not_found');
 });
 
-test('WhatsApp: sólo Biguá, con vista previa de antes y después y las mismas validaciones', async () => {
-  assert.ok(!toolsPara(cli).some((t) => t.name === 'whatsapp_configurar'));
-  const previa = await tool(op, 'whatsapp_configurar', { cliente: C, activo: true, numero: '+54 9 11 5555 0000', hora_desde: 9, hora_hasta: 18 });
-  assert.equal(previa.vista_previa, true);
-  assert.deepEqual(previa.cambios.map((x) => x.campo).sort(), ['activo', 'hora_desde', 'hora_hasta', 'numero']);
-  assert.equal(await cuenta(`select count(*)::int as n from sdr.whatsapp_config where client_id = $1`, [C]), 0);
-  await assert.rejects(tool(op, 'whatsapp_configurar', { cliente: C, hora_desde: 20, hora_hasta: 10 }), (e) => e.code === 'invalid_request');
-  const r = await tool(op, 'whatsapp_configurar', { cliente: C, activo: true, numero: '+54 9 11 5555 0000', hora_desde: 9, hora_hasta: 18, confirmar: true });
-  assert.equal(r.whatsapp.hora_desde, 9);
-  assert.equal((await tool(op, 'whatsapp_configurar', { cliente: C, hora_desde: 9 })).cambios.length, 0);
-});
-
-test('alta_cargar: WhatsApp llega con la ficha', async () => {
-  const ficha = { cliente: { id: 'gest-wa', nombre: 'Gest WA' }, whatsapp: { activo: true, numero: '+5491155550001', dias: [1, 2, 3, 4, 5] } };
-  const previa = await tool(op, 'alta_cargar', { ficha });
-  assert.ok(previa.plan.some((p) => p.paso === 'whatsapp' && /queda activo/.test(p.que)), JSON.stringify(previa.plan));
-  const mala = await tool(op, 'alta_cargar', { ficha: { ...ficha, whatsapp: { pausa_min_seg: 300, pausa_max_seg: 60 } } });
-  assert.ok(mala.errores.some((e) => /WhatsApp/.test(e)));
-  const r = await tool(op, 'alta_cargar', { ficha, confirmar: true });
-  assert.ok(r.hecho.includes('whatsapp'));
-  assert.equal(r.alta.pasos.find((p) => p.clave === 'whatsapp').estado, 'listo');
-});

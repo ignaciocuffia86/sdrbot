@@ -2,20 +2,18 @@
 // izquierda, cada canal o proceso con su modo (supervisado: hace falta el OK del operador; autónomo:
 // sale solo); a la derecha, lo que pasó hoy, en orden, con su estado (ejecutado, esperando OK o
 // error). Sólo lee; el modo se cambia donde siempre (calibración en Administración, aprobación del
-// primer WhatsApp en Canales).
+// calibración de cada campaña).
 
 import { asRole } from '../store.mjs';
-import * as whatsapp from './whatsapp.mjs';
+import { esProductor, quienAtiende } from './bots.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 const MAX = 300;
 
 const quien = (r) => (r.prospecto ? `${r.prospecto}${r.cuenta ? ` (${r.cuenta})` : ''}` : r.cuenta ?? 'sin nombre');
-const CANAL_RESPUESTA = { mail: 'correo', linkedin: 'linkedin', whatsapp: 'whatsapp' };
-const CANAL_APROBACION = { calibracion_mail: 'correo', respuesta_positivo: 'respuestas', whatsapp_primero: 'whatsapp',
-  crm_mapeo: 'crm', crm_cambio: 'crm' };
-const QUE_APROBACION = { calibracion_mail: 'primer contacto', respuesta_positivo: 'respuesta a un interesado',
-  whatsapp_primero: 'primer WhatsApp', crm_mapeo: 'mapeo del CRM', crm_cambio: 'cambio en el CRM', otro: 'consulta' };
+const CANAL_RESPUESTA = { mail: 'correo', linkedin: 'linkedin' };
+const CANAL_APROBACION = { calibracion_mail: 'correo', respuesta_positivo: 'respuestas' };
+const QUE_APROBACION = { calibracion_mail: 'primer contacto', respuesta_positivo: 'respuesta a un interesado', otro: 'consulta' };
 
 // Una fila de sdr.evento (con el nombre del prospecto y de la cuenta) → una línea del monitor.
 // pendientes: ids de aprobaciones que siguen esperando.
@@ -35,10 +33,8 @@ export function linea(r, pendientes = new Set()) {
     case 'linkedin.mensaje': return ok('linkedin', `mensaje a ${quien(r)}`);
     case 'linkedin.pausado': return ok('linkedin', `${quien(r)} frenado en Dripify${d.motivo ? ` · ${d.motivo}` : ''}`);
     case 'linkedin.bloqueado': return mal('linkedin', `LinkedIn bloqueó a ${quien(r)}`);
-    case 'whatsapp.enviado': return ok('whatsapp', `WhatsApp a ${quien(r)}`);
     case 'respuesta': return ok(CANAL_RESPUESTA[r.canal] ?? 'respuestas', `respondió ${quien(r)}`);
     case 'positivo': return ok('respuestas', `interesado: ${quien(r)}`);
-    case 'crm.cargado': return ok('crm', `${quien(r)} cargado en el CRM`);
     case 'baja': return ok('respuestas', `pidió la baja: ${quien(r)}`);
     case 'derivado': return ok('respuestas', `${quien(r)} derivado a ${[].concat(d.a ?? []).join(', ') || 'el cliente'}`);
     case 'aprobacion.pedida': {
@@ -59,27 +55,24 @@ export function linea(r, pendientes = new Set()) {
 }
 
 // Los procesos de la izquierda, con su modo.
-export function canales({ cfg, calibracion, buzones, dripify, wa }) {
+export function canales({ cfg, calibracion, buzones, dripify }) {
   const bots = cfg?.bots_activos ?? [];
   const calibrando = calibracion.total > calibracion.usados;
   const modoEnvio = calibrando ? 'supervisado' : 'autonomo';
   const calTexto = calibrando ? `calibración ${calibracion.usados} de ${calibracion.total}` : 'calibración terminada';
   const activos = buzones.filter((b) => b.status === 'active').length;
+  // Quién atiende las respuestas: el bot de cada canal.
+  const atiende = [...new Set(['mail', 'linkedin'].map((canal) => quienAtiende(bots, canal)).filter(Boolean))];
   const out = [
-    { clave: 'prospeccion', titulo: 'Prospección', ruta: 'ASCI → registro', modo: bots.includes('prospector') ? 'autonomo' : 'apagado',
-      detalle: cfg?.ajustes?.cuentas_por_dia ? `${cfg.ajustes.cuentas_por_dia} cuentas nuevas por día` : 'cuentas nuevas con aviso reciente' },
+    { clave: 'prospeccion', titulo: 'Prospección', ruta: 'Apify, HubSpot o lista → registro', modo: bots.some(esProductor) ? 'autonomo' : 'apagado',
+      detalle: 'cuentas nuevas con su señal, según las cuentas por día de cada campaña' },
     { clave: 'correo', titulo: 'Correo', ruta: 'buzones → prospectos', modo: activos ? modoEnvio : 'apagado',
       detalle: activos ? `${activos} ${activos === 1 ? 'buzón' : 'buzones'} · ${calTexto}` : 'sin buzones activos' },
     { clave: 'linkedin', titulo: 'LinkedIn', ruta: 'Dripify → prospectos',
       modo: dripify?.cargado && dripify.activo ? modoEnvio : 'apagado',
       detalle: !dripify?.cargado ? 'sin cargar' : dripify.ultimo_error ? `con error: ${dripify.ultimo_error}` : calTexto },
-    { clave: 'whatsapp', titulo: 'WhatsApp', ruta: 'WhatsApp Web · seguimiento',
-      modo: !wa?.activo || !bots.includes('whatsapp') ? 'apagado' : wa.aprobar_primero ? 'supervisado' : 'autonomo',
-      pausado: Boolean(wa?.pausado),
-      detalle: !wa?.activo ? 'no activado' : wa.pausado ? `en pausa: ${wa.pausa_motivo ?? 'bloqueo'}`
-        : `${wa.hoy.enviados} de ${wa.hoy.tope_dia} hoy · ${wa.aprobar_primero ? 'primer mensaje con OK' : 'sin OK previo'}` },
-    { clave: 'respuestas', titulo: 'Respuesta a interesados', ruta: 'seguimiento → canal del prospecto',
-      modo: bots.includes('seguimiento') ? 'supervisado' : 'apagado', detalle: 'siempre con el OK del operador' },
+    { clave: 'respuestas', titulo: 'Respuesta a interesados', ruta: `${atiende.join(' y ') || 'sin bot de canal'} → canal del prospecto`,
+      modo: atiende.length ? 'supervisado' : 'apagado', detalle: 'siempre con el OK del operador' },
   ];
   return out;
 }
@@ -115,5 +108,5 @@ export async function leer(clientId, { cfg, buzones }) {
       dripify,
       buzones,
     };
-  }).then(async (r) => ({ ...r, wa: await whatsapp.estado(clientId) }));
+  });
 }

@@ -4,7 +4,7 @@
 // y un operador de Biguá ve todos. El MCP de los bots (/mcp, src/mcp.mjs) no cambia.
 //
 // M1: lectura. M2: decidir aprobaciones (aprobacion_decidir). M3: gestionar (campañas, Empresa, No
-// contactar, listas, buzones, dominios, WhatsApp). M4: el alta desde Claude (alta_cargar).
+// contactar, listas, buzones, dominios). M4: el alta desde Claude (alta_cargar).
 //
 // Todo lo que cambia algo tiene vista previa: sin confirmar corre la misma operación del panel y la
 // deshace (servicio.mjs, simulable), así que la vista previa valida lo mismo que el cambio de verdad.
@@ -166,9 +166,20 @@ const TOOLS = [
   {
     name: 'resumen',
     description: 'Cómo va el SDR de un cliente: la semana (mails, LinkedIn, respuestas, positivos) en total y por campaña, '
-      + 'la calibración, las aprobaciones pendientes, el correo y LinkedIn sin atender, buzones, dominios, Dripify y WhatsApp.',
+      + 'la calibración, las aprobaciones pendientes, el correo y LinkedIn sin atender, buzones, dominios y Dripify.',
     inputSchema: obj({ cliente: CLIENTE }),
     run: async (user, a) => S.resumenVer(await ctxDe(user, a)),
+  },
+  {
+    name: 'metricas_ver',
+    description: 'Los números del SDR de un cliente abiertos por campaña, carnada, canal, perfil de LinkedIn y buzón: cargados en LinkedIn, '
+      + 'invitaciones, aceptaciones, mensajes, correos, respuestas (y qué fueron, por clasificación), positivos y derivados. Sin fechas, los '
+      + 'últimos 30 días. Los positivos se cuentan por su evento, no por la llegada de una respuesta; las reuniones no están (las registra el cliente).',
+    inputSchema: obj({ cliente: CLIENTE, desde: texto(10, 'AAAA-MM-DD.'), hasta: texto(10, 'AAAA-MM-DD.'), campana: texto(41, 'La clave de una campaña, para ver sólo ésa.') }),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      return S.metricasVer({ ...ctx, body: { ...(a.desde ? { desde: a.desde } : {}), ...(a.hasta ? { hasta: a.hasta } : {}), ...(a.campana ? { campana: a.campana } : {}) } });
+    },
   },
   {
     name: 'actividad',
@@ -230,7 +241,7 @@ const TOOLS = [
       const { cliente: _c, id, ...body } = a;
       const ctx = await ctxDe(user, a);
       const r = await S.aprobacionDecidir({ ...ctx, params: { ...ctx.params, id }, body, via: 'mcp_panel' });
-      return r.simulada ? r : { decidida: r.aprobacion.estado, aviso: r.aviso, ...(r.crm ? { crm: r.crm } : {}) };
+      return r.simulada ? r : { decidida: r.aprobacion.estado, aviso: r.aviso };
     },
   },
   {
@@ -265,11 +276,12 @@ const TOOLS = [
   {
     name: 'no_contactar_listar',
     description: 'La lista de no contactar del cliente: dominios, mails y empresas por nombre a los que el SDR no les escribe nunca, '
-      + 'con el motivo, quién y cuándo, y los totales.',
+      + 'con el motivo, quién y cuándo, de dónde viene cada entrada (origenes: manual, archivo, hubspot, baja) y los totales. '
+      + '«sincronizacion» dice cuándo fue la última desde el CRM, si está atrasada (más de 48 horas) y si quedó sospechosa.',
     inputSchema: obj({ cliente: CLIENTE }),
     run: async (user, a) => {
-      const { totales, no_contactar } = await S.noContactarListar(await ctxDe(user, a));
-      return { totales, ...externo({ no_contactar }) };
+      const { totales, no_contactar, sincronizacion } = await S.noContactarListar(await ctxDe(user, a));
+      return { totales, sincronizacion, ...externo({ no_contactar }) };
     },
   },
   {
@@ -294,13 +306,27 @@ const TOOLS = [
   },
   {
     name: 'no_contactar_quitar', escribe: true,
-    description: 'Saca valores de la lista de no contactar (el SDR vuelve a poder escribirles). Primero sin confirmar: dice cuáles estaban '
+    description: 'Saca valores de la lista de no contactar (el SDR vuelve a poder escribirles). Sale lo cargado a mano o por archivo; lo que '
+      + 'además viene del CRM o de una baja sigue en la lista por ese origen (siguen_por_otro_origen). Primero sin confirmar: dice cuáles estaban '
       + 'y salen y cuáles no estaban; con el OK de la persona, repetí con confirmar: true.',
     inputSchema: obj({ cliente: CLIENTE, valores: { type: 'array', minItems: 1, maxItems: MAX_FILAS_CHAT, items: texto(300) }, confirmar: CONFIRMAR }, ['valores']),
     run: async (user, a) => {
       const ctx = await ctxDe(user, a);
       const r = await S.noContactarQuitar({ ...ctx, body: { valores: a.valores ?? [] }, simular: !a.confirmar });
-      return r.vista_previa ? r : { quitados: r.quitados, totales: r.totales };
+      return r.vista_previa ? r : { quitados: r.quitados, siguen_por_otro_origen: r.siguen_por_otro_origen, totales: r.totales };
+    },
+  },
+  {
+    name: 'no_contactar_sincronizacion_aceptar', soloBigua: true, escribe: true,
+    description: 'Acepta las bajas de una sincronización de «No contactar» desde el CRM que quedó sospechosa: habría quitado de una vez más de '
+      + 'un tercio de lo que venía del CRM, así que el gateway no quitó nada (no_contactar_listar, «sincronizacion»). Primero sin confirmar: dice '
+      + 'qué entradas saldrían y cuántas siguen por otro origen, sin cambiar nada; si el cambio es real (no una lectura incompleta del CRM) y con '
+      + 'el OK de la persona, repetí con confirmar: true.',
+    inputSchema: obj({ cliente: CLIENTE, origen: { enum: ['hubspot'], default: 'hubspot' }, confirmar: CONFIRMAR }),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      const r = await S.noContactarSyncAceptar({ ...ctx, body: { origen: a.origen ?? 'hubspot' }, simular: !a.confirmar });
+      return r.vista_previa ? { ...r, ...externo({ quitaria: r.quitaria }) } : { origen: r.origen, quitadas: r.quitadas, siguen_por_otro_origen: r.siguen_por_otro_origen, totales: r.totales };
     },
   },
   {
@@ -336,6 +362,16 @@ const TOOLS = [
     run: async (user, a) => {
       const ctx = await ctxDe(user, a);
       return S.campanaListaVer(conCampana(ctx, await campanaIdDe(ctx, a.campana)));
+    },
+  },
+  {
+    name: 'campana_mensajes_ver',
+    description: 'Los mensajes guardados de una campaña en un cliente con un bot por canal (el redactor escribe; linkedin y correo '
+      + 'envían): cuántos hay para aprobar, listos, enviados y descartados por canal, y los últimos 50 con su texto, su paso y su estado.',
+    inputSchema: obj({ cliente: CLIENTE, campana: ID_CAMPANA }, ['campana']),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      return S.campanaMensajesVer(conCampana(ctx, await campanaIdDe(ctx, a.campana)));
     },
   },
   {
@@ -563,22 +599,6 @@ const TOOLS = [
     },
   },
   {
-    name: 'whatsapp_configurar', soloBigua: true, escribe: true,
-    description: 'Las reglas del turno de WhatsApp de un cliente (docs/22), como en Administración → WhatsApp: si está activo, el número, '
-      + 'el horario y los días, las pausas entre mensajes, los topes y si cada mensaje espera aprobación. Con reanudar: true lo saca de '
-      + 'una pausa automática. Pasá sólo lo que cambia. Primero sin confirmar (antes y después), después con confirmar: true.',
-    get inputSchema() {
-      return obj({ cliente: CLIENTE, ...S.WHATSAPP_PROPS, reanudar: { type: 'boolean', description: 'Sacarlo de una pausa automática.' },
-        confirmar: CONFIRMAR });
-    },
-    run: async (user, a) => {
-      const { cliente: _c, confirmar, ...body } = a;
-      const ctx = await ctxDe(user, a);
-      const r = await S.whatsappGuardar({ ...ctx, body, simular: !confirmar });
-      return r.vista_previa ? r : { whatsapp: r.sdr.whatsapp };
-    },
-  },
-  {
     name: 'dominios_ver',
     description: 'Los dominios de los buzones con el último chequeo de SPF, DKIM, DMARC y MX, y qué hay que publicar si falta algo.',
     inputSchema: obj({ cliente: CLIENTE }),
@@ -613,12 +633,6 @@ export const SIN_MCP = {
   dripifyGuardar: `La conexión con Dripify ${SECRETO} (la API key): Administración → LinkedIn.`,
   dripifyProbar: 'Se prueba en Administración → LinkedIn, junto con la API key.',
   dripifyWebhook: 'El webhook de Dripify se genera en Administración → LinkedIn y se pega en Dripify.',
-  crmGuardar: `La conexión con el CRM ${SECRETO} (el token de HubSpot) o una verificación de la planilla en el panel: Canales → CRM.`,
-  crmVer: 'Todavía no está en el MCP (docs/24 §9, después de M3): Canales → CRM.',
-  crmProbar: 'Todavía no está en el MCP (docs/24 §9, después de M3): Canales → CRM.',
-  crmVistaPrevia: 'Todavía no está en el MCP (docs/24 §9, después de M3): Canales → CRM.',
-  crmCargar: 'Todavía no está en el MCP (docs/24 §9, después de M3): Canales → CRM. Aprobar un positivo ya lo encola.',
-  crmReintentar: 'Todavía no está en el MCP (docs/24 §9, después de M3): Canales → CRM.',
   noContactarCargaPrevia: 'Un archivo se sube en el panel; desde Claude, no_contactar_agregar suma hasta 500 valores con vista previa.',
   noContactarCargaAplicar: 'Un archivo se sube en el panel; desde Claude, no_contactar_agregar suma hasta 500 valores con vista previa.',
   cargaInforme: 'Es un CSV para bajar: se baja del panel (Cargas). cargas_listar da el resumen de cada carga.',
