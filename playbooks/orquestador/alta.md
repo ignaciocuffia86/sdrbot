@@ -66,7 +66,10 @@ No lo hagas vos ni lo cambies: estos son los pasos y los textos que valen.
 2. **Tus notificaciones:** en tu chat, clic en tu nombre en el encabezado → engranaje →
    Notificaciones, prendidas. Es por donde le llegan las aprobaciones.
 3. **Privacy Mode** prendido en la configuración de la cuenta.
-4. **Los despertadores** de las routines con disparo `webhook` o `horario_y_webhook` (tu «SDR ·
+4. **El grupo «SDR · bots»** (si el cliente trabaja con bots de tarea única): un grupo en Grok con
+   todos los bots activos, con ese nombre. Por ahí se despiertan cuando se pasan trabajo, y vos
+   despertás al que se quedó quieto.
+5. **Los despertadores** de las routines con disparo `webhook` o `horario_y_webhook` (tu «SDR ·
    aprobaciones» y «SDR · respuestas» de `seguimiento`): que abra cada una en la app de Grok,
    copie la **URL** y la **clave** del webhook y las pegue en el panel del SDR, en el cliente →
    **Administración → Bots y despertadores**, en el despertador de ese bot. **No escribas la URL ni

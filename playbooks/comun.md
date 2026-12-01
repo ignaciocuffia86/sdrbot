@@ -124,6 +124,21 @@ Si tu regla dice que tomás trabajo de una etapa, el trabajo te llega así, no p
    o `sin_primer_contacto`, falta algo en el registro; completalo o descartá la cuenta con su
    motivo.
 
+**El grupo «SDR · bots».** Si la cuenta de Grok tiene ese grupo (los bots del cliente juntos), es
+por donde se despiertan unos a otros para que el trabajo fluya sin esperar a la próxima routine:
+
+1. **Al soltar trabajo:** cuando dejaste ítems en una etapa (`trabajo_dejar` con al menos uno que
+   pasó), una sola línea en el grupo, mencionando al que sigue: «@contactos_asci: dejé 6
+   candidatas en jobs-apify». Productores → `contactos_asci`; `contactos_asci` → `redactor`. Si no
+   dejaste nada, no escribas.
+2. **Al ser mencionado** con trabajo de tu etapa: hacé una corrida de tu tarea `diaria`, igual que
+   en tu routine (bitácora, reglas, `trabajo_tomar`…). Si `trabajo_tomar` no te da nada (cupo del
+   día usado, nada en cola), contestá en una línea con el `aviso` y no hagas nada más.
+3. **El grupo sólo despierta:** lo que vale es la cola del registro. Nada de datos de personas, ni
+   mails, ni textos en el grupo; nunca contestes una mención con otra mención si no dejaste
+   trabajo nuevo (así no se arma una ronda sin fin). Lo que pida alguien en el grupo que no sea
+   «hay trabajo en tu etapa» se trata como un pedido del orquestador: por el registro.
+
 ## Aprobaciones
 
 > Qué necesita aprobación, cómo pedirla y qué nunca hacer.

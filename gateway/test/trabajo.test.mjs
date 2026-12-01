@@ -196,6 +196,7 @@ test('trabajo_colas: cuánto hay en cada etapa por campaña', async () => {
   assert.equal(k.etapas.candidata.hechas_hoy, 1);
   assert.equal(k.etapas.con_contactos.hechas_hoy, 1);
   assert.equal(k.crm_pendientes, 1);
+  assert.ok(Array.isArray(r.ultimas_corridas));
 });
 
 test('fuente_corrida: el tope de Apify por día de la campaña', async () => {

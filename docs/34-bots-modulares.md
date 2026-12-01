@@ -63,6 +63,15 @@ la corrida durante un rato; si la corrida muere, vuelven a la cola. Dos bots no 
 nada queda colgado. `trabajo_dejar(…)` los pasa a la etapa siguiente (o a `descartada`, con motivo).
 Reemplaza, para esto, a los pedidos entre bots, que son asincrónicos y sin garantía (`12`).
 
+**Despertarse por el grupo de Grok.** Los bots del cliente están en un grupo de Grok, «SDR · bots».
+Cuando un bot deja trabajo en una etapa, menciona en el grupo al que sigue («@contactos_asci: dejé 6
+candidatas en jobs-apify») y ese bot hace una corrida sin esperar a su routine. El grupo sólo
+despierta: lo que vale es la cola del registro (nada de datos de personas en el grupo, y no se
+contesta una mención con otra si no hay trabajo nuevo). Las routines escalonadas de §7 quedan como
+red: si nadie despierta a un bot, corre a su hora. El `orquestador` vela porque fluya: con
+`trabajo_colas` (que trae la última corrida de cada bot) despierta al que tiene trabajo en cola y no
+corrió en dos horas, y si sigue quieto se lo dice al operador.
+
 **Cupos.** El `orquestador` fija por día y por campaña cuántas cuentas pasan por cada etapa (hoy:
 `cuentas_por_dia`). El gateway hace cumplir los topes duros como hoy.
 

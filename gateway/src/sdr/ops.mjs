@@ -145,7 +145,8 @@ export const SDR_OPS = [
   {
     op: 'trabajo_colas', mcp: 'trabajo_colas', scope: 'sdr',
     description: 'Cuánto trabajo hay en cada etapa por campaña activa: en cola, reservado, hecho hoy y cupo que queda; y las ' +
-      'personas que el CRM todavía no tiene al día. Lo mira el orquestador para ver si una etapa se quedó sin trabajo.',
+      'personas que el CRM todavía no tiene al día; y la última corrida de cada bot. Lo mira el orquestador para ver si una ' +
+      'etapa se quedó sin trabajo o si un bot no está tomando el suyo.',
     schema: obj({ ...META }),
     handler: (ctx) => trabajo.colas(ctx.clientId),
     summary: (r) => ({ campanas: r.campanas.length }),

@@ -61,12 +61,15 @@
    mails nuevos por cuenta más los seguimientos), decíselo al operador: bajar las cuentas por día
    es un cambio de la campaña en el panel.
 3. **Una etapa sin trabajo dos días seguidos** (sin candidatas, o candidatas que no pasan a
-   contactos) es un problema del bot anterior: mirá su última corrida (`registro_resumen` y la
-   bitácora) y decíselo al operador en una línea («la campaña … no tiene candidatas desde ayer:
+   contactos) es un problema del bot anterior: mirá su última corrida (`ultimas_corridas` de `trabajo_colas`) y decíselo al operador en una línea («la campaña … no tiene candidatas desde ayer:
    el scraper_apify llegó al tope de Apify»).
 4. Muchas cuentas **reservadas** en una etapa fuera de la hora de su bot son corridas que se
    cortaron: vuelven solas a la cola; si se repite, avisá.
-5. Una campaña de tipo lista: si su cola de candidatas está vacía, la lista se terminó; decíselo
+5. **Que el trabajo fluya.** Si hay trabajo en cola en una etapa con cupo del día y su bot no corrió
+   en las últimas dos horas (`ultimas_corridas` de `trabajo_colas`), despertalo en el grupo «SDR ·
+   bots»: «@redactor: hay 4 cuentas con contactos en jobs-apify». Una vez por etapa y por corrida
+   tuya. Si en tu próxima corrida sigue igual, decíselo al operador: el bot no responde.
+6. Una campaña de tipo lista: si su cola de candidatas está vacía, la lista se terminó; decíselo
    al operador una vez.
 
 ## Aprobaciones pendientes

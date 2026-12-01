@@ -52,4 +52,5 @@ dos).
 |---|---|
 | «Conectar» en cada conector | Es una autorización: la da una persona |
 | Reglas personalizadas, notificaciones, Privacy Mode | Son pantallas de Grok: los bots no las configuran |
+| Grupo «SDR · bots» (con bots de tarea única) | Lo arma el operador en Grok con todos los bots activos: por ahí se despiertan cuando se pasan trabajo (`34` §3) |
 | Despertadores | La clave del webhook de una routine no la ve el bot (probado con el `orquestador` de Crombie el 01/12/2026): la copia el operador de la app |

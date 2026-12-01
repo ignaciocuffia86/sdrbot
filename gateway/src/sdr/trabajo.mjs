@@ -287,7 +287,11 @@ export async function colas(clientId) {
         `select count(*)::int as n from sdr.prospecto p where p.client_id = $1 and p.campana_id = $2 and ${SQL_CRM}`, [clientId, k.id]);
       out.push({ campana: k.clave, nombre: k.nombre, cuentas_por_dia: k.cuentas_por_dia, etapas, crm_pendientes: crm.n });
     }
-    return { campanas: out };
+    // La última corrida de cada bot: para ver quién se quedó quieto con trabajo en su cola.
+    const { rows: bots } = await c.query(
+      `select distinct on (bot) bot, tarea, inicio, fin, estado from sdr.corrida
+        where client_id = $1 and inicio > now() - interval '7 days' order by bot, inicio desc`, [clientId]);
+    return { campanas: out, ultimas_corridas: bots };
   });
 }
 
