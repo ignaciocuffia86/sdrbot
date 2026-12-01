@@ -1153,7 +1153,8 @@ export async function insertarNoContactar(c, clientId, filas, porEmail, loteId =
     `insert into sdr.no_contactar (client_id, valor, tipo, motivo, nombre, por_email, lote_id, origenes)
      select $1, f.valor, f.tipo, f.motivo, f.nombre, $6, $7, array[$8::text]
        from unnest($2::text[], $3::text[], $4::text[], $5::text[]) as f(valor, tipo, motivo, nombre)
-     on conflict (client_id, valor) do update set origenes = sdr.no_contactar.origenes || $8::text
+     on conflict (client_id, valor) do update set origenes = sdr.no_contactar.origenes || $8::text,
+         lote_id = coalesce(sdr.no_contactar.lote_id, excluded.lote_id)
        where not ($8 = any(sdr.no_contactar.origenes))
      returning valor, tipo, (xmax = 0) as nueva`,
     [clientId, filas.map((f) => f.valor), filas.map((f) => f.tipo), filas.map((f) => f.motivo ?? null),
@@ -1340,6 +1341,8 @@ export const noContactarCargaAplicar = async ({ user, params, body }) => {
       [params.client, nombreArchivo(b.nombre), prep.hoja, prep.mapeo, prep.mapeo_nombres, totales,
         JSON.stringify(carga.informeNoContactar(filas)), user.email]);
     const nuevas = await carga.insertarEnTandas(plan.nuevas, (t) => insertarNoContactar(c, params.client, t, user.email, lote.id));
+    // Las que ya estaban suman el archivo como origen (no cuentan como nuevas ni frenan nada: ya frenaban).
+    await carga.insertarEnTandas(plan.yaEstaban ?? [], (t) => insertarNoContactar(c, params.client, t, user.email, lote.id));
     // Entre la vista previa y acá otra persona pudo cargar la misma fila: el resumen dice lo que entró.
     const resumen = { ...totales, nuevas: nuevas.length, ya_estaban: totales.ya_estaban + (plan.nuevas.length - nuevas.length) };
     await c.query(`update sdr.lote_carga set resumen = $3 where client_id = $1 and id = $2`, [params.client, lote.id, resumen]);
@@ -1511,7 +1514,8 @@ export const cargaDeshacer = async ({ user, params, simular = false }) => {
     // deshecha) vuelve igual que sin vista previa.
     if (simular && !x.r.error) {
       throw new Simulacion({ vista_previa: true, aviso: AVISO_CONFIRMAR,
-        deshace: { cuentas: x.r.cuentas, personas: x.r.personas, filas: x.r.filas, destino: l.destino } });
+        deshace: { cuentas: x.r.cuentas, personas: x.r.personas, filas: x.r.filas, destino: l.destino,
+          ...(x.r.siguen_por_otro_origen ? { siguen_por_otro_origen: x.r.siguen_por_otro_origen } : {}) } });
     }
     return { ...x.r, lote: l ?? null };
   }));

@@ -9,7 +9,7 @@ import * as sdr from '../src/sdr/store.mjs';
 import * as noContactar from '../src/sdr/no_contactar.mjs';
 import { newToken } from '../src/crypto.mjs';
 import { startServer } from '../src/server.mjs';
-import { noContactarAgregar, noContactarQuitar, noContactarListar, noContactarSyncAceptar } from '../src/admin/servicio.mjs';
+import { noContactarAgregar, noContactarQuitar, noContactarListar, noContactarSyncAceptar, noContactarCargaPrevia, noContactarCargaAplicar, cargaDeshacer } from '../src/admin/servicio.mjs';
 import { gw } from './helpers.mjs';
 
 const N = 'ncs-n';
@@ -181,4 +181,39 @@ test('los bots no pueden cambiar la lista por su cuenta: sólo sincronizar, y la
   const antes = (await sql(`select count(*)::int as n from sdr.no_contactar where client_id = $1`, [N])).rows[0].n;
   await comoApp(`select sdr.no_contactar_baja($1, gen_random_uuid())`, [N]);
   assert.equal((await sql(`select count(*)::int as n from sdr.no_contactar where client_id = $1`, [N])).rows[0].n, antes);
+});
+
+// Una lista subida por una persona, cruzada con el CRM (Vercel Security Review, hallazgos 36 y 37).
+const subir = async (csv, nombre) => {
+  const body = { archivo: Buffer.from(csv).toString('base64'), nombre };
+  const previa = await noContactarCargaPrevia(ctx(body));
+  return noContactarCargaAplicar(ctx({ ...body, huella: previa.huella }));
+};
+
+test('lo que una persona subió por archivo no lo saca el CRM, aunque ya viniera del CRM', async () => {
+  await sql(`delete from sdr.no_contactar where client_id = $1`, [N]);
+  // El CRM trae a Finch; después una persona sube un archivo que también la tiene.
+  assert.equal((await sync([dominio('finch-crm.test'), dominio('solo-crm.test')], { completa: true })).status, 200);
+  const r = await subir('empresa,web\nFinch,finch-crm.test\nNueva,nueva-archivo.test\n', 'clientes.csv');
+  assert.equal(r.lote.resumen.nuevas, 1, 'Finch ya estaba: no cuenta como nueva');
+  assert.deepEqual((await fila('finch-crm.test')).origenes, ['hubspot', 'archivo'], 'pero queda también con el archivo como origen');
+  // El CRM deja de traerla: sigue en la lista por el archivo. La que venía sólo del CRM, sale.
+  const s = await sync([dominio('otra-crm.test')], { completa: true });
+  assert.equal(s.status, 200, JSON.stringify(s.error));
+  assert.deepEqual((await fila('finch-crm.test')).origenes, ['archivo']);
+  assert.equal(await fila('solo-crm.test'), undefined);
+});
+
+test('deshacer una carga de archivo no borra lo que además protege el CRM o una baja', async () => {
+  await sql(`delete from sdr.no_contactar where client_id = $1`, [N]);
+  const r = await subir('empresa,web\nBriteCap,britecap-lote.test\nSolo Archivo,solo-archivo.test\n', 'lote.csv');
+  // Después de la carga, el CRM también trae a BriteCap.
+  assert.equal((await sync([dominio('britecap-lote.test')])).status, 200);
+  assert.deepEqual((await fila('britecap-lote.test')).origenes, ['archivo', 'hubspot']);
+  const previa = await cargaDeshacer({ user: bigua, params: { client: N, id: r.lote.id }, simular: true });
+  assert.deepEqual([previa.deshace.filas, previa.deshace.siguen_por_otro_origen], [1, 1]);
+  await cargaDeshacer({ user: bigua, params: { client: N, id: r.lote.id } });
+  const brite = await fila('britecap-lote.test');
+  assert.deepEqual([brite.origenes, brite.lote_id], [['hubspot'], null], 'sigue por el CRM, ya sin el lote');
+  assert.equal(await fila('solo-archivo.test'), undefined, 'lo que sólo puso el archivo, sale');
 });

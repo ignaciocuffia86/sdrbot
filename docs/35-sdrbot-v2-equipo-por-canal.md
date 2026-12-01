@@ -529,6 +529,10 @@ Lo que cambia para lo que ya estaba:
 - **Agregar a mano** algo que sólo venía del CRM le suma el origen `manual`, para que no se vaya
   cuando el CRM deje de traerlo. No cuenta como nueva: ya frenaba.
 - **Una baja ahora se ve en la lista.** Antes quedaba sólo en la supresión.
+- **Subir un archivo** con algo que ya estaba le suma el origen `archivo`, igual que agregar a mano.
+- **Deshacer una carga de archivo** saca el origen `archivo`. La entrada que además viene del CRM,
+  de una baja o de una carga a mano sigue en la lista; antes se borraba la fila entera
+  (`sdr.deshacer_lote`, redefinida en la migración 030).
 - `noContactar.coincidencias` compara también el perfil de LinkedIn de la persona, en la carga a
   Dripify, al reanudar, en `mensaje_guardar` y en WhatsApp.
 

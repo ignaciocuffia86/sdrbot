@@ -575,13 +575,16 @@ export async function planNoContactar(c, clientId, filas) {
   const estaban = new Set(ya.map((r) => r.valor));
   const vistas = new Set();
   const nuevas = [];
+  // Las que ya estaban en la lista también se guardan con el archivo como origen (docs/35 §18): si
+  // venían sólo del CRM, que el CRM deje de traerlas no las puede sacar de una lista que cargó una persona.
+  const yaEstaban = [];
   for (const e of conClave) {
-    if (estaban.has(e.valor)) e.resultado = 'ya_estaba';
+    if (estaban.has(e.valor)) { e.resultado = 'ya_estaba'; if (!vistas.has(e.valor)) yaEstaban.push(e); }
     else if (vistas.has(e.valor)) e.resultado = 'repetida';
     else { e.resultado = 'nueva'; nuevas.push(e); }
     vistas.add(e.valor);
   }
-  return { entradas: conClave, nuevas, sinClave: invalidas };
+  return { entradas: conClave, nuevas, yaEstaban, sinClave: invalidas };
 }
 
 // ---------------------------------------------------------------- cuentas de una campaña
