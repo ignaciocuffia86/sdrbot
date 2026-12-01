@@ -1,8 +1,12 @@
 # Bots modulares: un bot, una tarea, el mismo en todos los clientes
 
-Estado: **diseño acordado con Biguá el 01/12/2026**; B1 (el gateway) y B2 (las reglas) construidas, ver §11 y §12. Reemplaza al `prospector` de
-`09` (que hace de punta a punta: buscar cuentas, elegir a quién, revelar, escribir y mandar) por un
-catálogo de bots de tarea única. Cada cliente arma su combo.
+> **Reemplazado por `36-cinco-bots-en-grok.md`** (01/12/2026): sin combos ni cola de trabajo, cinco
+> bots en Grok y las reglas de cada uno en el panel. Queda como registro del diseño anterior.
+
+Estado: **construido** (01/12/2026): B1 (el gateway), B2 (las reglas) y B6 (sin `prospector`), con
+los combos y el alta según el combo (§13). Reemplazó al `prospector` de `09` (que hacía de punta a
+punta: buscar cuentas, elegir a quién, revelar, escribir y mandar) por un catálogo de bots de tarea
+única. Cada cliente arma su combo. Ningún cliente estaba en producción: no quedó un camino de antes.
 
 ## 1. Por qué
 
@@ -149,8 +153,8 @@ Si una etapa no corre, la siguiente trabaja con lo que quedó y el `orquestador`
 | B2 | Reglas de `contactos_asci` y `redactor` (partiendo las del `prospector`), de los productores y del `documentador_crm` | `playbooks/` |
 | B3 | Crombie: `segmentador_hubspot`, `scraper_apify`, `contactos_asci`, `redactor`, `documentador_crm` | Grok y panel |
 | B4 | Métricas por bot: herramienta y vista «Bots» del panel | Gateway, panel, MCP del panel |
-| B5 | BairesQA: `buscador_avisos` en lugar del `prospector`, comparando sus números con los de antes | Grok |
-| B6 | Sacar el `prospector` cuando ningún cliente lo use | Todo |
+| B5 | BairesQA con su combo («Señal en avisos de ASCI») | Grok |
+| B6 | Sacar el `prospector` (hecho el 01/12/2026: no había clientes en producción, migración `028`) | Todo |
 
 El bloque «Fuentes» (PR #46) es parte de B1: sus campos quedan; sus reglas para HubSpot y Apify se
 mudan a `segmentador_hubspot` y `scraper_apify`.
@@ -185,13 +189,10 @@ que pasaron a la siguiente hoy (un descarte no cuenta) más las reservadas.
 **Pasos.** Cada cambio de etapa queda en `sdr.etapa_paso` con el bot, la corrida, la versión de las
 reglas y el **productor** de la cuenta: es la base de las métricas de B4.
 
-**Catálogo.** `bots_activos` acepta los bots de §2 (y el `prospector`, hasta B6). Para activar una
-campaña tienen que estar su productor, un bot de contactos y el `redactor`, salvo que esté el
-`prospector` (faltante `bots_activos` en «Fuentes»); y no se puede sacar un bot que una campaña
+**Catálogo.** `bots_activos` acepta los bots de §2. Para activar una campaña tienen que estar su
+productor, un bot de contactos y el `redactor` (faltante `bots_activos` en «Fuentes»); y no se puede sacar un bot que una campaña
 activa necesita. El panel muestra qué hace cada bot en Administración → Operación.
 
-Lo que no cambia: el `prospector` y su flujo siguen igual (una cuenta sin etapa no entra en la
-cola). Sus reglas para Apify ya registran cada corrida con `fuente_corrida`.
 
 ## 12. Lo construido en B2
 
@@ -215,8 +216,40 @@ Cambios en lo que ya estaba:
 - `orquestador/alta`: la regla personalizada de HubSpot según esté o no el `documentador_crm`
   (con él, crear contactos, empresas, notas y asociaciones va sin preguntar).
 - `rutina.md`: la routine puede usar los conectores que nombran sus reglas (ASCI, Apify, HubSpot).
-- El `prospector` no cambia (salvo `fuente_corrida`): lo siguen usando los clientes que no pasaron
-  a los bots de tarea única, hasta B6.
 
 Pendiente para B3: cómo quiere el cliente que se documente en su CRM (propiedades, propietario,
 pipeline). Hoy el `documentador_crm` hace lo mínimo y no cambia nada de lo que el cliente ya tiene.
+
+## 13. Sin `prospector`, combos y el alta según el combo
+
+**Sin `prospector` (B6).** Se sacaron sus reglas y sus routines, `registro_cuentas_de_lista` y el
+camino de las cuentas sin etapa. Las cuentas de una «Lista del cliente» entran como candidatas al
+cargar el archivo (productor `lista_cliente` en `sdr.etapa_paso`). Lo que `seguimiento` le pedía al
+`prospector` va al `redactor` (escribirle a una persona derivada, cargarla en LinkedIn) o a
+`contactos_asci` (el reemplazo de quien se fue, otro mail para un rebote). La migración `028` pasó a
+los clientes que lo tenían al combo «Señal en avisos de ASCI».
+
+**Combos** (`gateway/src/sdr/bots.mjs`):
+
+| Combo | Bots |
+|---|---|
+| `senal_asci`, «Señal en avisos de ASCI» (por defecto) | `orquestador`, `buscador_avisos`, `contactos_asci`, `redactor`, `seguimiento` |
+| `hubspot_apify`, «HubSpot y Apify, con CRM» | `orquestador`, `segmentador_hubspot`, `scraper_apify`, `contactos_asci`, `redactor`, `seguimiento`, `documentador_crm` |
+| `lista_cliente`, «Lista del cliente» | `orquestador`, `contactos_asci`, `redactor`, `seguimiento` |
+
+Se elige en Administración → Operación (o con `combo` en la ficha de `alta_cargar`) y se le suman o
+sacan bots sueltos (`whatsapp`, por ejemplo). Lo que se guarda son los bots. El panel avisa qué bots
+piden las campañas del cliente según sus «Fuentes».
+
+**El alta según el combo.** Los pasos de conectores sólo van si el combo los usa; si no, quedan «no
+aplica» solos:
+
+| Paso | Va si el combo tiene |
+|---|---|
+| Usuario de ASCI | `buscador_avisos` o `contactos_asci` |
+| Conector de HubSpot en Grok, con «Cómo se documenta en el CRM» (Empresa) | `segmentador_hubspot` o `documentador_crm` |
+| Conector de Apify en Grok | `scraper_apify` |
+| Grupo «SDR · bots» en Grok | siempre |
+
+**El arranque en Grok sin copiar a mano.** `reglas_alta` devuelve el combo, cada bot con el texto
+exacto de su descripción en Grok y los conectores que necesitan; `33` arma la cuenta con eso.

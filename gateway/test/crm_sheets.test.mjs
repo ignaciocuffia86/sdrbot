@@ -20,7 +20,7 @@ import { startServer } from '../src/server.mjs';
 import { gw } from './helpers.mjs';
 
 const C = 'sheets-c';
-const META = { bot: 'seguimiento', tarea: 'respuestas' };
+const META = { bot: 'followup', tarea: 'respuestas' };
 const ID = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-xy';
 const URL_PLANILLA = `https://docs.google.com/spreadsheets/d/${ID}/edit#gid=777`;
 const SA_EMAIL = 'sdrbot@bigua-sdr.iam.gserviceaccount.com';
@@ -184,7 +184,7 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
   api = gw(base);
   await store.upsertClient(C, 'Cliente Planilla');
-  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'seguimiento'] });
+  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'enrichment', 'copywriter', 'followup'] });
   const { token: t, hash } = newToken();
   await store.createToken(C, 'sheets sdr', hash, ['sdr'], null);
   tok = t;

@@ -44,7 +44,7 @@ before(async () => {
   api = gw(`http://127.0.0.1:${server.address().port}`);
   await store.upsertClient(W, 'Cliente WhatsApp W');
   await store.upsertClient(X, 'Cliente WhatsApp X');
-  await sdr.setConfig(W, { calibracion_mails: 0, bots_activos: ['orquestador', 'seguimiento', 'whatsapp'], zona_horaria: TZ });
+  await sdr.setConfig(W, { calibracion_mails: 0, bots_activos: ['orquestador', 'followup', 'whatsapp'], zona_horaria: TZ });
   await sdr.setConfig(X, { calibracion_mails: 0, bots_activos: ['orquestador', 'whatsapp'] });
   tok.w = await token(W);
   tok.x = await token(X);
@@ -100,7 +100,7 @@ test('turno: contactos tibios, primer mensaje aprobado, pausa entre envíos, ide
   const malCanal = await call(tok.w, 'registro_pedir_aprobacion', { tipo: 'whatsapp_primero', prospecto_id: P.tibio.id, contenido: { texto } });
   assert.equal(malCanal.status, 400);
   const ap = (await ok(tok.w, 'registro_pedir_aprobacion', {
-    tipo: 'whatsapp_primero', prospecto_id: P.tibio.id, contenido: { canal: 'whatsapp', texto, contexto: 'Pidió seguir por WhatsApp' }, bot: 'seguimiento',
+    tipo: 'whatsapp_primero', prospecto_id: P.tibio.id, contenido: { canal: 'whatsapp', texto, contexto: 'Pidió seguir por WhatsApp' }, bot: 'followup',
   })).aprobacion;
   const pendiente = await call(tok.w, 'whatsapp_turno', { prospecto_id: P.tibio.id, texto, aprobacion_id: ap.id, idempotency_key: 'tibio:whatsapp-1' });
   assert.equal(pendiente.error.code, 'aprobacion_requerida');
@@ -123,7 +123,7 @@ test('turno: contactos tibios, primer mensaje aprobado, pausa entre envíos, ide
     prospecto_id: P.otro.id, texto: 'Hola Otro, sigo por acá.', idempotency_key: 'otro:whatsapp-1',
     aprobacion_id: (await (async () => {
       const a = (await ok(tok.w, 'registro_pedir_aprobacion', { tipo: 'whatsapp_primero', prospecto_id: P.otro.id,
-        contenido: { canal: 'whatsapp', texto: 'Hola Otro, sigo por acá.' }, bot: 'seguimiento' })).aprobacion;
+        contenido: { canal: 'whatsapp', texto: 'Hola Otro, sigo por acá.' }, bot: 'followup' })).aprobacion;
       await ok(tok.w, 'registro_aprobar', { id: a.id, decision: 'aprobada', operador: 'Ignacio', bot: 'orquestador' });
       return a.id;
     })()),
@@ -224,7 +224,7 @@ test('monitor: los textos de cada línea y el modo de cada canal', () => {
   assert.equal(monitor.linea(fila('respuesta', {}, { canal: 'whatsapp' })).canal, 'whatsapp');
   assert.equal(monitor.linea(fila('pedido')), null);
   const c = monitor.canales({
-    cfg: { bots_activos: ['prospector', 'seguimiento', 'whatsapp'], ajustes: { cuentas_por_dia: 8 } },
+    cfg: { bots_activos: ['enrichment', 'copywriter', 'followup'], ajustes: { cuentas_por_dia: 8 } },
     calibracion: { usados: 14, total: 20 }, buzones: [{ status: 'active' }, { status: 'paused' }],
     dripify: null, wa: { activo: true, aprobar_primero: true, pausado: false, hoy: { enviados: 3, tope_dia: 60 } },
   });
@@ -232,7 +232,7 @@ test('monitor: los textos de cada línea y el modo de cada canal', () => {
   assert.equal(por.correo.modo, 'supervisado');
   assert.match(por.correo.detalle, /1 buzón · calibración 14 de 20/);
   assert.equal(por.linkedin.modo, 'apagado');
-  assert.equal(por.whatsapp.modo, 'supervisado');
+  assert.equal(por.whatsapp.modo, 'apagado', 'sin WhatsApp (docs/36)');
   assert.equal(por.prospeccion.modo, 'autonomo');
   assert.equal(por.respuestas.modo, 'supervisado');
 });

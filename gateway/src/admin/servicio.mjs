@@ -32,7 +32,8 @@ import * as campanas from '../sdr/campanas.mjs';
 import * as carga from '../sdr/carga.mjs';
 import { leerBuzones } from './buzones_csv.mjs';
 import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.mjs';
-import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena } from '../sdr/bots.mjs';
+import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS } from '../sdr/bots.mjs';
+import * as reglasCliente from '../sdr/reglas.mjs';
 
 const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false });
 const forbidden = () => new GatewayError('forbidden', 'No tenés permiso para esto.', 403);
@@ -183,7 +184,7 @@ const V = {
       dias: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'integer', minimum: 1, maximum: 7 } },
       espera_min: { type: 'integer', minimum: 1, maximum: 240 },
       apagar: { type: 'boolean' },
-      bot: { enum: ['seguimiento', 'orquestador'], default: 'seguimiento' },
+      bot: { enum: ['followup', 'orquestador'], default: 'followup' },
     } }),
   dripify: validator({ type: 'object', additionalProperties: false, minProperties: 1,
     properties: {
@@ -634,8 +635,8 @@ async function leerSdr(c, user, clientId) {
     } : null;
     out.bots = BOTS;
     // Qué hace cada bot (docs/34), para el panel.
-    out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { etapa: CATALOGO_BOTS[b].etapa, descripcion: CATALOGO_BOTS[b].descripcion, legado: Boolean(CATALOGO_BOTS[b].legado) }]));
-    out.despertador = await verDespertador(c, clientId, 'seguimiento');
+    out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { descripcion: CATALOGO_BOTS[b].descripcion }]));
+    out.despertador = await verDespertador(c, clientId, 'followup');
     out.despertadores = {};
     for (const b of BOTS_CON_AVISO) out.despertadores[b] = await verDespertador(c, clientId, b);
     out.dripify = await dripify.ver(c, clientId);
@@ -722,28 +723,78 @@ export const ajustesRestaurar = async ({ user, params, simular = false }) => {
   return { ...r, sdr: await scoped(user, params.client, (c) => leerSdr(c, user, params.client)) };
 };
 
-// Sacar un bot que una campaña activa necesita la dejaría sin trabajar (docs/34 §5): no se puede.
-async function controlarCadenas(clientId, bots) {
-  const activas = (await asOwner((c) => c.query(
-    `select nombre, tipo, ajustes from sdr.campana where client_id = $1 and estado = 'activa' order by creado_at`, [clientId]))).rows;
-  const problemas = activas.map((k) => ({ k, faltan: faltanEnLaCadena(bots, k, TIPOS[k.tipo] ?? TIPOS.prospeccion) }))
-    .filter((x) => x.faltan.length);
-  if (problemas.length) {
-    throw errors.invalid(`Con esos bots, estas campañas activas se quedan sin una etapa: ${problemas
-      .map((x) => `«${x.k.nombre}» necesita ${x.faltan.map((f) => f.bot).join(', ')}`).join('; ')}. Sumalos o pausá la campaña primero.`);
-  }
-}
-
 export const sdrConfig = async ({ user, params, body }) => {
   requireBigua(user);
   const b = V.sdrConfig(body);
   if (b.zona_horaria !== undefined) checkTimezone(b.zona_horaria);
   const exists = await asOwner((c) => c.query(`select 1 from mailgw.client where id = $1`, [params.client]));
   if (!exists.rowCount) throw notFound('No existe ese cliente.');
-  if (b.bots_activos) await controlarCadenas(params.client, b.bots_activos);
   await setConfig(params.client, b);
   await asOwner((c) => audit(c, user, params.client, 'admin.sdr.config', b));
   return { sdr: await asOwner((c) => leerSdr(c, user, params.client)) };
+};
+
+// ----- reglas de los bots, por cliente (docs/36): sólo Biguá
+
+const BOT_DOC = /^(\*|[a-z][a-z0-9_]{1,30})$/;
+const TAREA_DOC = /^(\*|[a-z][a-z0-9_]{1,40})$/;
+const docDe = (params) => {
+  const bot = decodeURIComponent(params.bot ?? '');
+  const tarea = decodeURIComponent(params.tarea ?? '');
+  if (!BOT_DOC.test(bot) || !TAREA_DOC.test(tarea)) throw notFound('No existe ese documento de reglas.');
+  return { bot, tarea };
+};
+V.reglaGuardar = validator({ type: 'object', additionalProperties: false, required: ['contenido'],
+  properties: { contenido: { type: ['string', 'null'], maxLength: 60000 }, nota: { type: 'string', maxLength: 300 } } });
+V.reglaRestaurar = validator({ type: 'object', additionalProperties: false, required: ['historial_id'],
+  properties: { historial_id: { type: 'integer', minimum: 1 } } });
+
+async function botsDelCliente(clientId) {
+  const cfg = (await asOwner((c) => c.query(`select bots_activos from sdr.cliente_config where client_id = $1`, [clientId]))).rows[0];
+  return cfg?.bots_activos ?? BOTS_CATALOGO;
+}
+
+export const reglasListar = async ({ user, params }) => {
+  requireBigua(user);
+  await asOwner((c) => clienteExiste(c, params.client));
+  return reglasCliente.listar(params.client, await botsDelCliente(params.client));
+};
+
+export const reglaVer = async ({ user, params }) => {
+  requireBigua(user);
+  await asOwner((c) => clienteExiste(c, params.client));
+  const { bot, tarea } = docDe(params);
+  return reglasCliente.ver(params.client, bot, tarea);
+};
+
+// Guarda (o borra, con contenido null) un documento. Con simular, sólo valida y dice qué cambia.
+export const reglaGuardar = async ({ user, params, body, simular = false }) => {
+  requireBigua(user);
+  await asOwner((c) => clienteExiste(c, params.client));
+  const { bot, tarea } = docDe(params);
+  const b = V.reglaGuardar(body);
+  const r = await reglasCliente.guardar(params.client, bot, tarea, b.contenido, { por: user.email, nota: b.nota, simular });
+  if (!simular && r.cambia) await asOwner((c) => audit(c, user, params.client, 'admin.reglas', { bot, tarea, version: r.version, borrado: b.contenido === null }));
+  return r;
+};
+
+export const reglaRestaurar = async ({ user, params, body, simular = false }) => {
+  requireBigua(user);
+  await asOwner((c) => clienteExiste(c, params.client));
+  const { bot, tarea } = docDe(params);
+  const b = V.reglaRestaurar(body);
+  const r = await reglasCliente.restaurar(params.client, bot, tarea, b.historial_id, { por: user.email, simular });
+  if (!simular && r.cambia) await asOwner((c) => audit(c, user, params.client, 'admin.reglas', { bot, tarea, version: r.version, restaurada: b.historial_id }));
+  return r;
+};
+
+// Copia las reglas publicadas como reglas propias del cliente, para empezar a editarlas.
+export const reglasSembrar = async ({ user, params, simular = false }) => {
+  requireBigua(user);
+  await asOwner((c) => clienteExiste(c, params.client));
+  const r = await reglasCliente.sembrar(params.client, { por: user.email, simular });
+  if (!simular) await asOwner((c) => audit(c, user, params.client, 'admin.reglas.sembrar', { desde: r.desde, docs: r.docs.length }));
+  return r;
 };
 
 export const despertadorGuardar = async ({ user, params, body }) => {
@@ -1390,7 +1441,7 @@ export const campanaCargaAplicar = async ({ user, params, body }) => {
   await avisarCampana(user, params.client, r.campana.id,
     `El cliente cargó un archivo en la campaña ${citaCliente(r.campana.nombre)}: ${x.prospectar} cuenta(s) para prospectar, ` +
     `${x.semillas} semilla(s) del ICP y ${x.personas} persona(s).` +
-    (x.prospectar ? ' Las cuentas para prospectar salen con registro_cuentas_de_lista.' : ' Las semillas no reciben nada.'));
+    (x.prospectar ? ' Las cuentas para prospectar entraron como candidatas para el bot de contactos.' : ' Las semillas no reciben nada.'));
   return { lote: r.lote };
 };
 
@@ -1780,9 +1831,13 @@ export const PASOS_ALTA = [
   { etapa: 'Canales', clave: 'linkedin', titulo: 'LinkedIn · Dripify' },
   { etapa: 'Canales', clave: 'whatsapp', titulo: 'WhatsApp' },
   { etapa: 'Canales', clave: 'crm', titulo: 'CRM · HubSpot o planilla' },
+  { etapa: 'Bots', clave: 'reglas', titulo: 'Reglas de los bots' },
   { etapa: 'Bots', clave: 'asci', titulo: 'Usuario de ASCI', manual: true },
+  { etapa: 'Bots', clave: 'hubspot', titulo: 'Conector de HubSpot en Grok', manual: true, campos: ['crm_documentar'] },
+  { etapa: 'Bots', clave: 'apify', titulo: 'Conector de Apify en Grok', manual: true },
   { etapa: 'Bots', clave: 'token', titulo: 'Acceso de los bots al gateway' },
   { etapa: 'Bots', clave: 'grok', titulo: 'Cuenta de Grok Bot' },
+  { etapa: 'Bots', clave: 'grupo', titulo: 'Grupo «SDR · bots» en Grok', manual: true },
   { etapa: 'Bots', clave: 'routines', titulo: 'Routines' },
   { etapa: 'Bots', clave: 'despertadores', titulo: 'Despertadores' },
 ];
@@ -1876,6 +1931,13 @@ async function datosDelAlta(c, user, clientId) {
       : { hecho: true };
   const conAviso = activos.filter((b) => BOTS_CON_AVISO.includes(b));
   const sinDespertador = conAviso.filter((b) => !sdr.despertadores?.[b]);
+  // Las reglas: cada bot activo tiene las suyas (las propias del cliente, docs/36).
+  const docs = (await c.query(`select bot, tarea from sdr.regla_doc where client_id = $1`, [clientId])).rows;
+  const sinReglas = activos.filter((b) => !docs.some((d) => d.bot === b));
+  out.reglas = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
+    : !docs.length ? { hecho: false, falta: 'El cliente no tiene reglas propias: copiá las publicadas en Administración → Reglas y editalas.' }
+      : sinReglas.length ? { hecho: false, falta: `Faltan las reglas de ${sinReglas.join(', ')}.` }
+        : !docs.some((d) => d.bot === '*' && d.tarea === 'rutinas') ? { hecho: false, falta: 'Faltan las routines.' } : { hecho: true };
   out.despertadores = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
     : sinDespertador.length ? { hecho: false, falta: `Falta el de ${sinDespertador.join(' y ')}.` } : { hecho: true };
   for (const p of PASOS_ALTA.filter((x) => x.manual && !x.campos)) out[p.clave] = { hecho: false };
@@ -1986,6 +2048,10 @@ export const ALTA_DESDE_CLAUDE = {
   whatsapp: { como: 'datos', con: 'whatsapp' },
   crm: { como: 'fuera', motivo: 'El token de HubSpot es un secreto, y la planilla se verifica en el panel: Canales → CRM.' },
   asci: { como: 'marcar' },
+  reglas: { como: 'fuera', motivo: 'Las reglas de cada bot se escriben en el panel (Administración → Reglas) o con reglas_editar; se comprueba solo: listo cuando cada bot activo tiene las suyas.' },
+  hubspot: { como: 'marcar', nota: '«Cómo se documenta en el CRM» llega con la ficha (empresa.crm_documentar); el conector se conecta en Grok con el usuario del cliente.' },
+  apify: { como: 'marcar', nota: 'El conector de Apify se conecta en Grok con la cuenta de Biguá.' },
+  grupo: { como: 'marcar' },
   token: { como: 'fuera', motivo: 'Se hace en Grok: «Conectar» en el conector SDRBOT, entrando con un usuario de Biguá y eligiendo ' +
     'el cliente (o con un token mgw_, que se ve una sola vez).' },
   grok: { como: 'fuera', motivo: 'Se hace en Grok y se comprueba solo: queda listo cuando cada bot activo leyó sus reglas en el gateway.' },
@@ -2083,10 +2149,7 @@ async function planDelAlta(user, f) {
   else plan.push({ paso: 'cliente', que: 'Ya existe.', sin_cambios: true });
 
   if (f.sdr || !cfg) {
-    const b = prueba('Activar el SDR', () => { const x = V.sdrConfig(f.sdr && Object.keys(f.sdr).length ? f.sdr : { canal: 'estable' }); if (x.zona_horaria) checkTimezone(x.zona_horaria); return x; });
-    if (b?.bots_activos) {
-      try { await controlarCadenas(id, b.bots_activos); } catch (e) { errores.push(`Activar el SDR: ${e.message}`); }
-    }
+    const b = prueba('Activar el SDR', () => { const x = (V.sdrConfig(f.sdr && Object.keys(f.sdr).length ? f.sdr : { canal: 'estable' })); if (x.zona_horaria) checkTimezone(x.zona_horaria); return x; });
     if (b) plan.push({ paso: 'sdr', que: cfg ? `Cambiar la configuración del SDR: ${Object.keys(b).join(', ')}.` : `Activar el SDR${f.sdr ? ` (${Object.entries(b).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join('+') : v}`).join(', ')})` : ' con los valores por defecto'}.` });
   }
   if (f.empresa && Object.keys(f.empresa).length) {

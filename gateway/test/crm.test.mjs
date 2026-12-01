@@ -18,7 +18,7 @@ import { gw } from './helpers.mjs';
 const C = 'crm-c';
 const D = 'crm-d';
 const TOKEN = 'pat-na1-token-de-prueba-0001';
-const META = { bot: 'seguimiento', tarea: 'respuestas' };
+const META = { bot: 'followup', tarea: 'respuestas' };
 let server, api, base, hs;
 const tok = {};
 const P = {};
@@ -184,7 +184,7 @@ before(async () => {
   api = gw(base);
   await store.upsertClient(C, 'Cliente CRM C');
   await store.upsertClient(D, 'Cliente CRM D');
-  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'seguimiento'] });
+  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'enrichment', 'copywriter', 'followup'] });
   await sdr.setConfig(D, { calibracion_mails: 0, bots_activos: ['orquestador'] });
   tok.c = await token(C);
   tok.d = await token(D);

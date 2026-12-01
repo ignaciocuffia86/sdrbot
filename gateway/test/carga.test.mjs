@@ -15,7 +15,7 @@ import * as correo from '../src/sdr/correo.mjs';
 let server, base;
 const A = 'carga-a';
 const B = 'carga-b';
-const meta = { bot: 'prospector', tarea: 'diaria' };
+const meta = { bot: 'enrichment', tarea: 'diaria' };
 
 function browser() {
   let cookie = null;
@@ -442,7 +442,7 @@ test('semillas: se cargan en su campaña, quedan excluidas con su perfil y no pi
 
 // ---------------------------------------------------------------- campaña «Lista del cliente» (etapa 2)
 
-test('lista: se carga con sus contactos, no se activa vacía y el prospector la toma en orden sin repetir', async () => {
+test('lista: se carga con sus contactos, no se activa vacía y entra como candidata para el bot de contactos', async () => {
   // Biguá crea la campaña de tipo lista; sin cuentas cargadas no se puede activar.
   const k = ok(await u.bigua.call('POST', `/clients/${A}/sdr/campanas`, {
     nombre: 'Base SAC', tipo: 'lista', cuentas_por_dia: 2,
@@ -516,44 +516,44 @@ test('lista: se carga con sus contactos, no se activa vacía y el prospector la 
   let lista = ok(await u.a.call('GET', `${path}/lista`)).lista;
   assert.deepEqual(lista, { cargadas: 4, sin_trabajar: 3, en_curso: 0, cerradas: 1, semillas: 1 });
 
-  // El prospector las toma en el orden del archivo, con sus personas y la nota como dato del cliente.
-  let r = await sdr.cuentasDeLista(A, { campana: k.clave, limite: 2 });
-  assert.equal(r.quedan, 3);
+  // Entran como candidatas (sin la semilla ni la excluida), con el paso anotado para medir.
+  const { rows: etapas } = await q(`select nombre, etapa, fuente from sdr.cuenta where client_id = $1 and lote_id = $2 order by prioridad`, [A, ap.lote.id]);
+  assert.deepEqual(etapas.map((x) => [x.nombre, x.etapa]), [['Exportadora Uno', 'candidata'], ['Exportadora Dos', 'candidata'],
+    ['Prohibida SA', null], ['Exportadora Tres', 'candidata'], ['Cliente Modelo', null]]);
+  assert.deepEqual(etapas[0].fuente, { bot: 'lista_cliente' });
+
+  // Enrichment las lee en el orden del archivo, con sus personas y la nota como dato del cliente.
+  await q(`update sdr.campana set estado = 'activa' where id = $1`, [k.id]);
+  let r = await sdr.cuentasEnEtapa(A, { etapa: 'candidata', campana: k.clave, limite: 2 });
+  assert.equal(r.total, 3);
   assert.deepEqual(r.cuentas.map((x) => x.nombre), ['Exportadora Uno', 'Exportadora Dos']);
   assert.deepEqual(r.cuentas[0].personas.map((p) => p.nombre), ['Ana Pérez', 'Beto Soto']);
   assert.equal(r.cuentas[0].datos_del_cliente.nota, 'Exporta cerezas a China');
   assert.equal(r.cuentas[0].tesis, undefined);
-  assert.equal(r.cuentas[1].personas.length, 0, 'sin contacto: el prospector busca a quien decide');
+  assert.equal(r.cuentas[1].personas.length, 0, 'sin contacto: enrichment busca a quien decide');
 
-  // Trabajar una (una persona con próximo paso) y descartar otra: no vuelven a salir.
-  const ana = r.cuentas[0].personas[0];
-  await sdr.guardarProspecto(A, { id: ana.id, proximo_paso: 'enviar mail 1 cuando se apruebe' }, meta);
-  await sdr.guardarCuenta(A, { id: r.cuentas[1].id, estado: 'descartada', estado_motivo: 'sin contacto en ASCI ni Apollo' }, meta);
-  r = await sdr.cuentasDeLista(A, { campana: k.clave });
-  assert.deepEqual(r.cuentas.map((x) => x.nombre), ['Exportadora Tres']);
-  assert.equal(r.quedan, 1);
-  await sdr.guardarCuenta(A, { id: r.cuentas[0].id, estado: 'descartada' }, meta);
-  r = await sdr.cuentasDeLista(A, { campana: k.clave });
-  assert.equal(r.quedan, 0);
-  assert.match(r.aviso, /se terminó/);
+  // Una pasa con contactos y la otra se descarta: dejan de ser candidatas.
+  await sdr.guardarCuenta(A, { id: r.cuentas[0].id, etapa: 'con_contactos' }, meta);
+  await sdr.guardarCuenta(A, { id: r.cuentas[1].id, etapa: 'descartada', estado: 'descartada', motivo: 'sin contacto en ASCI ni Apollo' }, meta);
   lista = ok(await u.a.call('GET', `${path}/lista`)).lista;
-  assert.deepEqual(lista, { cargadas: 4, sin_trabajar: 0, en_curso: 1, cerradas: 3, semillas: 1 });
+  assert.deepEqual(lista, { cargadas: 4, sin_trabajar: 1, en_curso: 1, cerradas: 2, semillas: 1 });
+  r = await sdr.cuentasEnEtapa(A, { etapa: 'candidata', campana: k.clave });
+  assert.deepEqual(r.cuentas.map((x) => x.nombre), ['Exportadora Tres']);
 
   // Otra campaña no es una lista; y a una campaña que no es lista no se le cargan cuentas para prospectar.
-  await assert.rejects(sdr.cuentasDeLista(A, { campana: 'principal' }), (e) => e.code === 'campana_no_es_lista');
   const principal = ok(await u.a.call('GET', `/clients/${A}/sdr/campanas`)).campanas.find((x) => x.clave === 'principal');
   const enPrincipal = ok(await u.a.call('POST', `/clients/${A}/sdr/campanas/${principal.id}/cargas/previa`, {
     archivo: b64(Buffer.from('empresa,uso\nPara Prospectar,prospectar\nModelo Dos,semilla\n')), nombre: 'x.csv' }));
   assert.match(enPrincipal.invalidas[0].motivo, /no es una «Lista del cliente»/);
   assert.equal(enPrincipal.totales.semillas, 1);
 
-  // Los bots ven en la sección de la campaña que es una lista y cómo tomar sus cuentas.
-  const cfg = { ajustes: { nombre_comercial: 'A SA' }, calibracion_mails: 20, bots_activos: ['orquestador', 'prospector'] };
+  // Los bots ven en la sección de la campaña que es una lista y de dónde salen sus cuentas.
+  const cfg = { ajustes: { nombre_comercial: 'A SA' }, calibracion_mails: 20, bots_activos: ['orquestador', 'prospector', 'enrichment', 'copywriter'] };
   const secciones = sdr.seccionesCliente(A, 'Carga A', cfg, { buzones: [], noContactar: { dominios: 0, emails: 0, empresas: 0 },
     campanas: [{ ...k, estado: 'activa', buzones: [], usadas: 0 }] });
   const seccion = secciones.find((x) => x.seccion === `campana-${k.clave}`);
-  assert.match(seccion.contenido, /registro_cuentas_de_lista\(campana: "base-sac"\)/);
-  assert.match(seccion.contenido, /reglas_manual\(prospector, lista\)/);
+  assert.match(seccion.contenido, /\*\*Lista del cliente:\*\* esta campaña no busca cuentas/);
+  assert.match(seccion.contenido, /entran como candidatas/);
 });
 
 // ---------------------------------------------------------------- etapa 3: informe, mapeo guardado y deshacer

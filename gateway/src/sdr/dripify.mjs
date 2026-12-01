@@ -389,7 +389,7 @@ async function controlarCarga(c, clientId, items, cuenta, k) {
     if (!p) { e('no existe en el registro'); continue; }
     if (!p.linkedin_url) { e('no tiene URL de LinkedIn'); continue; }
     if (!ESTADOS_CARGABLES.includes(p.estado)) { e(`está en estado ${p.estado}: no entra a la campaña`); continue; }
-    if (p.sin_leer) { e('tiene una respuesta sin atender: la lee seguimiento antes'); continue; }
+    if (p.sin_leer) { e('tiene una respuesta sin atender: la lee followup antes'); continue; }
     if (p.dripify?.carga) { e(`ya se cargó en Dripify (carga ${p.dripify.carga})`); continue; }
     if (p.email) {
       const { rowCount } = await c.query(`select 1 from sdr.supresion where client_id = $1 and email = $2`, [clientId, p.email]);
@@ -630,7 +630,7 @@ export async function responder(clientId, a, meta) {
         [clientId, ap.id, `dripify:${a.idempotency_key}`]);
     }
     return { repetido: false, event_id: r?.eventId ?? null,
-      nota: 'Mandar un mensaje a mano pausa la secuencia de Dripify para esta persona: lo que sigue lo decide seguimiento.' };
+      nota: 'Mandar un mensaje a mano pausa la secuencia de Dripify para esta persona: lo que sigue lo decide followup.' };
   });
 }
 
@@ -837,7 +837,7 @@ export async function webhook(clientId, secreto, e, cuerpo) {
         `insert into sdr.linkedin_respuesta (client_id, prospecto_id, lead_id, texto, origen, dripify_evento) values ($1, $2, $3, $4, 'webhook', $5)`,
         [clientId, p.id, p.dripify?.lead_id ?? null, textoConversacion(cuerpo), id]);
       await c.query(
-        `update sdr.prospecto set proximo_paso = 'seguimiento: leer la respuesta de LinkedIn', proximo_canal = null, proximo_fecha = null,
+        `update sdr.prospecto set proximo_paso = 'followup: leer la respuesta de LinkedIn', proximo_canal = null, proximo_fecha = null,
                 dripify = coalesce(dripify, '{}'::jsonb) || jsonb_build_object('ultimo_lead_at', now()), actualizado_at = now()
           where client_id = $1 and id = $2`, [clientId, p.id]);
     }
@@ -919,7 +919,7 @@ async function revisarUna(cx, p) {
           datos: { mensajes: nuevos, conversacion: conv.conversationId } };
         await insertarEvento(c, clientId, ev, { bot: 'gateway', tarea: 'dripify', version: await versionActual(c, clientId) });
         await aplicarEvento(c, clientId, ev);
-        await c.query(`update sdr.prospecto set proximo_paso = 'seguimiento: leer la respuesta de LinkedIn', proximo_canal = null, proximo_fecha = null
+        await c.query(`update sdr.prospecto set proximo_paso = 'followup: leer la respuesta de LinkedIn', proximo_canal = null, proximo_fecha = null
                         where client_id = $1 and id = $2`, [clientId, p.id]);
       }
     }

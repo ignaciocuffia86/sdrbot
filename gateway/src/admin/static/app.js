@@ -1600,11 +1600,7 @@ function sdrTecnico(clientId, sdr, reload) {
       field('Zona horaria', h('input', { name: 'zona_horaria', value: t?.zona_horaria ?? 'America/Argentina/Buenos_Aires' }))),
     field('Calibración: mails nuevos que se aprueban en el chat', h('input', { name: 'calibracion_mails', type: 'number', min: 0, max: 500, value: t?.calibracion_mails ?? 20 }),
       t ? `Van ${t.calibracion_usadas} aprobados y enviados. En 0, los mails salen sin aprobación previa.` : 'Por defecto, 20.'),
-    h('label', {}, 'Bots activos'),
-    h('p', { class: 'small muted' }, 'Un bot por tarea (docs/34): cada campaña activa necesita su productor (según sus Fuentes), el de contactos y el redactor, o el prospector de antes, que hace todo.'),
-    h('div', { class: 'stack' }, sdr.bots.map((b) => h('label', { class: 'check', title: sdr.bots_catalogo?.[b]?.descripcion ?? '' },
-      h('input', { type: 'checkbox', name: 'bot', value: b, checked: t ? t.bots_activos.includes(b) : ['orquestador', 'prospector'].includes(b) }),
-      h('span', {}, h('b', {}, b), sdr.bots_catalogo?.[b] ? h('span', { class: 'small muted' }, ` · ${sdr.bots_catalogo[b].descripcion}`) : null)))),
+    botsCombo(sdr, t),
     h('fieldset', {}, h('legend', {}, 'Modo de operación'),
       h('label', { class: 'check' }, h('input', { type: 'radio', name: 'modo', value: 'operado', checked: modo === 'operado' }),
         'Operado por Biguá: el volumen, los buzones y los mails extrapolados los decide Biguá'),
@@ -1637,18 +1633,28 @@ function sdrTecnico(clientId, sdr, reload) {
   return form;
 }
 
+// Los bots activos del cliente (docs/36), cada uno con qué hace. Lo que decide cada uno está en sus
+// reglas (Administración → Reglas).
+function botsCombo(sdr, t) {
+  const inicial = t ? t.bots_activos : sdr.bots;
+  return h('div', { class: 'stack' }, h('label', {}, 'Bots activos'),
+    h('div', { class: 'stack' }, sdr.bots.map((b) => h('label', { class: 'check', title: sdr.bots_catalogo?.[b]?.descripcion ?? '' },
+      h('input', { type: 'checkbox', name: 'bot', value: b, checked: inicial.includes(b) }),
+      h('span', {}, h('b', {}, b), sdr.bots_catalogo?.[b] ? h('span', { class: 'small muted' }, ` · ${sdr.bots_catalogo[b].descripcion}`) : null)))));
+}
+
 const DIAS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
 
 const AVISOS = {
-  seguimiento: { titulo: 'Despertador de seguimiento', rutina: 'SDR · respuestas', bot: 'seguimiento',
+  followup: { titulo: 'Despertador del followup', rutina: 'SDR · respuestas', bot: 'followup',
     que: 'Cuando llega correo, el gateway despierta la routine «SDR · respuestas» del bot seguimiento por su webhook.' },
   orquestador: { titulo: 'Despertador del orquestador', rutina: 'SDR · aprobaciones', bot: 'orquestador',
     que: 'Cuando hay aprobaciones pendientes (por ejemplo, la respuesta a un positivo), el gateway despierta la routine «SDR · aprobaciones» del orquestador por su webhook, sin esperar a las 12 o las 16.' },
 };
 
-function despertadorCard(clientId, sdr, reload, bot = 'seguimiento') {
+function despertadorCard(clientId, sdr, reload, bot = 'followup') {
   const a = AVISOS[bot];
-  const d = sdr.despertadores?.[bot] ?? (bot === 'seguimiento' ? sdr.despertador : null);
+  const d = sdr.despertadores?.[bot] ?? (bot === 'followup' ? sdr.despertador : null);
   const estado = !d ? h('span', { class: 'badge b-mute' }, 'sin cargar')
     : !d.activo ? h('span', { class: 'badge b-mute' }, 'apagado')
       : d.fallas ? h('span', { class: 'badge b-err' }, `falla (${d.fallas})`) : h('span', { class: 'badge b-ok' }, 'activo');
@@ -1777,7 +1783,7 @@ function dripifyCard(clientId, d, reload, { nuevo = false, cancelar = null } = {
   return form;
 }
 
-const ADMIN = [['operacion', 'Operación'], ['bots', 'Bots y despertadores'], ['integraciones', 'LinkedIn y WhatsApp'], ['usuarios', 'Usuarios'], ['tokens', 'Tokens de Grok Bot']];
+const ADMIN = [['operacion', 'Operación'], ['reglas', 'Reglas de los bots'], ['bots', 'Bots y despertadores'], ['integraciones', 'LinkedIn y WhatsApp'], ['usuarios', 'Usuarios'], ['tokens', 'Tokens de Grok Bot']];
 
 async function adminView({ clientId, data, base, reload }, sub) {
   if (!ADMIN.some(([k]) => k === sub)) sub = 'operacion';
@@ -1785,6 +1791,7 @@ async function adminView({ clientId, data, base, reload }, sub) {
     ADMIN.map(([k, label]) => h('a', { href: `${base}/admin/${k}`, class: k === sub ? 'on' : '' }, label)));
   let contenido;
   if (sub === 'usuarios') contenido = usersView(data, reload);
+  else if (sub === 'reglas') contenido = await reglasView(clientId, reload);
   else if (sub === 'tokens') contenido = tokensView(data, reload);
   else {
     const sdr = await api('GET', `/clients/${enc(clientId)}/sdr`);
@@ -1806,10 +1813,67 @@ async function adminView({ clientId, data, base, reload }, sub) {
       contenido = h('div', { class: 'stack' },
         h('p', { class: 'small muted' }, `Bots activos: ${activos.join(', ')}. Se cambian en Operación. Sin despertador, un bot corre sólo en su horario.`),
         activos.includes('orquestador') ? despertadorCard(clientId, sdr, reload, 'orquestador') : null,
-        activos.includes('seguimiento') ? despertadorCard(clientId, sdr, reload, 'seguimiento') : null);
+        activos.includes('followup') ? despertadorCard(clientId, sdr, reload, 'followup') : null);
     }
   }
   return h('div', { class: 'side' }, nav, h('div', { class: 'stack' }, contenido));
+}
+
+// ----- reglas de los bots (docs/36): Biguá las escribe por cliente; los bots las leen con reglas_manual
+
+async function reglasView(clientId, reload) {
+  const r = await api('GET', `/clients/${enc(clientId)}/reglas`);
+  if (!r.propias) {
+    const err = h('p', { class: 'err', role: 'alert' });
+    const btn = h('button', { class: 'primary' }, 'Copiar las publicadas para editarlas');
+    btn.addEventListener('click', async () => {
+      const x = await busy(btn, () => api('POST', `/clients/${enc(clientId)}/reglas/sembrar`, {}), err);
+      if (x) { toast(`Copiados ${x.docs.length} documentos de la versión ${x.desde}.`); reload(); }
+    });
+    return h('div', { class: 'card empty' }, h('p', {}, 'Este cliente lee las reglas publicadas desde el repo, iguales para todos.'),
+      h('p', { class: 'small muted' }, 'Para escribirle reglas propias, copiá las publicadas y editá cada documento. Desde ese momento sus bots leen sólo las suyas.'),
+      err, btn);
+  }
+  const editor = h('div', { class: 'stack' });
+  const abrir = async (bot, tarea) => {
+    const d = await api('GET', `/clients/${enc(clientId)}/reglas/${enc(bot)}/${enc(tarea)}`);
+    const area = h('textarea', { rows: 28, class: 'mono', spellcheck: 'false' }, d.doc?.contenido ?? '');
+    const nota = h('input', { placeholder: 'Qué cambia (queda en el historial)', maxlength: 300 });
+    const err = h('p', { class: 'err', role: 'alert' });
+    const btn = h('button', { class: 'primary' }, 'Guardar');
+    btn.addEventListener('click', async () => {
+      const x = await busy(btn, () => api('PUT', `/clients/${enc(clientId)}/reglas/${enc(bot)}/${enc(tarea)}`,
+        { contenido: area.value, ...(nota.value.trim() ? { nota: nota.value.trim() } : {}) }), err);
+      if (x) { toast(x.cambia ? `Guardado: versión ${x.version}.` : 'No había cambios.'); abrir(bot, tarea); }
+    });
+    const historial = d.historial.length ? h('details', {}, h('summary', {}, `Historial (${d.historial.length})`),
+      h('ul', { class: 'small' }, d.historial.map((x) => h('li', {}, `v${x.version} · ${fmtDate(x.at)} · ${x.por ?? '—'}${x.nota ? ` · ${x.nota}` : ''} `,
+        h('button', { class: 'sm', onclick: async () => {
+          if (!confirm(`¿Volver a la versión ${x.version}?`)) return;
+          await api('POST', `/clients/${enc(clientId)}/reglas/${enc(bot)}/${enc(tarea)}/restaurar`, { historial_id: Number(x.id) });
+          toast('Listo.'); abrir(bot, tarea);
+        } }, 'Volver a esta'))))) : null;
+    editor.replaceChildren(h('section', { class: 'card' }, h('h2', { class: 'first' }, d.titulo),
+      h('p', { class: 'small muted' }, bot === '*' && tarea === 'rutinas'
+        ? 'Un JSON con una routine por bot y tarea: bot, nombre, tarea, cron (en la hora del cliente), descripcion y, si va, disparo.'
+        : 'Markdown: cada sección empieza con «## Título» y, abajo, una línea «> resumen» para el índice.'),
+      area, field('Nota', nota), err, h('div', { class: 'row' }, btn), historial));
+  };
+  const nuevo = h('form', { class: 'row' },
+    h('input', { name: 'bot', placeholder: 'bot (o *)', maxlength: 31, required: true }),
+    h('input', { name: 'tarea', placeholder: 'tarea (o *)', maxlength: 41, required: true }),
+    h('button', { type: 'submit' }, 'Nuevo documento'));
+  nuevo.addEventListener('submit', (ev) => { ev.preventDefault(); const fd = new FormData(nuevo); abrir(String(fd.get('bot')).trim(), String(fd.get('tarea')).trim()); });
+  return h('div', { class: 'stack' },
+    h('section', { class: 'card' }, h('h2', { class: 'first' }, 'Reglas de los bots'),
+      h('p', { class: 'small muted' }, 'Las de este cliente. Los bots las leen en su próxima corrida (reglas_manual).'),
+      r.faltan.length ? h('p', { class: 'note' }, `Sin reglas: ${r.faltan.join(', ')}.`) : null,
+      r.sin_rutinas ? h('p', { class: 'note' }, 'Faltan las routines (bot «*», tarea «rutinas»).') : null,
+      h('table', {}, h('tbody', {}, r.docs.map((x) => h('tr', {},
+        h('td', {}, h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); abrir(x.bot, x.tarea); } }, x.titulo)),
+        h('td', { class: 'small muted' }, `v${x.version} · ${fmtDate(x.actualizado_at)}${x.actualizado_por ? ` · ${x.actualizado_por}` : ''}`))))),
+      nuevo),
+    editor);
 }
 
 // ----- buzones
@@ -2267,7 +2331,7 @@ const OPS = {
   'admin.domain.check': 'verificación de dominio', 'admin.domain.selectors': 'selectores DKIM',
   'admin.sdr.ajustes': 'cambio de ajustes del SDR', 'admin.sdr.campana.crear': 'campaña creada',
   'admin.sdr.campana.guardar': 'campaña cambiada', 'admin.sdr.campana.duplicar': 'campaña duplicada', 'admin.sdr.restaurar': 'ajustes vueltos a una versión anterior',
-  'admin.sdr.config': 'configuración técnica del SDR', 'admin.sdr.despertador': 'despertador de seguimiento',
+  'admin.sdr.config': 'configuración técnica del SDR', 'admin.sdr.despertador': 'despertador de un bot',
   'admin.sdr.despertador.apagar': 'despertador apagado',
   'admin.sdr.dripify': 'cuenta de Dripify', 'admin.sdr.dripify.webhook': 'URL del webhook de Dripify',
   'admin.sdr.no_contactar': 'alta en no contactar', 'admin.sdr.no_contactar.quitar': 'baja de no contactar',
@@ -2439,7 +2503,11 @@ const GUIA_ALTA = {
   linkedin: 'Si se suma LinkedIn: por cada perfil (una cuenta de Dripify), su API key, si invita sin nota, la prueba de conexión y la URL del webhook para su campaña.',
   whatsapp: 'Sólo para seguir conversaciones con quien ya respondió: número, horario y tope del día.',
   crm: 'Dónde entran solos los positivos: en HubSpot (el token de la app privada, la propiedad de origen y el dueño) o, si no tiene CRM, en una planilla de Google Sheets (la URL, compartida como Editor con el mail de la cuenta de servicio y verificada con una pestaña que lleva el código del panel). Después, «Probar conexión» y la vista previa.',
-  asci: 'El usuario de ASCI con el que el prospector busca cuentas y decisores.',
+  reglas: 'Las reglas de cada bot para este cliente: qué hace, las campañas, quién firma, de dónde salen las cuentas. Se escriben en Administración → Reglas y se comprueba solo.',
+  asci: 'El usuario de ASCI con el que el prospector busca avisos y el enrichment, a quién escribirle. Si el cliente no usa ASCI, «No aplica».',
+  hubspot: 'El HubSpot del cliente en la cuenta de Grok, con su usuario: lo leen el prospector y el followup, que además escribe el estado. Y cómo quiere el cliente que se documente.',
+  apify: 'Apify en la cuenta de Grok, con la cuenta de Biguá: lo usa el prospector. Si el cliente no lo usa, «No aplica».',
+  grupo: 'Un grupo en Grok con todos los bots: por ahí se despiertan cuando se pasan trabajo, y el orquestador despierta al que se quedó quieto.',
   token: 'Cómo llega la cuenta de Grok del cliente al gateway: «Conectar» en Grok con tu usuario de Biguá, eligiendo este cliente, o un token.',
   grok: 'La cuenta de Grok Bot del cliente: los bots, los conectores y la revisión automática. Se comprueba sola.',
   routines: 'Las routines de los bots, creadas por el orquestador. Se comprueban solas cuando corren.',
@@ -2451,10 +2519,22 @@ const LISTA_ALTA = {
     'Desde un cliente MCP conectado a ASCI como administrador, crear_usuario con un email propio del bot (no de una persona), nombre «Bot <Cliente>», rol operador y 365 días.',
     'La clave se muestra una sola vez: va directo al conector de ASCI en Grok, nunca por chat ni mail.',
   ],
+  hubspot: [
+    'En la cuenta de Grok del cliente, el conector de HubSpot: «Conectar» y entrar con el usuario de HubSpot que da el cliente (no uno de Biguá).',
+    'La regla personalizada de HubSpot la da el orquestador en el alta: sólo lectura, o con escritura de contactos, empresas y notas si está el documentador_crm.',
+  ],
+  apify: [
+    'En la cuenta de Grok del cliente, el conector de Apify con la cuenta de Biguá. El tope mensual de gasto se pone en la cuenta de Apify.',
+    'Las corridas por día de cada campaña se cargan en su sección «Fuentes»: el gateway rechaza las de más.',
+  ],
   grok: [
-    'Tres bots con estos nombres exactos: orquestador, prospector y seguimiento (docs/33).',
-    'Conector SDRBOT (https://sdrbot.bigua.lat/mcp) sin cabeceras: «Conectar», tu usuario de Biguá y este cliente. ASCI (https://mcp.bigua.lat/mcp) en el prospector.',
+    'Un bot por cada bot activo, con su nombre exacto y la descripción que devuelve reglas_alta (docs/33).',
+    'Conector SDRBOT (https://sdrbot.bigua.lat/mcp) sin cabeceras: «Conectar», tu usuario de Biguá y este cliente. ASCI, HubSpot y Apify, los que usen sus reglas.',
     'Se marca solo cuando cada bot leyó sus reglas en el gateway.',
+  ],
+  grupo: [
+    'En Grok, un grupo llamado «SDR · bots» con todos los bots.',
+    'Por ahí se avisan cuando dejan cuentas para el que sigue, y el orquestador despierta al que se quedó quieto.',
   ],
   routines: [
     'En el chat del orquestador: «Hacé el alta: pedí tus reglas con reglas_manual (bot orquestador, tarea alta) y seguilas». Te da las reglas personalizadas para pegar y lo demás que hacés vos.',
@@ -2462,7 +2542,7 @@ const LISTA_ALTA = {
   ],
 };
 // Los pasos que un cliente puede no usar.
-const PUEDE_NO_APLICAR = new Set(['usuario', 'exclusiones', 'linkedin', 'whatsapp', 'crm']);
+const PUEDE_NO_APLICAR = new Set(['usuario', 'exclusiones', 'linkedin', 'whatsapp', 'crm', 'asci', 'hubspot', 'apify']);
 
 function navAlta(alta, base, actual) {
   const nav = h('nav', { class: 'sidenav pasos', 'aria-label': 'Pasos del alta' },
@@ -2565,7 +2645,11 @@ async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
   if (p.campos.length) {
     if (!sdr.activo) return faltaSdr(base);
     const form = camposAlta(v, alta, sdr, p, siguiente, formulario);
-    return p.clave === 'exclusiones' ? h('div', { class: 'stack' }, form, await noContactarCard(clientId)) : form;
+    if (p.clave === 'exclusiones') return h('div', { class: 'stack' }, form, await noContactarCard(clientId));
+    if (LISTA_ALTA[p.clave]) {
+      return h('div', { class: 'stack' }, h('section', { class: 'card' }, h('ol', { class: 'lista-alta' }, LISTA_ALTA[p.clave].map((x) => h('li', {}, x)))), form);
+    }
+    return form;
   }
   if (LISTA_ALTA[p.clave]) {
     return h('section', { class: 'card' }, h('ol', { class: 'lista-alta' }, LISTA_ALTA[p.clave].map((x) => h('li', {}, x))),
@@ -2574,6 +2658,7 @@ async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
   }
   switch (p.clave) {
     case 'sdr': return sdrTecnico(clientId, sdr, reload);
+    case 'reglas': return sdr.activo ? reglasView(clientId, reload) : faltaSdr(base);
     case 'usuario': return h('section', { class: 'card' }, usersView(data, reload));
     case 'buzones': return h('section', { class: 'card' }, mailboxesView(data, reload));
     case 'dominios': return h('section', { class: 'card' }, await domainsView(clientId, reload));
@@ -2593,7 +2678,7 @@ async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
       const activos = sdr.tecnico.bots_activos;
       return h('div', { class: 'stack' },
         activos.includes('orquestador') ? despertadorCard(clientId, sdr, reload, 'orquestador') : null,
-        activos.includes('seguimiento') ? despertadorCard(clientId, sdr, reload, 'seguimiento') : null);
+        activos.includes('followup') ? despertadorCard(clientId, sdr, reload, 'followup') : null);
     }
     default: return h('div');
   }

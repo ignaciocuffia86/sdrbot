@@ -36,7 +36,7 @@ const ok = async (t, op, body) => {
   assert.equal(r.status, 200, `${op}: ${JSON.stringify(r.error)}`);
   return r.data;
 };
-const SEG = { bot: 'seguimiento', tarea: 'respuestas' };
+const SEG = { bot: 'followup', tarea: 'respuestas' };
 const uidDe = async (messageId) => {
   const found = await ok(tok.c, 'search', { mailbox: BUZON, subject: ASUNTO });
   const m = found.messages.find((x) => x.message_id === messageId);
@@ -58,7 +58,7 @@ before(async () => {
   });
   // Quién toma a los interesados es de la campaña (migración 024): si la CLI lo carga en Empresa,
   // pasa a las campañas, acá la «principal».
-  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'seguimiento'], ajustes: AJUSTES });
+  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'enrichment', 'copywriter', 'followup'], ajustes: AJUSTES });
   const principal = (await store.asOwner((c) => c.query(`select ajustes from sdr.campana where client_id = $1 and clave = 'principal'`, [C]))).rows[0];
   assert.equal(principal.ajustes.responsable_email, RESPONSABLE);
   assert.equal((await sdr.config(C)).ajustes.responsable_email, undefined);

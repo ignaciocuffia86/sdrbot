@@ -123,8 +123,8 @@ test('campañas: el cliente operado crea un borrador; el volumen y la activació
   assert.equal(webinar.calibracion_mails, 5);
   assert.deepEqual(d.efectivos.valores.prueba_social, ['Retail: 40 % menos de regresión']);
   // Quién toma a los interesados es de cada campaña: el de la «principal» no le vale al webinar.
-  assert.deepEqual(d.faltantes.map((f) => f.clave), ['icp', 'roles_objetivo', 'buzones', 'cuentas_por_dia', 'fin', 'links_permitidos',
-    'responsable_positivos', 'responsable_email', 'idioma']);
+  // Lo de la campaña (ICP, roles, a quién derivar) está en las reglas de los bots: sólo falta por dónde sale.
+  assert.deepEqual(d.faltantes.map((f) => f.clave), ['buzones']);
   assert.equal(d.efectivos.valores.responsable_email, undefined);
 
   // El orquestador se entera de lo que hace el cliente, en la campaña que corresponde.
@@ -238,11 +238,11 @@ test('campañas: duplicar valida el nombre como crear y editar (una línea, sin 
 });
 
 test('campañas: la «principal» activa se puede editar aunque le falte algo, mientras no le falte más', async () => {
-  // Una «principal» migrada sin propuesta (el cliente no tenía oferta).
+  // Lo de la campaña vive en las reglas: editar un texto no la frena; sacarle los buzones, sí.
   await q(`update sdr.campana set ajustes = ajustes - 'propuesta' where id = $1`, [principal.id]);
   const url = `/clients/${A}/sdr/campanas/${principal.id}`;
   assert.equal(ok(await u.a.call('PUT', url, { nombre: 'Principal AR' })).campana.nombre, 'Principal AR');
-  assert.match((await u.bigua.call('PUT', url, { cuentas_por_dia: 0 })).body.error.message, /la campaña está activa/);
+  assert.match((await u.bigua.call('PUT', url, { buzones: [] })).body.error.message, /la campaña está activa/);
 });
 
 test('campañas: un cliente no ve ni toca las campañas de otro', async () => {
@@ -481,10 +481,8 @@ test('campañas: el perfil de LinkedIn lo elige Biguá, tiene que existir, y alc
   const k = ok(await u.bigua.call('GET', url));
   assert.equal(k.campana.dripify_perfil, 'lara');
   assert.equal(k.dripify_defecto, 88);
-  // Sin buzones ya no falta nada de canales: lo que queda es el volumen.
-  const falta = await u.bigua.call('PUT', url, { estado: 'activa' });
-  assert.doesNotMatch(falta.body.error.message, /buzón/);
-  assert.match(falta.body.error.message, /cuentas nuevas por día/);
+  // Sin buzones, con el perfil de LinkedIn ya no falta nada.
+  assert.deepEqual(k.faltantes, []);
   // Duplicar copia el perfil.
   const copia = ok(await u.bigua.call('POST', `${url}/duplicar`, {}));
   assert.equal(ok(await u.bigua.call('GET', `/clients/${A}/sdr/campanas/${copia.id}`)).campana.dripify_perfil, 'lara');

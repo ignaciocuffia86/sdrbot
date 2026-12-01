@@ -9,7 +9,8 @@ import { errors, GatewayError } from '../errors.mjs';
 import { CAMPOS, CAMPOS_CAMPANA, CAMPOS_EMPRESA, idiomaCorto, leerRegla, ordenar, pieDelMail, tieneLegado, tieneLegado024, tituloCampana, tituloDe } from './ajustes.mjs';
 import * as noContactar from './no_contactar.mjs';
 import * as enCampana from './en_campana.mjs';
-import { esProductor, productorDe } from './bots.mjs';
+import { BOTS, CATALOGO } from './bots.mjs';
+import * as reglas from './reglas.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -36,6 +37,13 @@ async function configDe(c, clientId) {
 }
 
 async function versionDe(c, cfg) {
+  // Las reglas propias del cliente (docs/36) mandan sobre las publicadas.
+  if (cfg?.client_id) {
+    const { rows } = await c.query(
+      `select coalesce((select max(id) from sdr.regla_doc_historial where client_id = $1), 0)::int as n
+        where exists (select 1 from sdr.regla_doc where client_id = $1)`, [cfg.client_id]);
+    if (rows.length) return `cliente-${rows[0].n}`;
+  }
   if (cfg?.version_fija) return cfg.version_fija;
   const { rows } = await c.query(`select version from sdr.playbook_canal where canal = $1`, [cfg?.canal ?? 'estable']);
   if (!rows.length) throw errorsSdr.sinReglas();
@@ -183,15 +191,14 @@ export function seccionesCliente(clientId, nombreCliente, cfg, extra = {}, { por
       'quién toma a los interesados son los de acá: no los busques en Empresa ni en otra campaña.',
     `Calibración: ${textoCalibracion(total(k), k.usadas)}`];
     if (k.tipo === 'lista') {
-      c.push('', '**Lista del cliente:** esta campaña no busca cuentas por avisos. Sus cuentas son las que cargó el cliente desde un ' +
-        `archivo: salen con \`registro_cuentas_de_lista(campana: "${k.clave}")\`, en su orden. Para trabajarlas, seguí la tarea ` +
-        '`lista` del prospector (`reglas_manual(prospector, lista)`).');
+      c.push('', '**Lista del cliente:** esta campaña no busca cuentas. Sus cuentas son las que cargó el cliente desde un ' +
+        'archivo: entran como candidatas, en su orden, con las personas y la nota de cada fila (`datos_del_cliente`).');
     }
     // Fuentes (docs/29): una prospección con cuentas que no salen de los avisos de ASCI.
     if (k.tipo !== 'lista' && ['hubspot', 'apify'].includes(valores.origen_cuentas)) {
       c.push('', `**Fuentes:** las cuentas de esta campaña salen de ${valores.origen_cuentas === 'hubspot' ? 'el HubSpot del cliente' : 'Apify'}, ` +
-        `no de los avisos de ASCI. Seguí la sección «Cuentas desde ${valores.origen_cuentas === 'hubspot' ? 'HubSpot' : 'Apify'}» de tus reglas ` +
-        '(`reglas_manual(prospector, diaria)`), con «Cómo se arman las cuentas en esa fuente» de abajo.');
+        `no de los avisos de ASCI: las trae el \`${valores.origen_cuentas === 'hubspot' ? 'segmentador_hubspot' : 'scraper_apify'}\`, con ` +
+        '«Cómo se arman las cuentas en esa fuente» de abajo.');
     }
     if (Object.keys(propios).length) c.push('', AVISO_DATOS_CLIENTE, ...lineasDeAjustes(propios, tituloCampana));
     out.push({ seccion: `campana-${k.clave}`, titulo: `Campaña: ${enCampana.citaNombre(k.nombre)}`,
@@ -234,11 +241,16 @@ export async function manual(clientId, bot, tarea, seccion) {
     const cfg = await configDe(c, clientId);
     const version = await versionDe(c, cfg);
     const { rows: cli } = await c.query(`select name from mailgw.client where id = $1`, [clientId]);
-    const { rows } = await c.query(
-      `select bot, tarea, orden, seccion, titulo, resumen, contenido from sdr.playbook_seccion
-        where version = $1 and bot in ('*', $2) and tarea in ('*', $3)
-          and not (bot = '*' and tarea = 'rutina')
-        order by (bot = '*') desc, (tarea = '*') desc, orden`, [version, bot, tarea]);
+    const propias = await reglas.delCliente(c, clientId);
+    const orden = (r) => (r.bot === '*' ? 0 : 2) + (r.tarea === '*' ? 0 : 1);
+    const rows = propias
+      ? propias.secciones.filter((s) => ['*', bot].includes(s.bot) && ['*', tarea].includes(s.tarea))
+        .sort((x, y) => orden(x) - orden(y) || x.orden - y.orden)
+      : (await c.query(
+        `select bot, tarea, orden, seccion, titulo, resumen, contenido from sdr.playbook_seccion
+          where version = $1 and bot in ('*', $2) and tarea in ('*', $3)
+            and not (bot = '*' and tarea = 'rutina')
+          order by (bot = '*') desc, (tarea = '*') desc, orden`, [version, bot, tarea])).rows;
     // Las reglas que leen la campaña nombran sus secciones («campana-<clave>»); las de antes, no.
     const porCampana = rows.some((r) => r.contenido.includes('campana-<clave>'));
     const delCliente = seccionesCliente(clientId, cli[0]?.name ?? clientId, cfg,
@@ -263,6 +275,15 @@ export async function manual(clientId, bot, tarea, seccion) {
   });
 }
 
+// La descripción de un bot en Grok, y nada más: sus reglas las pide al gateway (docs/33).
+export function descripcionEnGrok(bot, nombre, clientId) {
+  const que = CATALOGO[bot]?.descripcion ?? '';
+  return `Bot «${bot}» del SDR de Biguá para ${nombre} (cliente \`${clientId}\`). ${que} Trabaja sólo con las herramientas de SDRBOT ` +
+    `y de los conectores que nombran sus reglas. Antes de hacer cualquier cosa pide sus reglas con reglas_manual (bot «${bot}») y las ` +
+    'sigue. No usa lo que recuerda de otras conversaciones para decidir: lo que vale está en las reglas y en el registro. No guarda en ' +
+    'memoria datos de personas ni del cliente.';
+}
+
 export async function alta(clientId) {
   return asClient(clientId, async (c) => {
     const cfg = await configDe(c, clientId);
@@ -270,18 +291,25 @@ export async function alta(clientId) {
     const version = await versionDe(c, cfg);
     const { rows: cli } = await c.query(`select name from mailgw.client where id = $1`, [clientId]);
     const nombre = cli[0]?.name ?? clientId;
-    const { rows: tpl } = await c.query(
+    const propias = await reglas.delCliente(c, clientId);
+    const tpl = propias ? (propias.plantilla ? [{ contenido: propias.plantilla }] : []) : (await c.query(
       `select contenido from sdr.playbook_seccion where version = $1 and bot = '*' and tarea = 'rutina' and seccion = 'plantilla'`,
-      [version]);
+      [version])).rows;
     if (!tpl.length) throw errorsSdr.sinReglas();
-    const { rows } = await c.query(
-      `select bot, nombre, tarea, cron, timing, disparo, descripcion, etapa from sdr.playbook_rutina
-        where version = $1 and bot = any($2) order by bot, nombre`, [version, cfg.bots_activos]);
+    const rows = propias
+      ? propias.rutinas.filter((r) => cfg.bots_activos.includes(r.bot))
+        .map((r) => ({ timing: 'flexible', disparo: 'horario', ...r })).sort((x, y) => `${x.bot}${x.nombre}`.localeCompare(`${y.bot}${y.nombre}`))
+      : (await c.query(
+        `select bot, nombre, tarea, cron, timing, disparo, descripcion, etapa from sdr.playbook_rutina
+          where version = $1 and bot = any($2) order by bot, nombre`, [version, cfg.bots_activos])).rows;
     const render = (r) => tpl[0].contenido
       .replaceAll('{bot}', r.bot).replaceAll('{tarea}', r.tarea).replaceAll('{cliente}', nombre)
       .replaceAll('{cliente_id}', clientId).replaceAll('{descripcion}', r.descripcion);
     return {
       version, cliente: nombre, cliente_id: clientId, zona_horaria: cfg.zona_horaria,
+      // Los bots que tiene que haber en la cuenta de Grok, con el texto exacto de su descripción
+      // (docs/33), y los conectores que necesitan además de SDRBOT.
+      bots: cfg.bots_activos.map((b) => ({ bot: b, descripcion: descripcionEnGrok(b, nombre, clientId) })),
       instrucciones: 'Creá una routine por ítem en el bot indicado, con el cron en la zona horaria del cliente, ' +
         'el timing indicado y exactamente este prompt. Si una routine con ese nombre ya existe, actualizala en vez ' +
         'de duplicarla. Las de disparo webhook: no escribas su URL ni su clave en el chat; decile al operador que las copie ' +
@@ -541,13 +569,12 @@ export async function guardarCuenta(clientId, a, meta) {
     // La campaña que toma la cuenta: la que mandó el bot o, para una cuenta nueva, la «principal».
     const destino = a.campana ? await enCampana.porClave(c, clientId, a.campana) : (actual ? null : await enCampana.principal(c, clientId));
     if (destino) a = { ...a, campana_id: destino.id };
-    // Un productor deja la cuenta como candidata para el bot de contactos (docs/34 §3).
-    let candidata = null;
-    if (a.etapa === 'candidata') {
-      ({ a, candidata, aviso } = await prepararCandidata(c, clientId, a, actual, destino, meta, aviso));
-    } else {
-      const { etapa: _e, fuente_detalle: _d, fuente_ref: _r, ...resto } = a;
+    // La etapa la deja cada bot (docs/36): así se coordinan por el registro. La fuente, el que la trajo.
+    {
+      const { fuente_detalle: detalle, fuente_ref: ref, ...resto } = a;
       a = resto;
+      if (a.etapa && a.etapa !== actual?.etapa) a.etapa_at = new Date();
+      if (detalle || ref) a.fuente = { bot: meta.bot ?? null, ...(detalle ? { detalle } : {}), ...(ref ? { ref } : {}) };
     }
     if (!actual) {
       if (!a.nombre) throw new GatewayError('invalid_request', 'Para crear una cuenta hace falta el nombre.', 400);
@@ -560,7 +587,6 @@ export async function guardarCuenta(clientId, a, meta) {
       if (rows[0].estado === 'excluida') {
         await insertarEvento(c, clientId, { tipo: 'cuenta.excluida', cuenta_id: rows[0].id, datos: { motivo: rows[0].estado_motivo } }, { ...meta, version });
       }
-      if (candidata) await pasoDeEtapa(c, clientId, rows[0], null, 'candidata', { ...meta, version });
       return { creada: true, cuenta: cuentaParaBot(rows[0]), ...conAviso(aviso) };
     }
     if (destino && destino.id !== actual.campana_id) {
@@ -575,51 +601,12 @@ export async function guardarCuenta(clientId, a, meta) {
     if (a.estado === 'excluida' && actual.estado !== 'excluida') {
       await insertarEvento(c, clientId, { tipo: 'cuenta.excluida', cuenta_id: actual.id, datos: { motivo: a.estado_motivo ?? null } }, { ...meta, version });
     }
-    if (candidata) await pasoDeEtapa(c, clientId, rows[0], actual.etapa ?? null, 'candidata', { ...meta, version });
     return { creada: false, cuenta: cuentaParaBot(rows[0]), ...conAviso(aviso) };
   });
 }
 
 const AVISO_NO_CONTACTAR = 'La empresa está en la lista de no contactar del cliente: quedó excluida. No busques ni reveles a nadie de ella.';
 const conAviso = (aviso) => (!aviso ? {} : aviso === AVISO_NO_CONTACTAR ? { no_contactar: true, aviso } : { aviso });
-
-// Una candidata (docs/34 §3): la deja un productor con su tesis, en una campaña cuyo origen es el
-// suyo, y sólo si la cuenta es nueva o nadie la trabajó todavía. Si no se puede, la cuenta se guarda
-// igual (sin etapa) y el aviso dice por qué.
-async function prepararCandidata(c, clientId, a, actual, destino, meta, aviso) {
-  const { etapa: _e, fuente_detalle: detalle, fuente_ref: ref, ...resto } = a;
-  if (!(resto.tesis ?? actual?.tesis)) {
-    throw new GatewayError('candidata_sin_tesis',
-      'Una candidata lleva su tesis: por qué esta cuenta, hoy, con la señal que la trajo. Sin tesis el que sigue no sabe qué escribir.', 422);
-  }
-  const k = destino ?? (actual?.campana_id ? await enCampana.porId(c, clientId, actual.campana_id) : null);
-  if (k && esProductor(meta.bot)) {
-    const origen = k.ajustes?.origen_cuentas || 'avisos_asci';
-    if (productorDe(origen) !== meta.bot) {
-      throw new GatewayError('fuente_no_es_de_la_campana',
-        `La campaña ${enCampana.citaNombre(k.nombre)} toma sus cuentas de ${origen}: las trae ${productorDe(origen)}, no ${meta.bot}.`, 409);
-    }
-  }
-  const estado = resto.estado ?? actual?.estado ?? 'en_investigacion';
-  if (estado !== 'en_investigacion') return { a: resto, candidata: null, aviso };
-  if (actual && (actual.etapa || actual.estado !== 'en_investigacion')) {
-    return { a: resto, candidata: null,
-      aviso: aviso ?? `La cuenta ya está en curso (${actual.etapa ?? actual.estado}): no vuelve a candidata. No la sigas trabajando.` };
-  }
-  return {
-    a: { ...resto, etapa: 'candidata', etapa_at: new Date(), fuente: { bot: meta.bot ?? null, ...(detalle ? { detalle } : {}), ...(ref ? { ref } : {}) } },
-    candidata: true, aviso,
-  };
-}
-
-// Anota un paso de etapa de una cuenta (lo que después mide a cada bot, docs/34 §4).
-export async function pasoDeEtapa(c, clientId, cuenta, de, a, meta = {}, motivo = null) {
-  await c.query(
-    `insert into sdr.etapa_paso (client_id, cuenta_id, campana_id, de, a, bot, corrida, version_reglas, productor, motivo)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-    [clientId, cuenta.id, cuenta.campana_id ?? null, de, a, meta.bot ?? null, meta.corrida ?? null, meta.version ?? null,
-      cuenta.fuente?.bot ?? null, motivo]);
-}
 
 // Lo que pasa en el registro cuando la lista de no contactar suma filas (docs/27 §4.3 y §4.4), por
 // cualquier camino: a mano, CSV pegado o archivo. filas: [{ valor, tipo }] ya guardadas.
@@ -677,44 +664,58 @@ export async function aplicarNoContactar(clientId, filas, { meta = { bot: 'panel
   });
 }
 
-// Las próximas cuentas de una campaña «Lista del cliente» (docs/27 §5): las que el cliente cargó
-// para prospectar, en el orden del archivo, que nadie trabajó todavía. Trabajada: la cuenta salió de
-// investigación, o alguna de sus personas ya avanzó (otro estado, un próximo paso, Dripify o una
-// aprobación pedida). Así una cuenta que espera su aprobación no vuelve a salir al otro día.
-export const LIMITE_LISTA = 50;
-// Sobre «sdr.cuenta k», con $1 el cliente y $2 la campaña. La usan el bot y el panel.
+// Las cuentas de una «Lista del cliente» que nadie trabajó todavía (docs/27 §5): entran como
+// candidatas al cargar el archivo y salen de ahí cuando el bot de contactos las deja. Sobre
+// «sdr.cuenta k», con $1 el cliente y $2 la campaña. La usa el panel.
 export const SQL_SIN_TRABAJAR = `k.client_id = $1 and k.campana_id = $2 and k.origen = 'archivo' and k.uso = 'prospectar'
-        and k.estado = 'en_investigacion'
-        and not exists (select 1 from sdr.prospecto p where p.client_id = k.client_id and p.cuenta_id = k.id
-              and (p.estado <> 'investigado' or p.proximo_paso is not null or p.dripify is not null
-                   or exists (select 1 from sdr.aprobacion a where a.client_id = p.client_id and a.prospecto_id = p.id)))`;
-export async function cuentasDeLista(clientId, { campana, limite }) {
+        and k.estado = 'en_investigacion' and k.etapa = 'candidata'`;
+
+// Las cuentas en una etapa (docs/36): así se pasan el trabajo los bots, sin cola ni reservas.
+export async function cuentasEnEtapa(clientId, { etapa, campana, limite = 10 }) {
   return asClient(clientId, async (c) => {
-    const k = await enCampana.porClave(c, clientId, campana);
-    if (k.tipo !== 'lista') {
-      throw new GatewayError('campana_no_es_lista',
-        `La campaña ${enCampana.citaNombre(k.nombre)} no es una «Lista del cliente»: sus cuentas salen de la búsqueda de siempre.`, 409);
-    }
-    const tope = Math.min(Math.max(1, limite ?? k.cuentas_por_dia ?? 5), LIMITE_LISTA);
-    const sinTrabajar = SQL_SIN_TRABAJAR;
+    const k = campana ? await enCampana.porClave(c, clientId, campana) : null;
+    const filtro = `k.client_id = $1 and k.etapa = $2 ${etapa === 'descartada' ? '' : "and k.estado not in ('excluida', 'descartada')"}
+      ${k ? 'and k.campana_id = $3' : ''}`;
+    const params = [clientId, etapa, ...(k ? [k.id] : [])];
     const { rows: cuentas } = await c.query(
-      `select k.* from sdr.cuenta k where ${sinTrabajar} order by k.prioridad nulls last, k.creado_at limit $3`, [clientId, k.id, tope]);
-    const { rows: [{ quedan }] } = await c.query(`select count(*)::int as quedan from sdr.cuenta k where ${sinTrabajar}`, [clientId, k.id]);
+      `select k.*, m.clave as campana_clave from sdr.cuenta k left join sdr.campana m on m.client_id = k.client_id and m.id = k.campana_id
+        where ${filtro} order by k.prioridad nulls last, k.etapa_at nulls last, k.creado_at limit ${Math.min(50, Math.max(1, limite))}`, params);
+    const { rows: [{ total }] } = await c.query(`select count(*)::int as total from sdr.cuenta k where ${filtro}`, params);
     const { rows: personas } = await c.query(
-      `select id, cuenta_id, nombre, cargo, email, email_calidad, linkedin_url, whatsapp, estado from sdr.prospecto
-        where client_id = $1 and cuenta_id = any($2) order by creado_at`, [clientId, cuentas.map((x) => x.id)]);
+      `select id, cuenta_id, nombre, cargo, area, seniority, email, email_calidad, linkedin_url, eleccion, estado, canales, proximo_paso
+         from sdr.prospecto where client_id = $1 and cuenta_id = any($2) order by creado_at`, [clientId, cuentas.map((x) => x.id)]);
     return {
-      campana: k.clave,
-      quedan,
-      cuentas: cuentas.map((x) => ({ ...cuentaParaBot(x), personas: personas.filter((p) => p.cuenta_id === x.id) })),
-      ...(quedan === 0 ? { aviso: 'La lista de esta campaña se terminó: no quedan cuentas cargadas sin trabajar. Avisale al orquestador.' } : {}),
+      etapa, total,
+      cuentas: cuentas.map(({ campana_clave: clave, ...x }) => ({ campana: clave, ...cuentaParaBot(x), personas: personas.filter((p) => p.cuenta_id === x.id) })),
     };
+  });
+}
+
+// Las personas que el CRM del cliente todavía no tiene al día, con lo que pasó desde la última vez.
+export async function novedadesCrm(clientId, { campana, limite = 20 }) {
+  return asClient(clientId, async (c) => {
+    const k = campana ? await enCampana.porClave(c, clientId, campana) : null;
+    const { rows: personas } = await c.query(
+      `select p.id, p.cuenta_id, p.nombre, p.cargo, p.email, p.linkedin_url, p.estado, p.crm_id, p.crm_documentado_at,
+              m.clave as campana, x.nombre as cuenta, x.dominio
+         from sdr.prospecto p left join sdr.cuenta x on x.client_id = p.client_id and x.id = p.cuenta_id
+         left join sdr.campana m on m.client_id = p.client_id and m.id = p.campana_id
+        where p.client_id = $1 and p.estado not in ('investigado', 'descartado')
+          and (p.crm_documentado_at is null or p.actualizado_at > p.crm_documentado_at or p.ultima_interaccion_at > p.crm_documentado_at)
+          ${k ? 'and p.campana_id = $3' : ''}
+        order by coalesce(p.ultima_interaccion_at, p.actualizado_at) limit $2`, [clientId, Math.min(50, Math.max(1, limite)), ...(k ? [k.id] : [])]);
+    const { rows: eventos } = await c.query(
+      `select e.prospecto_id, e.tipo, e.canal, e.datos, e.at from sdr.evento e join sdr.prospecto p on p.client_id = e.client_id and p.id = e.prospecto_id
+        where e.client_id = $1 and e.prospecto_id = any($2) and not e.interno and e.at > coalesce(p.crm_documentado_at, '-infinity') order by e.id`,
+      [clientId, personas.map((p) => p.id)]);
+    return { personas: personas.map((p) => ({ ...p, desde_la_ultima_vez: eventos.filter((e) => e.prospecto_id === p.id).slice(-30)
+      .map(({ prospecto_id: _p, ...e }) => e) })) };
   });
 }
 
 const CAMPOS_PROSPECTO = ['cuenta_id', 'asci_id', 'apollo_id', 'nombre', 'cargo', 'area', 'seniority', 'email', 'email_calidad',
   'linkedin_url', 'whatsapp', 'eleccion', 'estado', 'canales', 'dripify', 'proximo_paso', 'proximo_canal', 'proximo_fecha',
-  'campana_id'];
+  'campana_id', 'crm_id', 'crm_documentado_at'];
 const JSONB_PROSPECTO = new Set(['eleccion', 'dripify']);
 
 export async function guardarProspecto(clientId, a, meta) {
@@ -776,6 +777,11 @@ export async function guardarProspecto(clientId, a, meta) {
       fila = rows[0];
     } else {
       fila = actual;
+    }
+    // Documentado en el CRM: a la misma hora que su último cambio, así no vuelve a aparecer como novedad.
+    if (a.crm_documentado_at) {
+      fila = (await c.query(`update sdr.prospecto set crm_documentado_at = greatest(actualizado_at, coalesce(ultima_interaccion_at, actualizado_at))
+        where client_id = $1 and id = $2 returning *`, [clientId, fila.id])).rows[0];
     }
     // Revelado = el email aparece por primera vez.
     if (fila.email && !actual?.email) {
@@ -870,6 +876,10 @@ export async function resumen(clientId, { desde, hasta, campana }) {
         where client_id = $1 and (inicio at time zone $4)::date between $2 and $3 group by bot, estado order by bot, estado`, rango);
     const { rows: estados } = await c.query(
       `select campana_id, estado, count(*)::int as n from sdr.prospecto where client_id = $1 group by campana_id, estado order by estado`, [clientId]);
+    // La última corrida de cada bot: para ver quién se quedó quieto (docs/36).
+    const { rows: ultimas } = await c.query(
+      `select distinct on (bot) bot, tarea, inicio, fin, estado from sdr.corrida
+        where client_id = $1 and inicio > now() - interval '7 days' order by bot, inicio desc`, [clientId]);
     const { rows: campanas } = await c.query(
       `select id, client_id, clave, nombre, tipo, estado, cuentas_por_dia, calibracion_mails from sdr.campana
         where client_id = $1 and (estado <> 'borrador' or id = $2) order by (clave = 'principal') desc, nombre`, [clientId, sola?.id ?? null]);
@@ -902,6 +912,7 @@ export async function resumen(clientId, { desde, hasta, campana }) {
       desde: d, hasta: h,
       eventos: sumar(eventos, 'tipo'),
       corridas,
+      ultimas_corridas: ultimas,
       prospectos_por_estado: sumar(estados, 'estado'),
       calibracion: principal?.calibracion ?? null,
       por_campana: detalle,
@@ -1349,7 +1360,7 @@ export async function setConfig(clientId, cfg) {
       `insert into sdr.cliente_config (client_id, canal, version_fija, ajustes, bots_activos, zona_horaria, calibracion_mails,
                                        modo, tope_cuentas_dia, aprueba)
        values ($1, coalesce($2::text, 'estable'), $3::text, coalesce($4::jsonb, '{}'::jsonb),
-               coalesce($5::text[], '{orquestador,prospector}'::text[]),
+               coalesce($5::text[], $13::text[]),
                coalesce($6::text, 'America/Argentina/Buenos_Aires'), coalesce($7::int, 20),
                coalesce($9::text, 'operado'), $10::int, coalesce($12::text, 'cliente_y_bigua'))
        on conflict (client_id) do update set
@@ -1366,7 +1377,7 @@ export async function setConfig(clientId, cfg) {
        returning *`,
       [clientId, cfg.canal ?? null, cfg.version_fija ?? null, cfg.ajustes ? JSON.stringify(cfg.ajustes) : null,
         cfg.bots_activos ?? null, cfg.zona_horaria ?? null, cfg.calibracion_mails ?? null, 'version_fija' in cfg,
-        cfg.modo ?? null, cfg.tope_cuentas_dia ?? null, 'tope_cuentas_dia' in cfg, cfg.aprueba ?? null]);
+        cfg.modo ?? null, cfg.tope_cuentas_dia ?? null, 'tope_cuentas_dia' in cfg, cfg.aprueba ?? null, BOTS]);
     if (cfg.ajustes) {
       await c.query(
         `insert into sdr.ajustes_historial (client_id, ajustes, cambios, por_rol, nota) values ($1, $2, $3, 'cli', 'Cargado con la CLI')`,

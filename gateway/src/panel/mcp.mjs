@@ -136,6 +136,56 @@ const TOOLS = [
     run: (user) => S.clientesListar({ user }),
   },
   {
+    name: 'reglas_ver', soloBigua: true,
+    description: 'Las reglas de los bots de un cliente (docs/36), que Biguá escribe en el panel y los bots leen con reglas_manual: '
+      + 'sin bot, la lista de documentos (lo común, el rol y cada tarea de cada bot, el prompt de las routines y las routines), qué bots '
+      + 'no tienen las suyas y si el cliente todavía lee las publicadas; con bot y tarea («*» para lo común o el rol), el documento '
+      + 'entero y su historial.',
+    inputSchema: obj({ cliente: CLIENTE, bot: texto(31, 'El bot («copywriter») o «*» para lo común, el prompt o las routines.'),
+      tarea: texto(41, 'La tarea («diaria»), «*» para el rol o lo común, «rutina» para el prompt o «rutinas» para las routines.') }),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      if (!a.bot) return S.reglasListar(ctx);
+      return S.reglaVer({ ...ctx, params: { ...ctx.params, bot: a.bot, tarea: a.tarea ?? '*' } });
+    },
+  },
+  {
+    name: 'reglas_editar', soloBigua: true, escribe: true,
+    description: 'Reemplaza un documento de reglas de un bot del cliente (Markdown partido por «## Título»; las routines, un JSON '
+      + 'como playbooks/rutinas.json), o lo borra con contenido null. Los bots lo leen en su próxima corrida. Primero sin confirmar: '
+      + 'valida y dice qué cambia; con el OK de la persona, repetí con confirmar: true. Queda en el historial y se puede volver atrás '
+      + 'con reglas_restaurar.',
+    inputSchema: obj({ cliente: CLIENTE, bot: texto(31), tarea: texto(41), contenido: { type: ['string', 'null'], maxLength: 60000 },
+      nota: NOTA, confirmar: CONFIRMAR }, ['bot', 'tarea', 'contenido']),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      const r = await S.reglaGuardar({ ...ctx, params: { ...ctx.params, bot: a.bot, tarea: a.tarea }, body: { contenido: a.contenido, ...(a.nota ? { nota: a.nota } : {}) }, simular: !a.confirmar });
+      return a.confirmar ? r : { vista_previa: r, aviso: AVISO_CONFIRMAR };
+    },
+  },
+  {
+    name: 'reglas_restaurar', soloBigua: true, escribe: true,
+    description: 'Vuelve un documento de reglas a una versión de su historial (el id sale de reglas_ver con bot y tarea). Primero sin '
+      + 'confirmar; con el OK de la persona, confirmar: true.',
+    inputSchema: obj({ cliente: CLIENTE, bot: texto(31), tarea: texto(41), historial_id: { type: 'integer', minimum: 1 }, confirmar: CONFIRMAR },
+      ['bot', 'tarea', 'historial_id']),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      const r = await S.reglaRestaurar({ ...ctx, params: { ...ctx.params, bot: a.bot, tarea: a.tarea }, body: { historial_id: a.historial_id }, simular: !a.confirmar });
+      return a.confirmar ? r : { vista_previa: r, aviso: AVISO_CONFIRMAR };
+    },
+  },
+  {
+    name: 'reglas_copiar_publicadas', soloBigua: true, escribe: true,
+    description: 'Copia las reglas publicadas (la versión del canal del cliente) como reglas propias del cliente, para empezar a '
+      + 'editarlas. Sólo si todavía no tiene. Primero sin confirmar; con el OK de la persona, confirmar: true.',
+    inputSchema: obj({ cliente: CLIENTE, confirmar: CONFIRMAR }),
+    run: async (user, a) => {
+      const r = await S.reglasSembrar({ ...(await ctxDe(user, a)), simular: !a.confirmar });
+      return a.confirmar ? r : { vista_previa: r, aviso: AVISO_CONFIRMAR };
+    },
+  },
+  {
     name: 'alta_ver', soloBigua: true,
     description: 'El asistente de alta de un cliente (docs/29): los pasos con su estado (listo, por hacer, esperando una definición, '
       + 'no aplica), qué le falta a cada uno y lo pendiente. Para seguir un alta o ver qué queda después de alta_cargar.',

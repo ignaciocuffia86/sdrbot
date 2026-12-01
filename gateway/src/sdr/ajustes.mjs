@@ -11,7 +11,6 @@
 // la «principal» juntas): sólo para armar esa sección de las reglas, ya no se editan así (migración 022).
 
 import { GatewayError } from '../errors.mjs';
-import { faltanEnLaCadena } from './bots.mjs';
 
 const invalido = (msg) => new GatewayError('invalid_request', msg, 400);
 const prohibido = (msg) => new GatewayError('forbidden', msg, 403);
@@ -53,7 +52,7 @@ const DEF = {
   dias_aviso: { titulo: 'Antigüedad máxima del aviso (días)', tipo: 'numero', min: 3, max: 60, autogestion: true,
     ayuda: 'Sólo se prospecta una cuenta con un aviso publicado en estos últimos días. Vacío: 14.' },
   senal_avisos: { titulo: 'Señal en los avisos', tipo: 'parrafo', max: 500, cliente: false,
-    ayuda: 'Cómo le pide el prospector los avisos a ASCI (avisos_recientes). Por ejemplo: «texto: qa | tester | testing, solo_titulo: sí» o «fabricante: SAP». Vacío: lo arma con la oferta.' },
+    ayuda: 'Cómo le pide el buscador_avisos los avisos a ASCI (avisos_recientes). Por ejemplo: «texto: qa | tester | testing, solo_titulo: sí» o «fabricante: SAP». Vacío: lo arma con la oferta.' },
   llamado_accion: { titulo: 'Qué le pedimos al prospecto', tipo: 'parrafo', max: 300, cliente: true,
     ayuda: 'El pedido del final del primer mail, por ejemplo «una charla de 20 minutos esta semana». Vacío: una pregunta que se conteste en una línea.' },
   links_permitidos: { titulo: 'Links que pueden ir en los mails', tipo: 'urls', max: 300, maxItems: 3, cliente: true,
@@ -71,9 +70,11 @@ const DEF = {
   link_agenda: { titulo: 'Link de agenda', tipo: 'url', max: 300, cliente: true,
     ayuda: 'Para que un interesado elija horario (Calendly, HubSpot Meetings). Va sólo en la respuesta a un positivo, que siempre se aprueba antes.' },
   cuentas_por_dia: { titulo: 'Cuentas nuevas por día', tipo: 'numero', min: 0, max: 100, autogestion: true,
-    ayuda: 'Lo que el orquestador le pide al prospector cada día.' },
+    ayuda: 'El cupo de cada etapa de la cadena de bots por día.' },
   buzones: { titulo: 'Qué buzón usar para qué', tipo: 'parrafo', max: 600, autogestion: true,
     ayuda: 'Por ejemplo: «ventas@ para Argentina, info@ para Chile».' },
+  crm_documentar: { titulo: 'Cómo se documenta en el CRM', tipo: 'parrafo', max: 1500, cliente: false,
+    ayuda: 'Para el documentador_crm, con los nombres del HubSpot del cliente: a qué propietario se asignan los contactos que crea, qué propiedad marca que vienen del SDR, en qué etapa del ciclo de vida entran, si se crean negocios y en qué pipeline. Vacío: crea contacto, empresa y una nota, sin cambiar nada más.' },
   acepta_mails_extrapolados: { titulo: 'Acepta mails extrapolados', tipo: 'si_no', autogestion: true,
     ayuda: 'Si se le escribe a un mail deducido del patrón de la empresa y no verificado.' },
   can_spam: { titulo: 'Envíos a EE.UU. (CAN-SPAM)', tipo: 'si_no', cliente: false,
@@ -112,6 +113,7 @@ export const CAMPOS_EMPRESA = armar([
   ['direccion_postal', 'identidad'],
   ['firma', 'voz'],
   ['acepta_mails_extrapolados', 'operacion'],
+  ['crm_documentar', 'operacion'],
 ]);
 
 // Lo que era de Empresa y desde la migración 024 es sólo de la campaña. Si llega a Empresa por otro
@@ -145,7 +147,7 @@ export const CAMPOS_CAMPANA = armar([
   ['icp', 'audiencia'],
   ['roles_objetivo', 'audiencia'],
   ['excluir', 'audiencia'],
-  ['senal_avisos', 'audiencia', { ayuda: 'Cómo le pide el prospector los avisos a ASCI (avisos_recientes). Por ejemplo: «texto: qa | tester | testing, solo_titulo: sí» o «fabricante: SAP». Vacío: lo arma con la propuesta.' }],
+  ['senal_avisos', 'audiencia', { ayuda: 'Cómo le pide el buscador_avisos los avisos a ASCI (avisos_recientes). Por ejemplo: «texto: qa | tester | testing, solo_titulo: sí» o «fabricante: SAP». Vacío: lo arma con la propuesta.' }],
   ['dias_aviso', 'audiencia'],
   ['origen_cuentas', 'fuentes'],
   ['origen_detalle', 'fuentes'],
@@ -479,55 +481,24 @@ export function controlarTope(actual, cambios, { tope = null, otrasActivas = 0 }
 const dos = (n) => String(n).padStart(2, '0');
 const fecha = (v) => (v instanceof Date ? `${v.getFullYear()}-${dos(v.getMonth() + 1)}-${dos(v.getDate())}` : String(v));
 
-// Lo que le falta a una campaña para activarla (docs/21 §3.2: «una campaña no se puede activar con
-// puntos pendientes»). campana: la fila con sus ajustes y buzones (lista de ids); empresa: los
-// ajustes de Empresa; bots: los bots activos del cliente (sin el dato, no se controla la cadena).
+// Lo que le falta a una campaña para activarla: sólo lo que el gateway necesita para mandar (docs/36).
+// Qué se ofrece, a quién, quién firma y de dónde salen las cuentas está en las reglas del cliente.
+// campana: la fila con sus ajustes y buzones (lista de ids); empresa: los ajustes de Empresa.
 // Devuelve [{ bloque, clave, mensaje }], vacío si se puede activar.
-export function faltantesParaActivar(campana, empresa = {}, bots) {
+export function faltantesParaActivar(campana, empresa = {}) {
   const a = campana.ajustes ?? {};
   const tipo = TIPOS[campana.tipo] ?? TIPOS.prospeccion;
   const faltan = [];
   const falta = (bloque, clave, mensaje) => faltan.push({ bloque, clave, mensaje });
-  if (!a.propuesta) falta('propuesta', 'propuesta', 'Falta la propuesta de la campaña.');
-  if (!tipo.sinSenal) {
-    if (!a.icp) falta('audiencia', 'icp', 'Falta a quién le venden.');
-    if (!a.roles_objetivo?.length) falta('audiencia', 'roles_objetivo', 'Faltan los cargos a los que se escribe.');
-  }
-  // Una lista: los cargos, para buscar a quien decide cuando la fila no trae contacto, y al menos
-  // una cuenta cargada (campana.cuentas_de_lista la cuenta quien llama; sin el dato, no se exige).
-  if (tipo.lista) {
-    if (!a.roles_objetivo?.length) falta('audiencia', 'roles_objetivo', 'Faltan los cargos a los que se escribe cuando la fila no trae contacto.');
-    if (campana.cuentas_de_lista === 0) falta('lista', 'lista', 'Falta cargar la lista de cuentas (Subir Excel o CSV, abajo).');
-  }
-  // Sin buzones, la campaña puede ir sólo por LinkedIn si eligió su perfil (docs/32 §6.4: LinkedIn
-  // sale antes, mientras se calientan las casillas).
+  // Una lista: al menos una cuenta cargada (campana.cuentas_de_lista la cuenta quien llama; sin el dato, no se exige).
+  if (tipo.lista && campana.cuentas_de_lista === 0) falta('lista', 'lista', 'Falta cargar la lista de cuentas (Subir Excel o CSV, abajo).');
+  // Sin buzones, la campaña puede ir sólo por LinkedIn si eligió su perfil.
   if (!(campana.buzones ?? []).length && !campana.dripify_perfil) {
     falta('ritmo', 'buzones', 'Falta elegir al menos un buzón, o el perfil de LinkedIn si la campaña va sólo por LinkedIn.');
   }
-  if (!campana.cuentas_por_dia) falta('ritmo', 'cuentas_por_dia', 'Faltan las cuentas nuevas por día.');
-  if (tipo.fechas && (!campana.inicio || !campana.fin)) falta('objetivo', 'fin', 'Una campaña de evento necesita inicio y fin.');
-  if (tipo.links && !a.links_permitidos?.length) falta('mensajes', 'links_permitidos', 'Falta el link de inscripción.');
-  // Otra fuente que no sea ASCI necesita su detalle: sin él, el bot no sabe qué buscar.
-  if (!tipo.sinSenal && a.origen_cuentas && a.origen_cuentas !== 'avisos_asci' && !a.origen_detalle) {
-    falta('fuentes', 'origen_detalle', 'Falta cómo se arman las cuentas en su fuente (HubSpot o Apify).');
-  }
-  // Cada etapa de la cadena la hace un bot (docs/34): su productor, el de contactos y el redactor.
-  if (bots) {
-    const faltanBots = faltanEnLaCadena(bots, campana, tipo);
-    if (faltanBots.length) {
-      falta('fuentes', 'bots_activos', `Faltan bots activos en el cliente (Administración → Operación): ${faltanBots.map((b) => `${b.bot}, que ${b.motivo}`).join('; ')}.`);
-    }
-  }
-  // Un interesado se deriva en copia a quien lo toma (docs/26): sin su nombre y su mail, la respuesta
-  // a un positivo no puede salir. Es de cada campaña (el AM de la vertical, del territorio…).
-  if (!a.responsable_positivos) falta('respuestas', 'responsable_positivos', 'Falta quién toma a los interesados.');
-  if (!a.responsable_email) falta('respuestas', 'responsable_email', 'Falta el mail de quien toma a los interesados.');
-  // Sin idioma, los bots escriben en español neutro: una campaña en inglés saldría mal sin que nadie lo note.
-  if (!a.idioma) falta('mensajes', 'idioma', 'Falta en qué idioma se escribe.');
   if (a.can_spam && !empresa.direccion_postal) {
     falta('empresa', 'direccion_postal', 'Falta la dirección postal en Empresa: los mails a EE.UU. (CAN-SPAM) la llevan al pie.');
   }
-  if (!empresa.nombre_comercial) falta('empresa', 'nombre_comercial', 'Falta el nombre comercial en Empresa.');
   return faltan;
 }
 

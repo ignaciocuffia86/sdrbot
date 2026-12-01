@@ -134,6 +134,11 @@ route('POST', '/clients/:client/domains/check', S.dominiosVerificar);
 route('PUT', '/clients/:client/domains/:domain/selectors', S.dominioSelectores);
 route('GET', '/clients/:client/asistente/:ambito', S.asistenteVer);
 route('PUT', '/clients/:client/asistente/:ambito/:paso', S.asistentePasoGuardar);
+route('GET', '/clients/:client/reglas', S.reglasListar);
+route('POST', '/clients/:client/reglas/sembrar', S.reglasSembrar);
+route('GET', '/clients/:client/reglas/:bot/:tarea', S.reglaVer);
+route('PUT', '/clients/:client/reglas/:bot/:tarea', S.reglaGuardar);
+route('POST', '/clients/:client/reglas/:bot/:tarea/restaurar', S.reglaRestaurar);
 
 // ---------------------------------------------------------------- despacho
 

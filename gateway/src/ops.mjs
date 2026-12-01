@@ -15,6 +15,7 @@ import { sendRaw, verifySmtp } from './mail/smtp.mjs';
 import { SDR_OPS } from './sdr/ops.mjs';
 import * as sdr from './sdr/store.mjs';
 import { controlarDestinatarios } from './sdr/correo.mjs';
+import * as envios from './envios.mjs';
 
 // ---------------------------------------------------------------- esquemas comunes
 
@@ -402,7 +403,39 @@ const MAIL_OPS = [
   },
 ];
 
-export const OPS = [...MAIL_OPS, ...SDR_OPS];
+// Envíos repartidos en el día (migración 029): los mismos argumentos que `enviar`.
+const SEND = MAIL_OPS.find((o) => o.op === 'send');
+const ENVIO_OPS = [
+  {
+    op: 'schedule', mcp: 'programar_envio', scope: 'send',
+    description: 'Como enviar, pero repartido en el día para cuidar la entregabilidad: el gateway le da al mail una hora ' +
+      `en la ventana de envío del buzón (de ${envios.VENTANA.desde}:00 a ${envios.VENTANA.hasta}:00, lunes a viernes, en la zona ` +
+      'horaria del buzón), espaciada según su tope del día y con variación al azar, y lo manda a esa hora con los mismos ' +
+      'controles de enviar (si la persona respondió, se dio de baja o la campaña se pausó, se cancela con el motivo). Usalo ' +
+      'para los primeros mails y los seguimientos; las respuestas salen en el momento con responder. Devuelve la hora (enviar_at).',
+    schema: SEND.schema,
+    handler: (ctx, a) => envios.programar(ctx, a),
+    summary: (r) => ({ enviar_at: r.enviar_at, duplicate: Boolean(r.duplicate) }),
+  },
+  {
+    op: 'schedule_list', mcp: 'envios_programados', scope: 'send',
+    description: 'Los envíos programados con programar_envio: cuándo sale cada uno y en qué quedó (pendiente, enviado, ' +
+      'cancelado con su motivo, error). Por estado o por buzón.',
+    schema: obj({ estado: { enum: ['pendiente', 'enviando', 'enviado', 'cancelado', 'error'] }, buzon: { type: 'string', maxLength: 320 },
+      limite: { type: 'integer', minimum: 1, maximum: 200, default: 50 } }),
+    handler: (ctx, a) => envios.listar(ctx, a),
+    summary: (r) => ({ envios: r.envios.length }),
+  },
+  {
+    op: 'schedule_cancel', mcp: 'cancelar_envio', scope: 'send',
+    description: 'Cancela un envío programado que todavía no salió (por id o por su idempotency_key), con el motivo.',
+    schema: obj({ id: { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' }, idempotency_key: idem, motivo: { type: 'string', maxLength: 300 } }),
+    handler: (ctx, a) => envios.cancelar(ctx, a),
+    summary: (r) => ({ cancelado: r.cancelado }),
+  },
+];
+
+export const OPS = [...MAIL_OPS, ...ENVIO_OPS, ...SDR_OPS];
 
 // ---------------------------------------------------------------- despacho
 
@@ -432,7 +465,8 @@ export async function runOp(ctx, o, rawArgs) {
     await store.audit({
       clientId: ctx.clientId, tokenId: ctx.tokenId, accountId: ctx.accountId, op: o.op, ok: true,
       // bot: qué bot llamó (lo dicen los bots del SDR); con eso el alta sabe que la cuenta de Grok anda.
-      detail: { mailbox: args.mailbox ?? null, ms: Date.now() - started, ...(args.bot ? { bot: args.bot } : {}), ...(ctx.oauth ? { via: ctx.tokenName } : {}), ...(o.summary ? o.summary(result) : {}) },
+      detail: { mailbox: args.mailbox ?? null, ms: Date.now() - started, ...(args.bot ? { bot: args.bot } : {}), ...(ctx.oauth ? { via: ctx.tokenName } : {}),
+        ...(ctx.programado ? { programado: true } : {}), ...(o.summary ? o.summary(result) : {}) },
     });
     return result;
   } catch (e) {
