@@ -158,6 +158,10 @@ por un chat ni un mail.
 
 ## 8. Cuenta de Grok Bot
 
+> **Desde el 01/12/2026, el arranque está en [`33`](33-arranque-de-los-bots-en-grok.md)**: tres bots, el
+> conector con «Conectar», y el `orquestador` guía el resto con sus reglas (`playbooks/orquestador/alta.md`),
+> que tienen los textos de las reglas personalizadas. Los pasos de abajo quedan como referencia.
+
 En la cuenta de Grok Bot del cliente:
 
 1. **Tres bots**, con estos nombres exactos: `orquestador`, `prospector`, `seguimiento`.

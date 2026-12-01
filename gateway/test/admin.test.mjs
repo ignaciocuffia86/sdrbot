@@ -785,15 +785,18 @@ test('asistente de alta: el estado sale de los datos, se pausa por paso y por ca
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/linkedin', { estado: 'esperando' })).status, 400, 'hay que decir qué falta');
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/linkedin', { estado: 'esperando', que: 'Si contratan Dripify' })).status, 200);
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/whatsapp', { estado: 'no_aplica' })).status, 200);
-  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/grok', { estado: 'listo' })).status, 200);
+  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/asci', { estado: 'listo' })).status, 200);
+  // La cuenta de Grok y las routines se comprueban con lo que hacen los bots en el gateway.
+  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/grok', { estado: 'listo' })).status, 400);
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/buzones', { estado: 'listo' })).status, 400, 'un buzón se comprueba con los datos');
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/campo:tono', { estado: 'no_aplica' })).status, 400);
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/inventado', { estado: 'no_aplica' })).status, 404);
   d = await ver();
   assert.deepEqual([paso(d, 'linkedin').estado, paso(d, 'linkedin').que], ['esperando', 'Si contratan Dripify']);
   assert.equal(paso(d, 'whatsapp').estado, 'no_aplica');
-  assert.equal(paso(d, 'grok').estado, 'listo');
-  assert.equal(d.listos, 3, 'sdr, whatsapp (no aplica) y grok; empresa espera la firma');
+  assert.equal(paso(d, 'asci').estado, 'listo');
+  assert.notEqual(paso(d, 'grok').estado, 'listo');
+  assert.equal(d.listos, 3, 'sdr, whatsapp (no aplica) y asci; empresa espera la firma');
   assert.equal(d.esperando, 2);
 
   // Volver a «por hacer».
@@ -883,4 +886,36 @@ test('buzones desde un archivo: vista previa sin contraseñas, carga los nuevos 
   // Un usuario de otro cliente no puede importar en este.
   const otro = await usuarioDeOtroCliente();
   assert.equal((await otro.call('POST', `${path}/previa`, body)).status, 404);
+});
+
+
+test('alta: la cuenta de Grok y las routines se marcan solas con lo que hacen los bots en el gateway', async () => {
+  const sdr = await import('../src/sdr/store.mjs');
+  const C = 'adm-grok';
+  await store.upsertClient(C, 'Cliente Grok');
+  // Una versión propia de las reglas, con una routine por bot.
+  await sdr.publicar({ version: 'adm-grok-1', notas: 'prueba', secciones: [], rutinas: [
+    { bot: 'orquestador', nombre: 'SDR · plan del día', tarea: 'diaria', cron: '45 8 * * 1-5', descripcion: 'plan' },
+    { bot: 'prospector', nombre: 'SDR · aprobados', tarea: 'ejecutar_aprobados', cron: '30 11 * * 1-5', descripcion: 'aprobados' },
+  ] });
+  await sdr.setConfig(C, { bots_activos: ['orquestador', 'prospector'], version_fija: 'adm-grok-1' });
+  const ver = async () => (await ctx.bigua.call('GET', `/clients/${C}/asistente/alta`)).body.data;
+  const paso = (d, k) => d.pasos.find((p) => p.clave === k);
+  let d = await ver();
+  assert.match(paso(d, 'grok').falta, /orquestador, prospector/);
+
+  // El orquestador lee sus reglas (queda en la auditoría con su bot); el prospector abre una corrida.
+  await store.audit({ clientId: C, op: 'reglas_manual', ok: true, detail: { bot: 'orquestador' } });
+  await store.asOwner((c) => c.query(`insert into sdr.corrida (client_id, bot, tarea, version_reglas) values ($1, 'prospector', 'diaria', 'x')`, [C]));
+  d = await ver();
+  assert.equal(paso(d, 'grok').estado, 'listo');
+
+  // Las routines: listo recién cuando corrió cada una (la del prospector todavía no).
+  assert.match(paso(d, 'routines').falta, /SDR · plan del día \(orquestador\), SDR · aprobados \(prospector\)/);
+  await store.asOwner((c) => c.query(`insert into sdr.corrida (client_id, bot, tarea, version_reglas) values ($1, 'orquestador', 'diaria', 'x')`, [C]));
+  d = await ver();
+  assert.match(paso(d, 'routines').falta, /^Todavía no corrieron: SDR · aprobados \(prospector\)/);
+  await store.asOwner((c) => c.query(`insert into sdr.corrida (client_id, bot, tarea, version_reglas) values ($1, 'prospector', 'ejecutar_aprobados', 'x')`, [C]));
+  d = await ver();
+  assert.equal(paso(d, 'routines').estado, 'listo');
 });
