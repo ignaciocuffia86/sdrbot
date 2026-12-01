@@ -12,7 +12,7 @@ import * as S from '../src/admin/servicio.mjs';
 import { activate, createUser } from '../src/admin/auth.mjs';
 import { newToken, aadFor, encryptSecret } from '../src/crypto.mjs';
 import { startServer } from '../src/server.mjs';
-import { startSmtp, gw, HOST, PORTS, USERS } from './helpers.mjs';
+import { startSmtp, gw, EQUIPO, HOST, PORTS, USERS } from './helpers.mjs';
 
 process.env.OAUTH_FIRMA ??= crypto.randomBytes(32).toString('base64');
 
@@ -44,7 +44,8 @@ before(async () => {
     smtp_host: HOST, smtp_port: PORTS.smtps, smtp_security: 'tls',
     timezone: 'America/Argentina/Buenos_Aires', daily_send_cap: 40, append_sent: false,
   });
-  await sdr.setConfig(C, { bots_activos: ['orquestador', 'prospector'], calibracion_mails: 3 });
+  // La calibración alcanza para todas las pruebas: cada texto que guarda el redactor nace con su aprobación.
+  await sdr.setConfig(C, { bots_activos: EQUIPO, calibracion_mails: 40 });
   const { token: t, hash } = newToken();
   await store.createToken(C, 'bots', hash, ['read', 'send', 'sdr'], null);
   tok = t;
@@ -66,14 +67,19 @@ async function ok(op, body) {
 const call = async (op, body) => { const r = await api.call(tok, op, body); return { status: r.status, error: r.body.error, data: r.body.data }; };
 
 let n = 0;
+// Una aprobación pendiente. La de un texto de la secuencia (calibracion_mail) no se pide a mano: nace
+// sola cuando el redactor guarda el texto de una persona de una campaña en calibración.
 async function pedir(tipo = 'calibracion_mail', extra = {}) {
   n += 1;
   const email = `persona${n}@prospecto.test`;
-  const p = await ok('registro_guardar_prospecto', { bot: 'prospector', nombre: `Persona ${n}`, email });
-  const contenido = tipo === 'crm_mapeo'
-    ? { contexto: 'mapeo de campos', datos: { a: 1 } }
-    : { buzon: BUZON, destinatario: email, asunto: `Asunto ${n}`, texto: `Hola, persona ${n}.\nTexto original.` };
-  const ap = await ok('registro_pedir_aprobacion', { bot: 'prospector', tipo, prospecto_id: p.prospecto.id, contenido, ...extra });
+  const p = await ok('registro_guardar_prospecto', { bot: 'senales', nombre: `Persona ${n}`, email });
+  const contenido = { destinatario: email, asunto: `Asunto ${n}`, texto: `Hola, persona ${n}.\nTexto original.` };
+  if (tipo === 'calibracion_mail') {
+    const g = await ok('mensaje_guardar', { bot: 'redactor', tarea: 'diaria', prospecto_id: p.prospecto.id, paso: 'mail-1', asunto: contenido.asunto, texto: contenido.texto, ...extra });
+    assert.equal(g.mensaje.estado, 'para_aprobar');
+    return { id: g.mensaje.aprobacion_id, mensaje: g.mensaje.id, prospecto: p.prospecto.id, email, contenido };
+  }
+  const ap = await ok('registro_pedir_aprobacion', { bot: 'correo', tipo, prospecto_id: p.prospecto.id, contenido: { buzon: BUZON, ...contenido }, ...extra });
   return { id: ap.aprobacion.id, prospecto: p.prospecto.id, email, contenido };
 }
 const aprueba = (valor) => sdr.setConfig(C, { aprueba: valor });
@@ -134,20 +140,30 @@ test('con aprueba = cliente_y_bigua el cliente aprueba con correcciones; primero
   const ev = h.eventos.find((e) => e.tipo === 'aprobacion.decidida');
   assert.equal(ev.datos.rol, 'cliente');
   assert.equal(ev.datos.via, 'mcp_panel');
-  // El prospector la tiene para ejecutar.
-  assert.ok((await ok('registro_pendientes', { bot: 'prospector' })).aprobaciones_para_ejecutar.some((y) => y.id === a.id));
+  // El redactor la ve aprobada, y el bot correo tiene el mensaje listo para mandar.
+  assert.ok((await ok('registro_pendientes', { bot: 'redactor' })).aprobaciones_para_ejecutar.some((y) => y.id === a.id));
+  const listos = await ok('mensaje_pendientes', { canal: 'mail', bot: 'correo', tarea: 'envios' });
+  assert.deepEqual(listos.mensajes.map((m) => [m.mensaje_id, m.buzon]), [[a.mensaje, BUZON]]);
 });
 
 test('lo que aprobó el cliente es lo único que sale: el gateway hace cumplir el texto corregido', async () => {
   const a = ids.delCliente;
-  const mail = (text) => ({ mailbox: BUZON, to: a.email, subject: a.contenido.asunto, text, prospecto_id: a.prospecto,
-    bot: 'prospector', tarea: 'diaria', idempotency_key: `${a.prospecto}:mail-1`, aprobacion_id: a.id });
-  const original = await call('send', mail(a.contenido.texto));
-  assert.equal(original.error.code, 'aprobacion_no_coincide');
+  const CORREO = { bot: 'correo', tarea: 'envios' };
   const antes = smtp.received.length;
-  await ok('send', mail('Hola.\nTexto corregido por el cliente.'));
+  // El texto original no sale: ni suelto con la aprobación, ni pegado al mensaje guardado.
+  const original = await call('send', { mailbox: BUZON, to: a.email, subject: a.contenido.asunto, text: a.contenido.texto, prospecto_id: a.prospecto,
+    idempotency_key: `${a.prospecto}:mail-1`, aprobacion_id: a.id, ...CORREO });
+  assert.equal(original.error.code, 'mensaje_requerido');
+  const pegado = await call('send', { mailbox: BUZON, mensaje_id: a.mensaje, text: a.contenido.texto, idempotency_key: `${a.prospecto}:mail-1`, ...CORREO });
+  assert.equal(pegado.error.code, 'invalid_request');
+  assert.equal(smtp.received.length, antes);
+  // Sale el mensaje guardado, con la corrección del cliente.
+  await ok('send', { mailbox: BUZON, mensaje_id: a.mensaje, prospecto_id: a.prospecto, idempotency_key: `${a.prospecto}:mail-1`, ...CORREO });
   assert.equal(smtp.received.length, antes + 1);
+  assert.deepEqual(smtp.received.at(-1).to, [a.email]);
   assert.match(smtp.received.at(-1).raw, /Texto corregido por el cliente/);
+  assert.doesNotMatch(smtp.received.at(-1).raw, /Texto original/);
+  assert.equal((await sdr.aprobaciones(C, { estado: 'usada', limite: 100 })).aprobaciones.some((y) => y.id === a.id), true);
 });
 
 test('con aprueba = cliente, Biguá sólo rechaza y el orquestador no las presenta', async () => {
@@ -167,6 +183,11 @@ test('con aprueba = cliente, Biguá sólo rechaza y el orquestador no las presen
   assert.equal(frenada.aprobacion.decidida_via, 'chat');
   // El cliente decide la otra.
   assert.equal((await decidir(u.cli, b.id, { decision: 'rechazada', nota: 'mal tono', confirmar: true })).aprobacion.estado, 'rechazada');
+  // Rechazados, ninguno de los dos mensajes sale.
+  for (const x of [a, b]) {
+    const r = await call('send', { mailbox: BUZON, mensaje_id: x.mensaje, idempotency_key: `${x.prospecto}:mail-1`, bot: 'correo', tarea: 'envios' });
+    assert.equal(r.error.code, 'mensaje_no_listo');
+  }
 });
 
 test('lo que no es un mensaje es siempre de Biguá', async () => {
@@ -186,7 +207,7 @@ test('un usuario de otro cliente no ve ni decide', async () => {
   await assert.rejects(S.aprobacionDecidir({ user: u.otro, params: { client: C, id: a.id }, body: { decision: 'aprobada', confirmar: true } }),
     (e) => e.code === 'not_found');
   // Ni pasando su propio cliente con una aprobación ajena: no existe ahí.
-  await sdr.setConfig(OTRO, { bots_activos: ['orquestador'] });
+  await sdr.setConfig(OTRO, { bots_activos: EQUIPO });
   await assert.rejects(S.aprobacionDecidir({ user: u.otro, params: { client: OTRO, id: a.id }, body: { decision: 'aprobada', confirmar: true } }),
     (e) => e.code === 'no_existe' || e.code === 'not_found');
 });
