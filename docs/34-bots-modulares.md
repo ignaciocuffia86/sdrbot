@@ -1,6 +1,6 @@
 # Bots modulares: un bot, una tarea, el mismo en todos los clientes
 
-Estado: **diseño acordado con Biguá el 01/12/2026**, sin construir. Reemplaza al `prospector` de
+Estado: **diseño acordado con Biguá el 01/12/2026**; B1 (el gateway) construida, ver §11. Reemplaza al `prospector` de
 `09` (que hace de punta a punta: buscar cuentas, elegir a quién, revelar, escribir y mandar) por un
 catálogo de bots de tarea única. Cada cliente arma su combo.
 
@@ -156,3 +156,30 @@ mudan a `segmentador_hubspot` y `scraper_apify`.
 | 4 | HubSpot lo lee un bot por el MCP del asiento del cliente, no el gateway |
 | 5 | Apify corre con la cuenta de Biguá |
 | 6 | El `documentador_crm` entra para Crombie |
+
+## 11. Lo construido en B1
+
+Migración `027_bots_modulares.sql`, `gateway/src/sdr/bots.mjs` (el catálogo) y
+`gateway/src/sdr/trabajo.mjs` (la cola). Herramientas nuevas del MCP de los bots:
+
+| Herramienta | Qué hace |
+|---|---|
+| `registro_guardar_cuenta` con `etapa: "candidata"` | El productor deja la cuenta para el bot de contactos, con `fuente_detalle` y `fuente_ref`. Sin tesis: `candidata_sin_tesis`. Un productor sólo alimenta campañas de su origen (`fuente_no_es_de_la_campana`). Una cuenta ya en curso no vuelve a candidata (lo dice el aviso) |
+| `trabajo_tomar(etapa, campana?, cantidad)` | Reserva por 120 minutos ítems de `candidata`, `con_contactos` o `crm`. Cada bot del catálogo toma sólo de su etapa (`etapa_de_otro_bot`). Las cuentas de una «Lista del cliente» sin trabajar cuentan como candidatas |
+| `trabajo_dejar(items)` | `candidata` → `con_contactos` (con alguien con mail o LinkedIn) o `descartada` (con motivo); `con_contactos` → `en_contacto` (con alguien contactado o una aprobación pedida) o `descartada`; una persona del CRM → `documentado` (con `crm_id`); `liberar` la devuelve. Sin la reserva vigente del mismo bot: `sin_reserva` |
+| `trabajo_colas()` | Por campaña activa: en cola, reservadas, hechas hoy y cupo de cada etapa, y personas pendientes del CRM |
+| `fuente_corrida` | Antes de cada corrida de Apify; cuenta las del día contra «Corridas de Apify por día» (vacío: 1) y rechaza las de más (`tope_fuente`). Con `id`, completa `run_id` e `items` |
+
+**Cupos.** Por campaña y por día del cliente, `cuentas_por_dia`: en cada etapa cuentan las cuentas
+que pasaron a la siguiente hoy (un descarte no cuenta) más las reservadas.
+
+**Pasos.** Cada cambio de etapa queda en `sdr.etapa_paso` con el bot, la corrida, la versión de las
+reglas y el **productor** de la cuenta: es la base de las métricas de B4.
+
+**Catálogo.** `bots_activos` acepta los bots de §2 (y el `prospector`, hasta B6). Para activar una
+campaña tienen que estar su productor, un bot de contactos y el `redactor`, salvo que esté el
+`prospector` (faltante `bots_activos` en «Fuentes»); y no se puede sacar un bot que una campaña
+activa necesita. El panel muestra qué hace cada bot en Administración → Operación.
+
+Lo que no cambia: el `prospector` y su flujo siguen igual (una cuenta sin etapa no entra en la
+cola). Sus reglas para Apify ya registran cada corrida con `fuente_corrida`.

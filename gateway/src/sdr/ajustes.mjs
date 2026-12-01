@@ -11,6 +11,7 @@
 // la «principal» juntas): sólo para armar esa sección de las reglas, ya no se editan así (migración 022).
 
 import { GatewayError } from '../errors.mjs';
+import { faltanEnLaCadena } from './bots.mjs';
 
 const invalido = (msg) => new GatewayError('invalid_request', msg, 400);
 const prohibido = (msg) => new GatewayError('forbidden', msg, 403);
@@ -86,7 +87,7 @@ const DEF = {
   origen_detalle: { titulo: 'Cómo se arman las cuentas en esa fuente', tipo: 'parrafo', max: 1500, cliente: false,
     ayuda: 'Con los nombres del cliente. HubSpot: qué objeto (empresas o contactos) y qué lista, propiedad o valor, por ejemplo «Empresas con la propiedad sdr_segmento = lending». Apify: el actor y su entrada, por ejemplo «actor: …; búsqueda: loan servicing; país: Estados Unidos». Hace falta si el origen no es ASCI.' },
   apify_tope_dia: { titulo: 'Corridas de Apify por día', tipo: 'numero', min: 1, max: 20, cliente: false,
-    ayuda: 'Como máximo, cuántas veces por día el prospector corre el actor de Apify (cada corrida cuesta). Vacío: 1.' },
+    ayuda: 'Como máximo, cuántas veces por día se corre el actor de Apify para esta campaña (cada corrida cuesta). El gateway rechaza las de más. Vacío: 1.' },
   enriquecimiento: { titulo: 'De dónde salen los contactos', tipo: 'parrafo', max: 1000, cliente: false,
     ayuda: 'Cómo se encuentra a quién escribirle y sus datos. Vacío: ASCI (tomadores de decisión y revelar). Si se suma otra fuente, cuál y para qué, por ejemplo «ASCI; si no tiene el mail, Apollo».' },
   acepta_mails_del_cliente: { titulo: 'Acepta los mails del archivo', tipo: 'si_no', autogestion: true,
@@ -480,8 +481,9 @@ const fecha = (v) => (v instanceof Date ? `${v.getFullYear()}-${dos(v.getMonth()
 
 // Lo que le falta a una campaña para activarla (docs/21 §3.2: «una campaña no se puede activar con
 // puntos pendientes»). campana: la fila con sus ajustes y buzones (lista de ids); empresa: los
-// ajustes de Empresa. Devuelve [{ bloque, clave, mensaje }], vacío si se puede activar.
-export function faltantesParaActivar(campana, empresa = {}) {
+// ajustes de Empresa; bots: los bots activos del cliente (sin el dato, no se controla la cadena).
+// Devuelve [{ bloque, clave, mensaje }], vacío si se puede activar.
+export function faltantesParaActivar(campana, empresa = {}, bots) {
   const a = campana.ajustes ?? {};
   const tipo = TIPOS[campana.tipo] ?? TIPOS.prospeccion;
   const faltan = [];
@@ -508,6 +510,13 @@ export function faltantesParaActivar(campana, empresa = {}) {
   // Otra fuente que no sea ASCI necesita su detalle: sin él, el bot no sabe qué buscar.
   if (!tipo.sinSenal && a.origen_cuentas && a.origen_cuentas !== 'avisos_asci' && !a.origen_detalle) {
     falta('fuentes', 'origen_detalle', 'Falta cómo se arman las cuentas en su fuente (HubSpot o Apify).');
+  }
+  // Cada etapa de la cadena la hace un bot (docs/34): su productor, el de contactos y el redactor.
+  if (bots) {
+    const faltanBots = faltanEnLaCadena(bots, campana, tipo);
+    if (faltanBots.length) {
+      falta('fuentes', 'bots_activos', `Faltan bots activos en el cliente (Administración → Operación): ${faltanBots.map((b) => `${b.bot}, que ${b.motivo}`).join('; ')}.`);
+    }
   }
   // Un interesado se deriva en copia a quien lo toma (docs/26): sin su nombre y su mail, la respuesta
   // a un positivo no puede salir. Es de cada campaña (el AM de la vertical, del territorio…).

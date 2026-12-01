@@ -11,13 +11,15 @@ import * as correo from './correo.mjs';
 import * as dripify from './dripify.mjs';
 import * as whatsapp from './whatsapp.mjs';
 import * as crm from './crm.mjs';
+import * as trabajo from './trabajo.mjs';
+import { ETAPAS_TOMAR } from './bots.mjs';
 import { errors } from '../errors.mjs';
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const uuid = { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' };
 const botName = { type: 'string', pattern: '^[a-z][a-z0-9_]{1,30}$' };
 const META = {
-  bot: { ...botName, description: 'Nombre del bot que llama (orquestador, prospector, seguimiento, whatsapp).' },
+  bot: { ...botName, description: 'Nombre del bot que llama, como en el catálogo (orquestador, contactos_asci, redactor, seguimiento…).' },
   tarea: { type: 'string', pattern: '^[a-z][a-z0-9_]{1,40}$', description: 'Tarea en curso, como en reglas_manual.' },
   corrida: { ...uuid, description: 'Id de la corrida que devolvió bitacora_inicio.' },
 };
@@ -82,12 +84,19 @@ export const SDR_OPS = [
     description: 'Crea o actualiza una cuenta (empresa prospectada). Sin id busca por dominio o id de ASCI para no ' +
       'duplicar. Crear una cuenta registra «cuenta investigada»; pasarla a excluida registra «cuenta excluida» con su motivo. ' +
       'Una cuenta nueva entra en la campaña que se pasa (o la principal), que tiene que estar activa; una cuenta en contacto ' +
-      'por una campaña de prospección activa no entra en otra (en_otra_campana).',
+      'por una campaña de prospección activa no entra en otra (en_otra_campana). Un productor (buscador_avisos, scraper_apify, ' +
+      'segmentador_hubspot) pasa etapa «candidata» para dejarla al bot de contactos: lleva su tesis (si no, candidata_sin_tesis), ' +
+      'su señal y de dónde salió (fuente_detalle, fuente_ref), y va a una campaña cuyo origen es el suyo. Una cuenta que ya está ' +
+      'en curso no vuelve a candidata (lo dice el aviso).',
     schema: obj({
       id: uuid, asci_id: texto(100), nombre: { type: 'string', minLength: 1, maxLength: 200 }, dominio: texto(253),
       pais: texto(80), vertical: texto(120), tamano: texto(60),
       senales: { type: 'array', maxItems: 20, items: obj({ tipo: texto(60), fecha: texto(30), evidencia: texto(500), resumen: texto(500) }) },
-      tesis: texto(2000), estado: { enum: ESTADOS_CUENTA }, estado_motivo: texto(500), pausa_hasta: fecha, campana, ...META,
+      tesis: texto(2000), estado: { enum: ESTADOS_CUENTA }, estado_motivo: texto(500), pausa_hasta: fecha, campana,
+      etapa: { enum: ['candidata'], description: 'Sólo los productores: la deja lista para el bot de contactos.' },
+      fuente_detalle: { ...texto(500), description: 'Con qué entrada salió: la búsqueda, el segmento o la corrida.' },
+      fuente_ref: { ...texto(300), description: 'Una referencia de la fuente: id de HubSpot, URL del aviso, id del ítem de Apify.' },
+      ...META,
     }),
     handler: (ctx, a) => sdr.guardarCuenta(ctx.clientId, { ...a, dominio: dominio(a.dominio) }, meta(a)),
     summary: (r) => ({ creada: r.creada }),
@@ -103,6 +112,56 @@ export const SDR_OPS = [
       ...META }, ['campana']),
     handler: (ctx, a) => sdr.cuentasDeLista(ctx.clientId, { campana: a.campana, limite: a.limite }),
     summary: (r) => ({ cuentas: r.cuentas.length, quedan: r.quedan }),
+  },
+  // ------------------------------------------------------------ cola de trabajo entre bots (docs/34)
+  {
+    op: 'trabajo_tomar', mcp: 'trabajo_tomar', scope: 'sdr',
+    description: 'Toma trabajo de tu etapa y lo reserva para tu corrida (dos bots no toman lo mismo; si la corrida se corta, ' +
+      'la reserva vence y vuelve a la cola). «candidata»: cuentas que dejó un productor (o de una Lista del cliente), para ' +
+      'buscar a quién escribirle; «con_contactos»: cuentas con sus personas, para el primer contacto; «crm»: personas con ' +
+      'novedades que el CRM todavía no tiene, con lo que pasó desde la última vez. Respeta el cupo del día de cada campaña ' +
+      '(cuentas nuevas por día). Cada ítem se deja con trabajo_dejar.',
+    schema: obj({ etapa: { enum: ETAPAS_TOMAR }, campana: { ...campana, description: 'Sólo de esta campaña. Sin pasarla: de todas las activas.' },
+      cantidad: { type: 'integer', minimum: 1, maximum: trabajo.MAX_TOMAR, default: 10 }, ...META }, ['etapa', 'bot']),
+    handler: (ctx, a) => trabajo.tomar(ctx.clientId, a, meta(a)),
+    summary: (r) => ({ etapa: r.etapa, items: r.items.length, en_cola: r.en_cola }),
+  },
+  {
+    op: 'trabajo_dejar', mcp: 'trabajo_dejar', scope: 'sdr',
+    description: 'Deja lo que tomaste en la etapa siguiente. Una candidata pasa a «con_contactos» (con alguien con mail o ' +
+      'LinkedIn ya guardado) o a «descartada» (con motivo); una cuenta con contactos pasa a «en_contacto» (cuando a alguien se ' +
+      'le escribió o se pidió la aprobación) o a «descartada». Una persona de la cola del CRM, a «documentado» (con su crm_id ' +
+      'si es nueva allá). «liberar» la devuelve a la cola sin cambiarla. Cada ítem se resuelve por su lado.',
+    schema: obj({
+      items: { type: 'array', minItems: 1, maxItems: trabajo.MAX_TOMAR, items: obj({
+        id: uuid, etapa: { enum: ['con_contactos', 'en_contacto', 'descartada', 'documentado', 'liberar'] },
+        motivo: texto(500), crm_id: texto(100),
+      }, ['id', 'etapa']) },
+      ...META,
+    }, ['items', 'bot']),
+    handler: (ctx, a) => trabajo.dejar(ctx.clientId, a.items, meta(a)),
+    summary: (r) => ({ dejados: r.dejados, items: r.resultados.length }),
+  },
+  {
+    op: 'trabajo_colas', mcp: 'trabajo_colas', scope: 'sdr',
+    description: 'Cuánto trabajo hay en cada etapa por campaña activa: en cola, reservado, hecho hoy y cupo que queda; y las ' +
+      'personas que el CRM todavía no tiene al día. Lo mira el orquestador para ver si una etapa se quedó sin trabajo.',
+    schema: obj({ ...META }),
+    handler: (ctx) => trabajo.colas(ctx.clientId),
+    summary: (r) => ({ campanas: r.campanas.length }),
+  },
+  {
+    op: 'fuente_corrida', mcp: 'fuente_corrida', scope: 'sdr',
+    description: 'Registrá cada corrida de un actor de Apify **antes** de correrlo: el gateway la cuenta contra el tope por día ' +
+      'de la campaña y la rechaza de más (tope_fuente: no la corras). Después, con el id que devuelve, completá run_id e items.',
+    schema: obj({
+      id: { ...uuid, description: 'Para completar una corrida ya registrada.' },
+      fuente: { enum: ['apify'], default: 'apify' }, campana: { ...campana, description: 'La campaña para la que se busca.' },
+      actor: texto(200), entrada: { type: 'object', maxProperties: 40, description: 'La entrada con la que se corre el actor.' },
+      run_id: texto(100), items: { type: 'integer', minimum: 0 }, ...META,
+    }, ['bot']),
+    handler: (ctx, a) => trabajo.fuenteCorrida(ctx.clientId, a, meta(a)),
+    summary: (r) => ({ hoy: r.hoy, tope: r.tope }),
   },
   {
     op: 'registro_guardar_prospecto', mcp: 'registro_guardar_prospecto', scope: 'sdr',

@@ -82,10 +82,12 @@ supongas propiedades ni listas que no estén escritas ahí.
 
 > Cuando la campaña busca las cuentas con un actor de Apify (por ejemplo, avisos de empleo en un mercado que ASCI no cubre).
 
-1. El actor y su entrada están en «Cómo se arman las cuentas en esa fuente». Corrélo con el
-   conector de Apify **tal cual** esa entrada, sin ampliarla, y como máximo «Corridas de Apify por
-   día» veces en esta tanda (vacío: una): cada corrida cuesta. Si una corrida no alcanza, trabajá
-   con lo que trajo y decilo en el cierre.
+1. El actor y su entrada están en «Cómo se arman las cuentas en esa fuente». **Antes de cada
+   corrida**, `fuente_corrida` con `campana`, `actor` y `entrada`: el gateway la cuenta contra
+   «Corridas de Apify por día» (vacío: una) y, si ya se usaron, responde `tope_fuente`: no la
+   corras. Corrélo con el conector de Apify **tal cual** esa entrada, sin ampliarla, y después
+   `fuente_corrida` con el `id` que devolvió, el `run_id` y cuántos ítems trajo. Si una corrida no
+   alcanza, trabajá con lo que trajo y decilo en el cierre.
 2. De lo que devuelve, quedate con lo que encaja con la audiencia de la campaña y sacá consultoras,
    staffing y repetidos. Para cada empresa, `registro_buscar` por `dominio` (o `nombre`) y salteá
    lo que ya trabajamos, como con los avisos.
