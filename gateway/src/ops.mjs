@@ -431,7 +431,8 @@ export async function runOp(ctx, o, rawArgs) {
     const result = await o.handler(ctx, args);
     await store.audit({
       clientId: ctx.clientId, tokenId: ctx.tokenId, accountId: ctx.accountId, op: o.op, ok: true,
-      detail: { mailbox: args.mailbox ?? null, ms: Date.now() - started, ...(ctx.oauth ? { via: ctx.tokenName } : {}), ...(o.summary ? o.summary(result) : {}) },
+      // bot: qué bot llamó (lo dicen los bots del SDR); con eso el alta sabe que la cuenta de Grok anda.
+      detail: { mailbox: args.mailbox ?? null, ms: Date.now() - started, ...(args.bot ? { bot: args.bot } : {}), ...(ctx.oauth ? { via: ctx.tokenName } : {}), ...(o.summary ? o.summary(result) : {}) },
     });
     return result;
   } catch (e) {

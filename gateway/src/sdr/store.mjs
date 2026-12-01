@@ -277,7 +277,8 @@ export async function alta(clientId) {
       version, cliente: nombre, cliente_id: clientId, zona_horaria: cfg.zona_horaria,
       instrucciones: 'Creá una routine por ítem en el bot indicado, con el cron en la zona horaria del cliente, ' +
         'el timing indicado y exactamente este prompt. Si una routine con ese nombre ya existe, actualizala en vez ' +
-        'de duplicarla. Las de disparo webhook: anotá la URL y la clave que te dé Grok y pasáselas al operador.',
+        'de duplicarla. Las de disparo webhook: no escribas su URL ni su clave en el chat; decile al operador que las copie ' +
+        'de la routine en la app de Grok y las cargue en el panel (Administración → Bots y despertadores).',
       rutinas: rows.map((r) => ({
         bot: r.bot, nombre: r.nombre, cron: r.cron, timing: r.timing, disparo: r.disparo, prompt: render(r),
       })),

@@ -2433,8 +2433,8 @@ const GUIA_ALTA = {
   crm: 'Dónde entran solos los positivos: en HubSpot (el token de la app privada, la propiedad de origen y el dueño) o, si no tiene CRM, en una planilla de Google Sheets (la URL, compartida como Editor con el mail de la cuenta de servicio y verificada con una pestaña que lleva el código del panel). Después, «Probar conexión» y la vista previa.',
   asci: 'El usuario de ASCI con el que el prospector busca cuentas y decisores.',
   token: 'Cómo llega la cuenta de Grok del cliente al gateway: «Conectar» en Grok con tu usuario de Biguá, eligiendo este cliente, o un token.',
-  grok: 'La cuenta de Grok Bot del cliente: los bots, los conectores y la revisión automática.',
-  routines: 'Las routines de los tres bots, creadas por el orquestador.',
+  grok: 'La cuenta de Grok Bot del cliente: los bots, los conectores y la revisión automática. Se comprueba sola.',
+  routines: 'Las routines de los bots, creadas por el orquestador. Se comprueban solas cuando corren.',
   despertadores: 'La URL y la clave del webhook de cada routine con despertador, copiadas desde la app de Grok.',
 };
 // Lo que se hace fuera del panel, para tildar.
@@ -2444,14 +2444,13 @@ const LISTA_ALTA = {
     'La clave se muestra una sola vez: va directo al conector de ASCI en Grok, nunca por chat ni mail.',
   ],
   grok: [
-    'Tres bots con estos nombres exactos: orquestador, prospector y seguimiento.',
-    'Conector SDRBOT (https://sdrbot.bigua.lat/mcp, cabecera Authorization: Bearer con el token del paso anterior) en los tres; ASCI (https://mcp.bigua.lat/mcp) en el prospector.',
-    'Revisión automática: Allow para todo SDRBOT salvo registro_aprobar, que va en Ask first, y las herramientas de ASCI que usa el prospector (docs/15 §8).',
-    'Privacy Mode prendido en la cuenta y notificaciones prendidas en el orquestador.',
+    'Tres bots con estos nombres exactos: orquestador, prospector y seguimiento (docs/33).',
+    'Conector SDRBOT (https://sdrbot.bigua.lat/mcp) sin cabeceras: «Conectar», tu usuario de Biguá y este cliente. ASCI (https://mcp.bigua.lat/mcp) en el prospector.',
+    'Se marca solo cuando cada bot leyó sus reglas en el gateway.',
   ],
   routines: [
-    'En el chat del orquestador: «Hacé el alta: pedí tus reglas con reglas_manual (bot orquestador, tarea alta) y seguilas».',
-    'Tienen que quedar siete routines habilitadas, en la zona horaria del cliente (docs/15 §9). Si un bot no contesta, escribile directo.',
+    'En el chat del orquestador: «Hacé el alta: pedí tus reglas con reglas_manual (bot orquestador, tarea alta) y seguilas». Te da las reglas personalizadas para pegar y lo demás que hacés vos.',
+    'Se marca solo cuando cada routine corrió una vez (las de los viernes, el viernes).',
   ],
 };
 // Los pasos que un cliente puede no usar.
@@ -2562,7 +2561,8 @@ async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
   }
   if (LISTA_ALTA[p.clave]) {
     return h('section', { class: 'card' }, h('ol', { class: 'lista-alta' }, LISTA_ALTA[p.clave].map((x) => h('li', {}, x))),
-      h('p', { class: 'small muted' }, 'Se hace fuera del panel. Cuando esté, «Marcar hecho».'));
+      h('p', { class: 'small muted' }, p.manual ? 'Se hace fuera del panel. Cuando esté, «Marcar hecho».'
+        : 'Se hace fuera del panel y se comprueba solo: no hace falta marcarlo.'));
   }
   switch (p.clave) {
     case 'sdr': return sdrTecnico(clientId, sdr, reload);

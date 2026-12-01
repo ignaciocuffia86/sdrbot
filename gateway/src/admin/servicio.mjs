@@ -1766,8 +1766,8 @@ export const PASOS_ALTA = [
   { etapa: 'Canales', clave: 'crm', titulo: 'CRM · HubSpot o planilla' },
   { etapa: 'Bots', clave: 'asci', titulo: 'Usuario de ASCI', manual: true },
   { etapa: 'Bots', clave: 'token', titulo: 'Acceso de los bots al gateway' },
-  { etapa: 'Bots', clave: 'grok', titulo: 'Cuenta de Grok Bot', manual: true },
-  { etapa: 'Bots', clave: 'routines', titulo: 'Routines', manual: true },
+  { etapa: 'Bots', clave: 'grok', titulo: 'Cuenta de Grok Bot' },
+  { etapa: 'Bots', clave: 'routines', titulo: 'Routines' },
   { etapa: 'Bots', clave: 'despertadores', titulo: 'Despertadores' },
 ];
 
@@ -1833,7 +1833,32 @@ async function datosDelAlta(c, user, clientId) {
         : 'Ni HubSpot ni una planilla de Google Sheets están conectados.' };
   out.token = Number(tokens) ? { hecho: true }
     : { hecho: false, falta: 'Los bots no están conectados: en Grok, «Conectar» en el conector SDRBOT con tu usuario de Biguá, eligiendo este cliente (o un token vigente con el permiso sdr).' };
-  const conAviso = (sdr.tecnico?.bots_activos ?? []).filter((b) => BOTS_CON_AVISO.includes(b));
+  // La cuenta de Grok y sus routines no se ven desde acá: se comprueban con lo que los bots hacen en
+  // el gateway. La cuenta anda cuando cada bot activo leyó sus reglas o abrió una corrida; cada
+  // routine, cuando corrió una vez (su bitacora_inicio deja la corrida con su bot y su tarea).
+  const activos = sdr.tecnico?.bots_activos ?? [];
+  const hablaron = new Set((await c.query(
+    `select bot from sdr.corrida where client_id = $1
+     union select detail->>'bot' from mailgw.audit_log
+      where client_id = $1 and ok and op in ('reglas_manual', 'reglas_alta') and detail ? 'bot'`, [clientId])).rows.map((r) => r.bot));
+  const callados = activos.filter((b) => !hablaron.has(b));
+  out.grok = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
+    : callados.length
+    ? { hecho: false, falta: `Todavía no llamaron al gateway: ${callados.join(', ')}. Se marca solo cuando cada bot lee sus reglas.` }
+    : { hecho: true };
+  const version = sdr.tecnico?.version_fija
+    ?? (await c.query(`select version from sdr.playbook_canal where canal = $1`, [sdr.tecnico?.canal ?? 'estable'])).rows[0]?.version;
+  const rutinas = version ? (await c.query(
+    `select bot, nombre, tarea from sdr.playbook_rutina where version = $1 and bot = any($2) order by bot, nombre`, [version, activos])).rows : [];
+  const corrieron = new Set((await c.query(`select distinct bot, tarea from sdr.corrida where client_id = $1`, [clientId]))
+    .rows.map((r) => `${r.bot}/${r.tarea}`));
+  const sinCorrer = rutinas.filter((r) => !corrieron.has(`${r.bot}/${r.tarea}`));
+  out.routines = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
+    : !rutinas.length ? { hecho: false, falta: 'No hay reglas publicadas para este cliente.' }
+    : sinCorrer.length
+      ? { hecho: false, falta: `Todavía no corrieron: ${sinCorrer.map((r) => `${r.nombre} (${r.bot})`).join(', ')}. Se marca solo cuando cada una corre por primera vez.` }
+      : { hecho: true };
+  const conAviso = activos.filter((b) => BOTS_CON_AVISO.includes(b));
   const sinDespertador = conAviso.filter((b) => !sdr.despertadores?.[b]);
   out.despertadores = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
     : sinDespertador.length ? { hecho: false, falta: `Falta el de ${sinDespertador.join(' y ')}.` } : { hecho: true };
@@ -1947,8 +1972,8 @@ export const ALTA_DESDE_CLAUDE = {
   asci: { como: 'marcar' },
   token: { como: 'fuera', motivo: 'Se hace en Grok: «Conectar» en el conector SDRBOT, entrando con un usuario de Biguá y eligiendo ' +
     'el cliente (o con un token mgw_, que se ve una sola vez).' },
-  grok: { como: 'marcar' },
-  routines: { como: 'marcar' },
+  grok: { como: 'fuera', motivo: 'Se hace en Grok y se comprueba solo: queda listo cuando cada bot activo leyó sus reglas en el gateway.' },
+  routines: { como: 'fuera', motivo: 'Las crean los bots en Grok y se comprueba solo: queda listo cuando cada routine corrió una vez.' },
   despertadores: { como: 'fuera', motivo: 'La clave del webhook de cada routine es un secreto: se carga en Administración.' },
 };
 

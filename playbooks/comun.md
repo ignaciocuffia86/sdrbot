@@ -209,5 +209,6 @@ Si el orquestador (o el operador) te pide que crees tus routines:
 2. Para cada una: si ya existe una routine con ese nombre, actualizala (cron, timing y prompt); si
    no, creala. Zona horaria la que devuelve `reglas_alta`; el prompt **tal cual**.
 3. Si la routine tiene disparo `webhook` o `horario_y_webhook`, decile al operador que copie la URL
-   y la clave desde la app de Grok y las cargue en el panel. No escribas la clave en el chat.
+   y la clave desde la app de Grok y las cargue en el panel (Administración → Bots y
+   despertadores). No escribas la URL ni la clave en el chat.
 4. Contestale al orquestador qué creaste y qué actualizaste.

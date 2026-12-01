@@ -32,8 +32,8 @@ esté completa, el Resumen muestra «Alta: N de 14 pasos listos».
 | | CRM · HubSpot o planilla | La conexión está activa: HubSpot con token o una planilla de Google Sheets verificada (`23` §14) | Sí |
 | Bots | Usuario de ASCI | Se marca hecho (se hace fuera del panel) | |
 | | Acceso de los bots al gateway | Los bots están conectados por OAuth con el usuario bot del cliente (`31` §3.1), o hay un token vigente con el permiso `sdr` | |
-| | Cuenta de Grok Bot | Se marca hecho (se hace fuera del panel) | |
-| | Routines | Se marca hecho (se hace fuera del panel) | |
+| | Cuenta de Grok Bot | Se comprueba solo: cada bot activo leyó sus reglas en el gateway (`reglas_manual` o una corrida) | |
+| | Routines | Se comprueba solo: cada routine de las reglas publicadas corrió una vez (su corrida con su bot y su tarea) | |
 | | Despertadores | Están los de los bots activos que los usan | |
 
 Cada paso muestra qué preguntarle al cliente, qué le falta y, debajo, el mismo formulario o la misma
