@@ -11,7 +11,7 @@ import { replyFields } from '../src/mail/compose.mjs';
 import { aplicarCambiosCampana } from '../src/sdr/ajustes.mjs';
 import { newToken, aadFor, encryptSecret } from '../src/crypto.mjs';
 import { startServer } from '../src/server.mjs';
-import { startSmtp, gw, appendTo, rfc822, HOST, PORTS, USERS } from './helpers.mjs';
+import { startSmtp, gw, appendTo, rfc822, EQUIPO, mandarMail, HOST, PORTS, USERS } from './helpers.mjs';
 
 const C = 'deriv-c';
 const BUZON = 'beto@cliente.test';
@@ -36,7 +36,7 @@ const ok = async (t, op, body) => {
   assert.equal(r.status, 200, `${op}: ${JSON.stringify(r.error)}`);
   return r.data;
 };
-const SEG = { bot: 'seguimiento', tarea: 'respuestas' };
+const SEG = { bot: 'correo', tarea: 'respuestas' };
 const uidDe = async (messageId) => {
   const found = await ok(tok.c, 'search', { mailbox: BUZON, subject: ASUNTO });
   const m = found.messages.find((x) => x.message_id === messageId);
@@ -56,19 +56,16 @@ before(async () => {
     smtp_host: HOST, smtp_port: PORTS.smtps, smtp_security: 'tls',
     timezone: 'America/Argentina/Buenos_Aires', daily_send_cap: 40, append_sent: false,
   });
-  // Quién toma a los interesados es de la campaña (migración 024): si la CLI lo carga en Empresa,
-  // pasa a las campañas, acá la «principal».
-  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'seguimiento'], ajustes: AJUSTES });
-  const principal = (await store.asOwner((c) => c.query(`select ajustes from sdr.campana where client_id = $1 and clave = 'principal'`, [C]))).rows[0];
-  assert.equal(principal.ajustes.responsable_email, RESPONSABLE);
+  // Quién toma a los interesados es de la campaña: en Empresa no entra; se carga en la campaña, acá
+  // la «principal».
+  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: EQUIPO });
+  await assert.rejects(sdr.setConfig(C, { ajustes: AJUSTES }), (e) => e.code === 'invalid_request' && /En Empresa no va/.test(e.message));
+  await store.asOwner((c) => c.query(`update sdr.campana set ajustes = ajustes || $2::jsonb where client_id = $1 and clave = 'principal'`, [C, JSON.stringify(AJUSTES)]));
   assert.equal((await sdr.config(C)).ajustes.responsable_email, undefined);
   tok.c = await token(C, ['read', 'send', 'sdr']);
 
-  juan = (await ok(tok.c, 'registro_guardar_prospecto', { nombre: 'Juan Lead', email: 'juan@lead.test', bot: 'prospector' })).prospecto;
-  primero = await ok(tok.c, 'send', {
-    mailbox: BUZON, to: 'juan@lead.test', subject: ASUNTO, text: 'Hola Juan, una idea.',
-    idempotency_key: `${juan.id}:mail-1`, prospecto_id: juan.id, bot: 'prospector', tarea: 'diaria',
-  });
+  juan = (await ok(tok.c, 'registro_guardar_prospecto', { nombre: 'Juan Lead', email: 'juan@lead.test', bot: 'senales' })).prospecto;
+  primero = await mandarMail(ok, tok.c, { mailbox: BUZON, prospecto_id: juan.id, subject: ASUNTO, text: 'Hola Juan, una idea.' });
   await appendTo(BUZON, 'INBOX', rfc822({
     from: 'Juan Lead <juan@lead.test>', to: BUZON, subject: `Re: ${ASUNTO}`, messageId: '<juan-1@lead.test>',
     inReplyTo: primero.message_id, references: primero.message_id, date: new Date(), body: 'Me interesa, ¿hablamos?',
@@ -105,7 +102,7 @@ test('el mail de quien toma a los interesados: ajuste propio, o el que estaba es
   assert.deepEqual(sdr.responsable({ ajustes: {} }, k({ responsable_positivos: 'Ana Pérez, Ana@Empresa.test' })),
     { nombre: 'Ana Pérez, Ana@Empresa.test', email: 'ana@empresa.test', otros: [] });
   assert.equal(sdr.responsable({ ajustes: {} }, k({ responsable_positivos: 'Ana Pérez' })).email, null);
-  // Es de cada campaña: lo que quede en Empresa (de antes de la 024) no cuenta.
+  // Es de cada campaña: lo que hubiera en Empresa no cuenta.
   assert.deepEqual(sdr.responsable({ ajustes: AJUSTES }, k({})), { nombre: null, email: null, otros: [] });
   // Otros responsables, según el interesado (un AM por país o vertical): el bot elige, el gateway controla.
   assert.deepEqual(sdr.responsable({ ajustes: {} }, k({ ...AJUSTES, derivacion: ['Chile: Ana Ruiz <ana@chile.test>'] })).otros,
@@ -150,9 +147,13 @@ test('derivar: la copia se controla, se aprueba y sale tal cual; el prospecto qu
   const pedirMal = await call(tok.c, 'registro_pedir_aprobacion', { ...SEG, tipo: 'respuesta_positivo', prospecto_id: juan.id,
     contenido: { buzon: BUZON, texto, cc: ['augusto@gmail.com'] } });
   assert.equal(pedirMal.error.code, 'copia_no_permitida');
-  const enPrimerMail = await call(tok.c, 'registro_pedir_aprobacion', { bot: 'prospector', tipo: 'calibracion_mail', prospecto_id: juan.id,
+  const enOtraCosa = await call(tok.c, 'registro_pedir_aprobacion', { ...SEG, tipo: 'otro', prospecto_id: juan.id,
     contenido: { buzon: BUZON, destinatario: 'juan@lead.test', asunto: 'Hola', texto: 'Uno', cc: [RESPONSABLE] } });
-  assert.equal(enPrimerMail.error.code, 'invalid_request', 'la copia va sólo en la respuesta a un positivo');
+  assert.equal(enOtraCosa.error.code, 'invalid_request', 'la copia va sólo en la respuesta a un positivo');
+  assert.match(enOtraCosa.error.message, /sólo en la respuesta a un positivo/);
+  // Y un texto de la secuencia no lleva copia: el redactor guarda asunto y texto, nada más.
+  const enPrimerMail = await call(tok.c, 'mensaje_guardar', { prospecto_id: juan.id, paso: 'mail-2', texto: 'Uno', cc: [RESPONSABLE], bot: 'redactor' });
+  assert.equal(enPrimerMail.status, 400);
   const alProspecto = await call(tok.c, 'registro_pedir_aprobacion', { ...SEG, tipo: 'respuesta_positivo', prospecto_id: juan.id,
     contenido: { buzon: BUZON, texto, cc: [RESPONSABLE, 'juan@lead.test'] } });
   assert.equal(alProspecto.error.code, 'copia_no_permitida');
@@ -186,9 +187,12 @@ test('derivar: la copia se controla, se aprueba y sale tal cual; el prospecto qu
   assert.equal(ev.datos.aprobacion, ap.aprobacion.id);
 
   // Ningún mail nuevo del SDR a un derivado.
-  const nuevo = await call(tok.c, 'send', { mailbox: BUZON, to: 'juan@lead.test', subject: 'Otra idea', text: 'Hola otra vez.',
-    prospecto_id: juan.id, idempotency_key: `${juan.id}:mail-2`, bot: 'prospector', tarea: 'diaria' });
+  const nuevo = await call(tok.c, 'mensaje_guardar', { prospecto_id: juan.id, paso: 'mail-2', texto: 'Hola otra vez.', bot: 'redactor', tarea: 'diaria' });
   assert.equal(nuevo.error.code, 'prospecto_derivado');
+  const suelto = await call(tok.c, 'send', { mailbox: BUZON, to: 'juan@lead.test', subject: 'Otra idea', text: 'Hola otra vez.',
+    prospecto_id: juan.id, idempotency_key: `${juan.id}:mail-2`, bot: 'correo', tarea: 'envios' });
+  assert.equal(suelto.error.code, 'mensaje_requerido');
+  assert.equal(smtp.received.length, antes + 1);
 
   primero.respuesta = r;
 });
@@ -202,7 +206,7 @@ test('lo que escribe el responsable en el hilo no es una respuesta del prospecto
     body: 'Juan, un gusto. ¿Te va el jueves a las 11?',
   }));
   const r = await ok(tok.c, 'correo_revisar', SEG);
-  assert.ok(!r.pendientes.some((x) => x.de === RESPONSABLE), 'no despierta a seguimiento');
+  assert.ok(!r.pendientes.some((x) => x.de === RESPONSABLE), 'no despierta al bot correo');
   const { rows } = await store.asOwner((c) => c.query(
     `select tipo, estado, prospecto_id, atendido_por from sdr.correo where client_id = $1 and message_id = '<aug-1@principal.test>'`, [C]));
   assert.deepEqual(rows[0], { tipo: 'del_responsable', estado: 'atendido', prospecto_id: juan.id, atendido_por: 'gateway' });
@@ -231,7 +235,7 @@ test('lo que escribe el responsable en el hilo no es una respuesta del prospecto
 });
 
 test('sin el mail del responsable no hay copia; el mail escrito en el nombre sirve', async () => {
-  const otra = (await ok(tok.c, 'registro_guardar_prospecto', { nombre: 'Otra', email: 'otra@lead.test', bot: 'prospector' })).prospecto;
+  const otra = (await ok(tok.c, 'registro_guardar_prospecto', { nombre: 'Otra', email: 'otra@lead.test', bot: 'senales' })).prospecto;
   await ok(tok.c, 'registro_evento', { tipo: 'positivo', canal: 'mail', prospecto_id: otra.id, ...SEG });
   const pedir = (cc) => call(tok.c, 'registro_pedir_aprobacion', { ...SEG, tipo: 'respuesta_positivo', prospecto_id: otra.id,
     contenido: { buzon: BUZON, texto: 'Te sumo a Augusto.', cc } });

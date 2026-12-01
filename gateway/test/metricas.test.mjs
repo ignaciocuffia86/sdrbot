@@ -8,15 +8,17 @@ import * as sdr from '../src/sdr/store.mjs';
 import { newToken } from '../src/crypto.mjs';
 import { startServer } from '../src/server.mjs';
 import { metricasVer } from '../src/admin/servicio.mjs';
-import { gw } from './helpers.mjs';
+import { gw, EQUIPO } from './helpers.mjs';
 
 const T = 'met-t';
 let server, api;
 const tok = {};
 const P = {};
 const camp = {};
-const SEG = { bot: 'seguimiento', tarea: 'respuestas' };
-const PRO = { bot: 'prospector', tarea: 'diaria' };
+const COR = { bot: 'correo', tarea: 'respuestas' };
+const LIN = { bot: 'linkedin', tarea: 'respuestas' };
+const ORQ = { bot: 'orquestador', tarea: 'resumen' };
+const PRO = { bot: 'senales', tarea: 'contactos' };
 
 async function call(t, op, body = {}) {
   const r = await api.call(t, op, body);
@@ -34,7 +36,7 @@ before(async () => {
   server = await startServer(0);
   api = gw(`http://127.0.0.1:${server.address().port}`);
   await store.upsertClient(T, 'Cliente Métricas');
-  await sdr.setConfig(T, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'seguimiento', 'documentador_crm'], zona_horaria: 'America/Chicago' });
+  await sdr.setConfig(T, { calibracion_mails: 0, bots_activos: EQUIPO, zona_horaria: 'America/Chicago' });
   const campana = async (clave, carnada, perfil) => (await sql(
     `insert into sdr.campana (client_id, clave, nombre, tipo, estado, ajustes, cuentas_por_dia, dripify_perfil)
      values ($1, $2, $3, 'prospeccion', 'activa', $4, 5, $5) returning id`, [T, clave, `Campaña ${clave}`, { carnada }, perfil])).rows[0].id;
@@ -79,16 +81,20 @@ after(async () => {
 });
 
 test('clasificar una respuesta: valores fijos, y lo que implica cada una', async () => {
-  const li = await ok(tok.t, 'linkedin_revisar', { sincronizar: false, ...SEG });
-  const co = await ok(tok.t, 'correo_revisar', { sincronizar: false, ...SEG });
+  // Cada canal lo atiende su bot.
+  assert.equal((await call(tok.t, 'linkedin_revisar', { sincronizar: false, ...COR })).error.code, 'no_es_tu_tarea');
+  assert.equal((await call(tok.t, 'correo_revisar', { sincronizar: false, ...LIN })).error.code, 'no_es_tu_tarea');
+  const li = await ok(tok.t, 'linkedin_revisar', { sincronizar: false, ...LIN });
+  const co = await ok(tok.t, 'correo_revisar', { sincronizar: false, ...COR });
   const deBeto = co.pendientes.find((x) => x.prospecto?.id === P.beto.id) ?? co.pendientes[0];
   const deCaro = co.pendientes.find((x) => x.id !== deBeto.id);
   // Un valor que no existe no pasa.
-  assert.equal((await call(tok.t, 'correo_atendido', { ids: [deBeto.id], resultado: 'no le interesa', clasificacion: 'quizas', ...SEG })).status, 400);
+  assert.equal((await call(tok.t, 'correo_atendido', { ids: [deBeto.id], resultado: 'no le interesa', clasificacion: 'quizas', ...COR })).status, 400);
+  assert.equal((await call(tok.t, 'correo_atendido', { ids: [deBeto.id], resultado: 'no le interesa', clasificacion: 'no_interesa', ...LIN })).error.code, 'no_es_tu_tarea');
   // «No me interesa»: la persona queda en negativo, sin que el bot tenga que acordarse.
-  await ok(tok.t, 'correo_atendido', { ids: [deBeto.id], resultado: 'dijo que no le interesa', clasificacion: 'no_interesa', ...SEG });
+  await ok(tok.t, 'correo_atendido', { ids: [deBeto.id], resultado: 'dijo que no le interesa', clasificacion: 'no_interesa', ...COR });
   // Una baja clasificada queda registrada como baja.
-  await ok(tok.t, 'correo_atendido', { ids: [deCaro.id], resultado: 'pidió que no le escriban', clasificacion: 'baja', ...SEG });
+  await ok(tok.t, 'correo_atendido', { ids: [deCaro.id], resultado: 'pidió que no le escriban', clasificacion: 'baja', ...COR });
   const estados = (await sql(`select nombre, estado from sdr.prospecto where client_id = $1 and nombre in ('beto', 'caro') order by nombre`, [T])).rows;
   const quien = new Map((await sql(`select x.id, p.nombre from sdr.correo x join sdr.prospecto p on p.id = x.prospecto_id where x.client_id = $1`, [T])).rows.map((r) => [Number(r.id), r.nombre]));
   const esperado = { [quien.get(deBeto.id)]: 'negativo', [quien.get(deCaro.id)]: 'baja' };
@@ -96,13 +102,13 @@ test('clasificar una respuesta: valores fijos, y lo que implica cada una', async
   const bajaDe = quien.get(deCaro.id);
   assert.ok((await sql(`select 1 from sdr.no_contactar where client_id = $1 and valor = $2`, [T, `${bajaDe}@lender.test`])).rowCount, 'la baja entra a No contactar');
   // Un positivo por LinkedIn: clasificarlo no lo cuenta; lo cuenta su evento.
-  await ok(tok.t, 'linkedin_atendido', { ids: [li.pendientes[0].id], resultado: 'positivo: respuesta pedida', clasificacion: 'positivo', ...SEG });
-  assert.equal((await ok(tok.t, 'registro_resumen', { ...SEG })).desglose.total.positivos, 0, 'clasificar no suma un positivo');
+  await ok(tok.t, 'linkedin_atendido', { ids: [li.pendientes[0].id], resultado: 'positivo: respuesta pedida', clasificacion: 'positivo', ...LIN });
+  assert.equal((await ok(tok.t, 'registro_resumen', { ...ORQ })).desglose.total.positivos, 0, 'clasificar no suma un positivo');
   await evento('positivo', P.ana, 'linkedin');
 });
 
 test('las métricas se abren por campaña, carnada, canal, perfil y buzón', async () => {
-  const m = (await ok(tok.t, 'registro_resumen', { ...SEG })).desglose;
+  const m = (await ok(tok.t, 'registro_resumen', { ...ORQ })).desglose;
   assert.deepEqual([m.total.cargados, m.total.invitaciones, m.total.aceptaciones, m.total.mensajes, m.total.correos, m.total.respuestas, m.total.positivos], [4, 4, 1, 1, 2, 3, 1]);
   assert.equal(m.total.correos, 2, 'una respuesta nuestra en el hilo no es un correo de la secuencia');
   assert.deepEqual(m.total.respuestas_por_clasificacion, { baja: 1, no_interesa: 1, positivo: 1 });
@@ -120,7 +126,7 @@ test('las métricas se abren por campaña, carnada, canal, perfil y buzón', asy
   assert.deepEqual(m.por_buzon.map((x) => [x.buzon, x.correos, x.respuestas]), [['toti.1@crombiedev.test', 1, 1], ['toti.2@crombiedev.test', 1, 1]]);
 
   // Una sola campaña, y el panel con su período.
-  const sola = (await ok(tok.t, 'registro_resumen', { campana: 'tech-toti', ...SEG })).desglose;
+  const sola = (await ok(tok.t, 'registro_resumen', { campana: 'tech-toti', ...ORQ })).desglose;
   assert.deepEqual([sola.total.cargados, sola.por_campana.length], [1, 1]);
   const user = { role: 'bigua_admin', email: 'op@bigua.test', id: '00000000-0000-4000-8000-000000000001' };
   const panel = await metricasVer({ user, params: { client: T }, body: {} });
@@ -131,7 +137,7 @@ test('las métricas se abren por campaña, carnada, canal, perfil y buzón', asy
 });
 
 test('la cola del CRM trae, por persona, el canal, el perfil y el buzón de cada toque y qué respondió', async () => {
-  const CRM = { bot: 'documentador_crm', tarea: 'diaria' };
+  const CRM = { bot: 'guardian_crm', tarea: 'crm' };
   const t = await ok(tok.t, 'trabajo_tomar', { etapa: 'crm', cantidad: 20, ...CRM });
   const ana = t.items.find((x) => x.prospecto.id === P.ana.id);
   assert.equal(ana.perfil_linkedin, 'lara');
