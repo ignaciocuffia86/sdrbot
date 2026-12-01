@@ -178,6 +178,8 @@ const V = {
       api_key: { type: 'string', minLength: 10, maxLength: 500, pattern: '^\\S+$' },
       campana_id: { type: 'integer', minimum: 1 },
       nota_max: { type: 'integer', minimum: 100, maximum: 300 },
+      // Cuántas personas carga este perfil por día, como mucho (docs/35 §10). null: sin tope.
+      tope_carga_dia: { type: ['integer', 'null'], minimum: 1, maximum: 500 },
       activo: { type: 'boolean' },
     } }),
   token: validator({ type: 'object', required: ['name', 'scopes'], additionalProperties: false,

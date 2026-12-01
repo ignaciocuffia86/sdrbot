@@ -98,7 +98,8 @@ export async function toquesPrevios(c, clientId, ids) {
 
 const SQL_EN_LINKEDIN = `p.client_id = $1 and p.canal_activo = 'linkedin' and p.estado = 'en_contacto' and p.derivado_at is null
     and k.estado = 'activa' and k.ajustes->>'secuencia_canales' = 'linkedin_primero'`;
-const evento = (tipo, extra = '') => `(select e.at from sdr.evento e where e.client_id = p.client_id and e.prospecto_id = p.id and e.tipo = '${tipo}' order by e.id ${extra} limit 1)`;
+// La fecha de un evento es la de Dripify cuando la barrida la trae (en_dripify): es la real.
+const evento = (tipo, extra = '') => `(select coalesce((e.datos->>'en_dripify')::timestamptz, e.at) from sdr.evento e where e.client_id = p.client_id and e.prospecto_id = p.id and e.tipo = '${tipo}' order by e.id ${extra} limit 1)`;
 
 // Cuándo vence el plazo de una persona en LinkedIn, y por qué.
 export function vencimiento(x, k) {

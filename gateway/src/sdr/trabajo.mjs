@@ -1,10 +1,10 @@
-// La cola de trabajo entre los bots modulares (docs/34 §3): cada bot toma ítems de su etapa,
+// La cola de trabajo entre los bots (docs/35 §4): cada bot toma ítems de su etapa,
 // reservados para su corrida, y los deja en la siguiente. Y las corridas de las fuentes pagas
 // (Apify), contadas contra el tope por día de la campaña.
 //
-// Etapas de una cuenta: candidata → con_contactos → en_contacto (o descartada, con su motivo).
-// La cola «crm» son personas: las que cambiaron desde la última vez que el documentador_crm las dejó
-// en el CRM del cliente.
+// Etapas de una cuenta: candidata → con_contactos → con_textos → en_contacto (o descartada, con su
+// motivo). A en_contacto la pasa el gateway cuando sale el primer mensaje. La cola «crm» son personas:
+// las que cambiaron desde la última vez que guardian_crm las dejó en el CRM del cliente.
 //
 // Cupos: por campaña y por día (en la zona horaria del cliente), cuentas_por_dia de la campaña. Una
 // cuenta cuenta para el cupo de su etapa cuando pasa a la siguiente o mientras está reservada.
@@ -48,7 +48,7 @@ const SQL_LIBRE = (tipo, alias) => `not exists (select 1 from sdr.trabajo_reserv
     and r.tipo = '${tipo}' and r.item_id = ${alias}.id and r.hasta > now())`;
 
 // Las personas que el CRM todavía no tiene al día: alguien a quien ya se le escribió y cambió desde
-// la última vez que el documentador_crm la dejó.
+// la última vez que guardian_crm la dejó.
 const SQL_CRM = `p.estado not in ('investigado', 'descartado')
     and (p.crm_documentado_at is null or p.actualizado_at > p.crm_documentado_at
          or p.ultima_interaccion_at > p.crm_documentado_at)`;

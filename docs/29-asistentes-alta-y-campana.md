@@ -27,7 +27,7 @@ esté completa, el Resumen muestra «Alta: N de 12 pasos listos».
 | | A quién no escribirle nunca | Se marca hecho: «No contactar», si se aceptan mails deducidos y, si el cliente tiene HubSpot, «A quién no escribirle, según el CRM» (con qué listas o propiedades lee `guardian_crm` allá a quién no escribirle; lo carga Biguá). La lista dice de dónde viene cada entrada (a mano, archivo, HubSpot, una baja) y cuándo fue la última sincronización desde el CRM (`35` §18) | Sí |
 | Correo | Buzones | Hay un buzón activo que pasó la prueba | |
 | | Dominios | Los dominios de los buzones están verificados y sin errores | |
-| Canales | LinkedIn · Dripify | La API key está cargada y probada, sin error | Sí |
+| Canales | LinkedIn · Dripify | La API key está cargada y probada, sin error. Por perfil se carga además cuántas personas se cargan por día, como mucho (`35` §22) | Sí |
 | Bots | Usuario de ASCI | Se marca hecho (se hace fuera del panel) | |
 | | Acceso de los bots al gateway | Los bots están conectados por OAuth con el usuario bot del cliente (`31` §3.1), o hay un token vigente con el permiso `sdr` | |
 | | Cuenta de Grok Bot | Se comprueba solo: cada bot activo leyó sus reglas en el gateway (`reglas_manual` o una corrida) | |

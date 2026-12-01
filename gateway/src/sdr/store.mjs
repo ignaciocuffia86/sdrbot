@@ -9,7 +9,7 @@ import { errors, GatewayError } from '../errors.mjs';
 import { CAMPOS_CAMPANA, CAMPOS_EMPRESA, idiomaCorto, leerRegla, ordenarEmpresa, pieDelMail, tituloCampana, tituloDe } from './ajustes.mjs';
 import * as noContactar from './no_contactar.mjs';
 import * as enCampana from './en_campana.mjs';
-import { BOTS_POR_DEFECTO, esProductor, produce, productoresDe } from './bots.mjs';
+import { BOTS, BOTS_POR_DEFECTO, esProductor, produce, productoresDe } from './bots.mjs';
 import * as mensajes from './mensajes.mjs';
 import * as secuencia from './secuencia.mjs';
 import * as metricas from './metricas.mjs';
@@ -778,10 +778,22 @@ export async function guardarProspecto(clientId, a, meta) {
   });
 }
 
+// Horas hábiles (lunes a viernes, de 9 a 18, en la zona del cliente) entre dos momentos.
+export function horasHabiles(desde, hasta, tz) {
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hourCycle: 'h23', weekday: 'short' });
+  let horas = 0;
+  for (let t = new Date(desde).getTime(); t + 3_600_000 <= new Date(hasta).getTime() && horas < 1000; t += 3_600_000) {
+    const partes = Object.fromEntries(f.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    if (!['Sat', 'Sun'].includes(partes.weekday) && Number(partes.hour) >= 9 && Number(partes.hour) < 18) horas += 1;
+  }
+  return horas;
+}
+
 export async function agenda(clientId, { fecha, canal, limite }) {
   return asClient(clientId, async (c) => {
     const cfg = await configDe(c, clientId);
-    const dia = fecha ?? hoyEn(cfg?.zona_horaria ?? 'America/Argentina/Buenos_Aires');
+    const tz = cfg?.zona_horaria ?? 'America/Argentina/Buenos_Aires';
+    const dia = fecha ?? hoyEn(tz);
     const { rows: prospectos } = await c.query(
       `select p.id, p.nombre, p.cargo, p.email, p.estado, p.proximo_paso, p.proximo_canal, p.proximo_fecha,
               p.ultima_interaccion_at, p.ultima_interaccion_canal, k.nombre as cuenta
@@ -802,8 +814,14 @@ export async function agenda(clientId, { fecha, canal, limite }) {
     // A quien viene de LinkedIn, lo que ya pasó por ahí: el contexto para escribirle el mail.
     const previos = await secuencia.toquesPrevios(c, clientId, prospectos.filter((p) => p.proximo_canal === 'mail').map((p) => p.id));
     for (const p of prospectos) if (previos.has(p.id)) p.toque_previo = previos.get(p.id);
+    // Respuestas de LinkedIn que llevan más de cuatro horas hábiles sin el texto de lo que escribió la
+    // persona: el síntoma de que el gateway no la puede leer de Dripify (docs/35 §7).
+    const { rows: sinTexto } = await c.query(
+      `select creado_at from sdr.linkedin_respuesta where client_id = $1 and estado = 'nuevo' and texto is null order by id limit 200`, [clientId]);
+    const viejas = sinTexto.filter((r) => horasHabiles(r.creado_at, new Date(), tz) >= 4).length;
     return {
       fecha: dia, prospectos, correo_sin_atender: correo[0].n, linkedin_sin_atender: correo[0].li,
+      ...(viejas ? { linkedin_sin_texto: viejas } : {}),
       pedidos_pendientes: Object.fromEntries(pedidos.map((r) => [r.para_bot, r.n])),
       aprobaciones: { pendientes: aprob.find((r) => r.estado === 'pendiente')?.n ?? 0, aprobadas_sin_usar: aprob.find((r) => r.estado === 'aprobada')?.n ?? 0 },
     };
@@ -1324,6 +1342,8 @@ export async function corridaFin(clientId, a) {
 // ---------------------------------------------------------------- administración (CLI)
 
 export async function setConfig(clientId, cfg) {
+  const ajenos = (cfg.bots_activos ?? []).filter((b) => !BOTS.includes(b));
+  if (ajenos.length) throw new GatewayError('invalid_request', `No existe el bot ${ajenos.join(', ')}. Los del catálogo: ${BOTS.join(', ')}.`, 400);
   // En Empresa va sólo lo de Empresa: lo demás es de cada campaña.
   const ajenas = Object.keys(cfg.ajustes ?? {}).filter((k) => !CAMPOS_EMPRESA.some((x) => x.clave === k));
   if (ajenas.length) {

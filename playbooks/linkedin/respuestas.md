@@ -16,13 +16,17 @@
 Corrés dos veces al día aunque no haya aviso: es la red de seguridad si un aviso se pierde. El
 aviso que te despertó trae sólo identificadores: el detalle se pide acá.
 
-1. `linkedin_revisar()`: lo que espera, ya atado a su prospecto.
-2. Para cada ítem, `dripify_conversacion(prospecto_id)`: leé la conversación entera antes de
-   decidir.
-3. `registro_historia(prospecto_id)`: qué se le mandó y qué pasó antes. Leé la sección de **su
+1. `linkedin_revisar()`: lo que espera, ya atado a su prospecto, con el perfil que la contactó.
+   Antes de contestarte, el gateway vuelve a leer de Dripify lo que le falte.
+2. Un ítem con `falta_texto: true` todavía no tiene lo que escribió la persona: **no lo
+   clasifiques ni lo cierres** (el gateway lo rechaza con `falta_texto_linkedin`). Dejalo para la
+   próxima corrida; si sigue así en la siguiente, pedido al `orquestador`.
+3. Para cada uno de los demás, `dripify_conversacion(prospecto_id)`: leé la conversación entera
+   antes de decidir.
+4. `registro_historia(prospecto_id)`: qué se le mandó y qué pasó antes. Leé la sección de **su
    campaña** (`campana-<clave>`): qué es positivo, la propuesta, las objeciones, quién toma a los
    interesados y el link de agenda.
-4. Si quedan más que los que trae (`total`), hacé esta tanda y dejá el resto para la próxima.
+5. Si quedan más que los que trae (`total`), hacé esta tanda y dejá el resto para la próxima.
 
 ## Clasificar
 

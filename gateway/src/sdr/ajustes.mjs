@@ -7,8 +7,6 @@
 //     volumen…). Desde la migración 024 el tono, el idioma, los casos, las objeciones, las
 //     exclusiones y quién toma a los interesados son sólo de la campaña: una campaña en inglés y
 //     otra en español no comparten nada de eso (docs/21 §6.2).
-// Más CAMPOS, las claves con las que las reglas de antes de las campañas leen a un cliente (Empresa y
-// la «principal» juntas): sólo para armar esa sección de las reglas, ya no se editan así (migración 022).
 
 import { GatewayError } from '../errors.mjs';
 import { faltanEnLaCadena } from './bots.mjs';
@@ -28,8 +26,6 @@ const DEF = {
     ayuda: 'Cómo se presenta la empresa en los mails.' },
   descripcion: { titulo: 'Qué hace la empresa', tipo: 'parrafo', max: 1500, cliente: true,
     ayuda: 'La descripción general, la misma para todas las campañas. Lo que se ofrece en cada campaña va en su «Propuesta».' },
-  oferta: { titulo: 'Oferta', tipo: 'parrafo', max: 1500, cliente: true,
-    ayuda: 'Qué ofrecen y para qué sirve, en dos o tres líneas. Sin precios, plazos ni resultados que no estén confirmados: los bots no los inventan, pero repiten lo que diga acá.' },
   propuesta: { titulo: 'Propuesta', tipo: 'parrafo', max: 1500, cliente: true,
     ayuda: 'Qué se ofrece en esta campaña, para qué sirve y por qué ahora. Sin precios, plazos ni resultados que no estén confirmados: los bots no los inventan, pero repiten lo que diga acá.' },
   tono: { titulo: 'Tono', tipo: 'parrafo', max: 600, cliente: true,
@@ -66,10 +62,6 @@ const DEF = {
     ayuda: 'Uno por renglón: «condición: Nombre <mail>». Por ejemplo «Chile: Augusto Pérez <augusto@empresa.com>» o «Banca y seguros: Ana Ruiz <ana@empresa.com>». Si un interesado cumple una condición, lo toma esa persona (va en copia); si no cumple ninguna, quien toma a los interesados de arriba.' },
   link_agenda: { titulo: 'Link de agenda', tipo: 'url', max: 300, cliente: true,
     ayuda: 'Para que un interesado elija horario (Calendly, HubSpot Meetings). Va sólo en la respuesta a un positivo, que siempre se aprueba antes.' },
-  cuentas_por_dia: { titulo: 'Cuentas nuevas por día', tipo: 'numero', min: 0, max: 100, autogestion: true,
-    ayuda: 'Cuántas cuentas nuevas entran por día a esta campaña. Lo hace cumplir el gateway en cada etapa.' },
-  buzones: { titulo: 'Qué buzón usar para qué', tipo: 'parrafo', max: 600, autogestion: true,
-    ayuda: 'Por ejemplo: «ventas@ para Argentina, info@ para Chile».' },
   acepta_mails_extrapolados: { titulo: 'Acepta mails extrapolados', tipo: 'si_no', autogestion: true,
     ayuda: 'Si se le escribe a un mail deducido del patrón de la empresa y no verificado.' },
   can_spam: { titulo: 'Envíos a EE.UU. (CAN-SPAM)', tipo: 'si_no', cliente: false,

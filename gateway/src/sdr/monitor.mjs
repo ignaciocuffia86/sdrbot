@@ -65,7 +65,7 @@ export function canales({ cfg, calibracion, buzones, dripify }) {
   const atiende = [...new Set(['mail', 'linkedin'].map((canal) => quienAtiende(bots, canal)).filter(Boolean))];
   const out = [
     { clave: 'prospeccion', titulo: 'Prospección', ruta: 'Apify, HubSpot o lista → registro', modo: bots.some(esProductor) ? 'autonomo' : 'apagado',
-      detalle: cfg?.ajustes?.cuentas_por_dia ? `${cfg.ajustes.cuentas_por_dia} cuentas nuevas por día` : 'cuentas nuevas con su señal' },
+      detalle: 'cuentas nuevas con su señal, según las cuentas por día de cada campaña' },
     { clave: 'correo', titulo: 'Correo', ruta: 'buzones → prospectos', modo: activos ? modoEnvio : 'apagado',
       detalle: activos ? `${activos} ${activos === 1 ? 'buzón' : 'buzones'} · ${calTexto}` : 'sin buzones activos' },
     { clave: 'linkedin', titulo: 'LinkedIn', ruta: 'Dripify → prospectos',

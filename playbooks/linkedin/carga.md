@@ -18,8 +18,9 @@
    `linkedin-<AAAA-MM-DD>-<clave de la campaña>-<n>`.
 2. Si responde `dripify_carga_rechazada`, `errores` dice quién y por qué: sacá a esos y volvé a
    cargar con la **misma** clave. A quien quedó afuera no lo fuerces: contalo en el cierre.
-3. Lo que no entra en el tope del día del perfil queda para la próxima: `mensaje_pendientes` lo
-   vuelve a traer.
+3. Cada perfil tiene un tope de personas por día. `mensaje_pendientes` ya trae sólo las que
+   entran; si igual responde `tope_carga`, dice cuántas entran: cargá esas y dejá el resto para
+   mañana.
 4. No hace falta `trabajo_dejar`: la cuenta pasa a `en_contacto` sola cuando se carga su primera
    persona.
 

@@ -12,7 +12,8 @@
    - **los positivos, sólo los clasificados**. Las respuestas que nadie clasificó todavía se
      informan aparte, como «respuestas en revisión»;
    - rebotes y bajas;
-   - respuestas sin atender (de `registro_agenda`), si hay;
+   - respuestas sin atender (de `registro_agenda`), si hay, y las de LinkedIn sin texto
+     (`linkedin_sin_texto`), que van primero;
    - cómo va la calibración de cada campaña que todavía calibra (cuántos de cuántos);
    - corridas con error o parciales, con su motivo (de la bitácora);
    - «No contactar»: cuándo fue la última sincronización, si tiene más de un día;

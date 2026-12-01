@@ -33,6 +33,18 @@ export const MAX_PENDIENTES = 100;
 const ESTADOS_ABIERTOS = ['investigado', 'en_contacto', 'sin_respuesta'];
 const PRINCIPAL = 'principal';
 
+// Cuántas personas cargó hoy un perfil (el día del cliente) y cuántas le quedan de su tope.
+const SQL_HOY = `(date_trunc('day', now() at time zone coalesce((select zona_horaria from sdr.cliente_config where client_id = $1), 'UTC'))
+                  at time zone coalesce((select zona_horaria from sdr.cliente_config where client_id = $1), 'UTC'))`;
+export async function cargaDeHoy(c, clientId, perfil = PRINCIPAL) {
+  const { rows: [r] } = await c.query(
+    `select (select tope_carga_dia from sdr.dripify_cuenta where client_id = $1 and perfil = $2) as tope,
+            (select count(*)::int from sdr.evento e where e.client_id = $1 and e.tipo = 'linkedin.cargado'
+                and coalesce(e.datos->>'perfil', 'principal') = $2 and e.at >= ${SQL_HOY}) as hoy`, [clientId, perfil]);
+  const tope = r.tope ?? null;
+  return { tope, hoy: r.hoy, quedan: tope === null ? null : Math.max(0, tope - r.hoy) };
+}
+
 // ---------------------------------------------------------------- el equipo del cliente
 
 async function equipoEn(c, clientId) {
@@ -258,6 +270,7 @@ export async function pendientes(clientId, { canal, campana, limite }, meta) {
     const calibrando = new Map();
     const buzones = new Map();
     const perfiles = new Map();
+    const cupos = new Map();
     for (const m of rows) {
       if (m.campana_estado !== 'activa') { espera('la campaña no está activa'); continue; }
       const kk = await enCampana.porId(c, clientId, m.campana_id);
@@ -270,7 +283,15 @@ export async function pendientes(clientId, { canal, campana, limite }, meta) {
       const base = { mensaje_id: m.id, paso: m.paso, campana: m.campana, prospecto: { id: m.prospecto_id, nombre: m.p_nombre }, cuenta: m.cuenta };
       if (canal === 'linkedin') {
         if (!perfiles.has(m.campana_id)) perfiles.set(m.campana_id, kk.dripify_perfil ?? PRINCIPAL);
-        items.push({ ...base, perfil: perfiles.get(m.campana_id) });
+        const perfil = perfiles.get(m.campana_id);
+        // El tope de personas por día del perfil (docs/35 §10).
+        if (!cupos.has(perfil)) cupos.set(perfil, await cargaDeHoy(c, clientId, perfil));
+        const cupo = cupos.get(perfil);
+        if (cupo.tope !== null) {
+          if (cupo.quedan <= 0) { espera(`el perfil ${perfil} ya cargó sus ${cupo.tope} personas de hoy`); continue; }
+          cupo.quedan -= 1;
+        }
+        items.push({ ...base, perfil });
         continue;
       }
       const hilo = await hiloDe(c, clientId, m.prospecto_id);
@@ -320,7 +341,17 @@ export async function paraEnviar(clientId, a, meta) {
     if (fijo && fijo !== buzon) {
       throw err('buzon_del_hilo', `Este mensaje sale por ${fijo}${m.buzon ? '' : ', el buzón de su hilo'}: usá el buzón que te dio mensaje_pendientes.`, 422);
     }
-    if (!m.buzon) await c.query(`update sdr.mensaje set buzon = $3, actualizado_at = now() where client_id = $1 and id = $2`, [clientId, m.id, buzon]);
+    if (!m.buzon) {
+      // Antes de atar el mensaje a un buzón: tiene que ser de su campaña. Si no, quedaría atado a uno
+      // por el que nunca va a poder salir.
+      const { rowCount } = await c.query(
+        `select 1 from sdr.campana_buzon b join mailgw.account a on a.id = b.account_id and a.client_id = b.client_id
+          where b.client_id = $1 and b.campana_id = $2 and lower(a.email) = $3`, [clientId, m.campana_id, buzon]);
+      if (!rowCount) {
+        throw err('buzon_fuera_de_campana', `${buzon || 'Ese buzón'} no es un buzón de la campaña de este mensaje: usá el que te dio mensaje_pendientes.`, 422);
+      }
+      await c.query(`update sdr.mensaje set buzon = $3, actualizado_at = now() where client_id = $1 and id = $2`, [clientId, m.id, buzon]);
+    }
     const asuntoHilo = hilo?.asunto ? (/^\s*re:/i.test(hilo.asunto) ? hilo.asunto : `Re: ${hilo.asunto}`) : null;
     return {
       mensaje: m,

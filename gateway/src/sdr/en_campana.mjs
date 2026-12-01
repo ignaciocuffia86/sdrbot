@@ -154,7 +154,7 @@ export async function controlarCambio(c, clientId, prospecto, destino) {
 }
 
 // Una cuenta en contacto por una campaña de prospección activa no entra en otra de prospección
-// (§4.3). Las de evento pueden escribirle a otra persona de esa cuenta.
+// (§4.3). Una «Lista del cliente» sí puede: sus cuentas las eligió el cliente.
 export async function controlarCuenta(c, clientId, cuenta, destino) {
   if (!cuenta?.campana_id || cuenta.campana_id === destino.id || destino.tipo !== 'prospeccion') return;
   if (cuenta.estado !== 'en_contacto') return;

@@ -627,9 +627,8 @@ Dónde las reglas se apartan de las fichas, y por qué:
 - **El buzón lo elige el gateway** (D7): `correo` usa el que trae cada mensaje en `mensaje_pendientes`,
   no reparte él.
 - **Las respuestas de LinkedIn se leen con `dripify_conversacion`** y se contestan con
-  `dripify_responder`. La lectura por la web de Dripify (`linkedin_texto_guardar`) y la respuesta por
-  web con autorización (`linkedin_respuesta_autorizar`) son la entrega 3 y todavía no existen: las
-  reglas no las nombran. La web de Dripify queda sólo para confirmar una pausa.
+  `dripify_responder`. La lectura y la respuesta por la web de Dripify que pedía la ficha no se
+  construyeron: la API las cubre (§22). La web de Dripify queda sólo para confirmar una pausa.
 - **Las cuentas de una «Lista del cliente» ya están en la cola de candidatas:** `senales` las
   investiga al tomarlas en `contactos`, no las vuelve a guardar en `candidatas`.
 - **El criterio de «No contactar» en HubSpot** tiene su campo: «A quién no escribirle, según el CRM»
@@ -641,3 +640,66 @@ Dónde las reglas se apartan de las fichas, y por qué:
 Con las reglas publicadas, `senales`, `guardian_crm`, `linkedin` y `correo` dejaron de estar marcados
 «sin reglas» y se pueden activar. Un cliente nuevo nace con `orquestador`, `senales`, `redactor`,
 `linkedin` y `correo`; `guardian_crm` se suma cuando tiene HubSpot.
+
+## 22. Lo construido en la entrega 3: LinkedIn sin depender del webhook
+
+**Qué cambió del diseño de §7.** Biguá pasó la especificación de la Open API de Dripify
+(`api.dripify.com`, versión 1.0.0). El gateway ya estaba escrito contra esa API, y la especificación
+confirma lo que la fase 0 iba a verificar:
+
+| Duda de la fase 0 | Lo que dice la especificación |
+|---|---|
+| ¿La carga acepta los textos por persona? | Sí: `customFields` por persona, hasta 1.000 caracteres por valor |
+| ¿Devuelve el texto de los mensajes? | Sí: `message`, leído en vivo de LinkedIn, de a 20 por página |
+| ¿Manda un mensaje en una conversación? | Sí, sólo en una que ya existe; pausa la secuencia de esa persona |
+| ¿La lista negra pausa? | Sí: «no se la contacta más desde ninguna campaña». No hay otra pausa |
+| Límites | 60 pedidos por minuto y 5.000 por día por clave (el gateway usa 50 y 4.500) |
+
+Por eso **no se construyeron** las capacidades por perfil (D10), `linkedin_texto_guardar` ni
+`linkedin_respuesta_autorizar` / `linkedin_respuesta_resultado` (puntos 5 y 8 de §7): eran el respaldo
+por si la API no podía. Y se evaluó darle a Grok el servidor MCP de Dripify en lugar del gateway: no
+conviene. Usa la misma clave y ofrece lo mismo que la API, pero sin aprobaciones, sin «No contactar»,
+sin un canal por vez, sin topes y sin registro; la clave da acceso total a la cuenta y en Grok la
+compartirían todos los bots.
+
+**Lo que la especificación mostró que faltaba.** La API no tiene webhooks: si Dripify avisa, es por
+su pantalla. Enterarse de una aceptación o de una respuesta no puede depender de eso.
+
+Lo construido (migración `035`):
+
+1. **La barrida de actividad** (`dripify.barrerActividad`, desde el reloj). Cada 30 minutos por perfil,
+   el gateway lista las personas de cada campaña de Dripify en uso (`GET /leads?campaignId=`), que
+   traen su última acción. Sólo de quien tiene algo nuevo pide el historial (`GET /leads/{id}/activity`)
+   y lo compara con el registro:
+   - `CONNECT_SENT` → `linkedin.invitacion`, con la fecha de Dripify en `datos.en_dripify`. **El plazo
+     para pasar a correo corre desde esa fecha**, no desde que el gateway se enteró (antes, sin el
+     aviso, corría desde la carga más un margen).
+   - `INVITE_ACCEPTED` / `CONNECTED` → `linkedin.conexion`.
+   - `MESSAGE_SENT` → `linkedin.mensaje`: se anotan los que falten respecto de los ya registrados.
+   - `MESSAGE_RESPONDED` → se lee la conversación y queda la respuesta con su texto, como cuando
+     avisa el webhook.
+   - `CONNECT_ERROR` y `MESSAGE_ERROR` → una nota en la historia de la persona y un pedido al
+     orquestador con el motivo (falta una variable, el perfil se quedó sin invitaciones, la nota es
+     larga…). Que Dripify no mande porque la persona respondió o fue frenada no es una falla.
+   Hasta 30 historiales por perfil y por vuelta; si queda gente sin mirar, la próxima vuelta sigue sin
+   esperar la media hora. Si Dripify falla, se reintenta en la vuelta siguiente.
+2. **Webhook y barrida no se pisan.** El aviso de una invitación o de una conexión que la barrida ya
+   anotó queda como repetido; el de un mensaje, si la barrida lo anotó en las últimas dos horas.
+3. **Tope de personas cargadas por día y por perfil** (`tope_carga_dia`, en Administración → LinkedIn;
+   vacío: sin tope). `mensaje_pendientes` trae sólo las que entran y dice cuántas esperan;
+   `dripify_cargar` rechaza las de más con `tope_carga`; `dripify_estado` muestra el uso del día.
+4. **Una respuesta sin texto no se cierra.** `linkedin_revisar` marca `falta_texto` y dice el perfil
+   que contactó a la persona; `linkedin_atendido` la rechaza con `falta_texto_linkedin`. Si lleva más
+   de cuatro horas hábiles así, `registro_agenda` lo muestra en `linkedin_sin_texto` y el Director se
+   lo dice al operador.
+
+**Lo que queda de la fase 0.** Una prueba corta antes de salir: cargar a una persona de prueba y ver
+que el mensaje le llega con su texto. La especificación no dice si la campaña de Dripify está bien
+armada con sus variables; si no lo está, la barrida lo muestra como `LEAD_VARIABLE_MISSING`.
+
+**Fuera de esta entrega:** guardar el mail que LinkedIn comparte al conectar (`Lead.email`), que
+serviría para quienes se cargaron sólo con LinkedIn.
+
+**De paso** (hallazgos al adaptar las pruebas): un mensaje ya no queda atado a un buzón que no es de
+su campaña (`buzon_fuera_de_campana` antes de fijarlo); el aviso de aprobaciones al webhook del
+orquestador ya no lleva el nombre del prospecto; la CLI rechaza un bot que no está en el catálogo.

@@ -26,7 +26,7 @@ import { GatewayError } from '../errors.mjs';
 import { normalizeLinkedin } from './linkedin.mjs';
 import * as noContactar from './no_contactar.mjs';
 import * as enCampana from './en_campana.mjs';
-import { insertarEvento, aplicarEvento, versionActual, errorsSdr, pideAprobacionComoPositivo } from './store.mjs';
+import { insertarEvento, aplicarEvento, versionActual, errorsSdr, pideAprobacionComoPositivo, pedir } from './store.mjs';
 
 import { norm, textosDeLinkedin } from './textos.mjs';
 import * as mensajes from './mensajes.mjs';
@@ -96,14 +96,16 @@ export async function configurar(clientId, d) {
     const campana = d.campana_id === undefined ? actual?.campana_id ?? null : d.campana_id;
     const cambia = d.api_key || (d.campana_id !== undefined && String(d.campana_id) !== String(actual?.campana_id));
     await c.query(
-      `insert into sdr.dripify_cuenta (client_id, perfil, api_key_enc, campana_id, nota_max, activo, nombre, sin_nota)
-       values ($1, $7, $2, $3, coalesce($4, 300), coalesce($5, true), $8, coalesce($9, false))
+      `insert into sdr.dripify_cuenta (client_id, perfil, api_key_enc, campana_id, nota_max, activo, nombre, sin_nota, tope_carga_dia)
+       values ($1, $7, $2, $3, coalesce($4, 300), coalesce($5, true), $8, coalesce($9, false), $11)
        on conflict (client_id, perfil) do update set api_key_enc = excluded.api_key_enc, campana_id = excluded.campana_id,
          nota_max = coalesce($4, sdr.dripify_cuenta.nota_max), activo = coalesce($5, sdr.dripify_cuenta.activo),
          nombre = coalesce($8, sdr.dripify_cuenta.nombre), sin_nota = coalesce($9, sdr.dripify_cuenta.sin_nota),
+         tope_carga_dia = case when $10 then $11 else sdr.dripify_cuenta.tope_carga_dia end,
          campos = case when $6 then '{}'::jsonb else sdr.dripify_cuenta.campos end,
          ultimo_error = case when $6 then null else sdr.dripify_cuenta.ultimo_error end, actualizado_at = now()`,
-      [clientId, enc, campana, d.nota_max ?? null, d.activo ?? null, Boolean(cambia), perfil, d.nombre ?? null, d.sin_nota ?? null]);
+      [clientId, enc, campana, d.nota_max ?? null, d.activo ?? null, Boolean(cambia), perfil, d.nombre ?? null, d.sin_nota ?? null,
+        d.tope_carga_dia !== undefined, d.tope_carga_dia ?? null]);
     return verEn(c, clientId, perfil);
   });
 }
@@ -129,7 +131,8 @@ export async function generarWebhook(clientId, perfil = PRINCIPAL) {
 const vista = (r) => ({
   perfil: r.perfil, nombre: r.nombre, sin_nota: r.sin_nota,
   api_key: Boolean(r.api_key_enc), campana_id: r.campana_id === null ? null : Number(r.campana_id), campos: r.campos,
-  nota_max: r.nota_max, webhook: Boolean(r.webhook_hash), activo: r.activo,
+  nota_max: r.nota_max, tope_carga_dia: r.tope_carga_dia ?? null, webhook: Boolean(r.webhook_hash), activo: r.activo,
+  barrida_at: r.barrida_at ?? null,
   ultimo_ok_at: r.ultimo_ok_at, ultimo_error: r.ultimo_error, actualizado_at: r.actualizado_at,
 });
 
@@ -244,10 +247,10 @@ async function api(cx, method, path, { body, query, permitir404 = false } = {}) 
   throw err;
 }
 
-async function todas(cx, path, query = {}) {
+async function todas(cx, path, query = {}, paginas = 5) {
   const items = [];
   let cursor;
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < paginas; i++) {
     const r = await api(cx, 'GET', path, { query: { ...query, limit: 100, cursor } });
     items.push(...(r?.items ?? []));
     cursor = r?.nextCursor;
@@ -323,6 +326,7 @@ export async function estado(clientId, perfil = PRINCIPAL) {
     listo: problemas.length === 0, problemas,
     campana: k ? { id: Number(k.id), nombre: k.name, estado: k.status, bloqueada: Boolean(k.locked) } : null,
     campos: cs, nota_max: cx.cuenta.nota_max, estadisticas,
+    carga: await asClient(clientId, (c) => mensajes.cargaDeHoy(c, clientId, perfil)),
     cupo: { minuto: uso[0]?.minuto ?? 0, dia: uso[0]?.dia ?? 0, tope_minuto: CUPO.minuto, tope_dia: CUPO.dia },
   };
 }
@@ -444,6 +448,13 @@ export async function cargar(clientId, a, meta) {
     throw new GatewayError('dripify_carga_rechazada',
       `No se cargó nada: ${errores.length} de ${a.prospectos.length} no pasan los controles. Corregí o sacá esos y volvé a cargar.`,
       422, { errores });
+  }
+  // El tope de personas por día del perfil (docs/35 §10): lo que no entra hoy queda para mañana.
+  const cupo = await asClient(clientId, (c) => mensajes.cargaDeHoy(c, clientId, cx.perfil));
+  if (cupo.tope !== null && a.prospectos.length > cupo.quedan) {
+    throw new GatewayError('tope_carga', `El perfil «${cx.perfil}» carga hasta ${cupo.tope} personas por día y hoy lleva ${cupo.hoy}: ` +
+      `${cupo.quedan > 0 ? `entran ${cupo.quedan} más` : 'no entra nadie más'}. El resto queda para mañana (mensaje_pendientes ya lo tiene en cuenta).`,
+    409, { tope: cupo.tope, hoy: cupo.hoy, quedan: cupo.quedan });
   }
   // La campaña de Dripify de la campaña del SDR; si no tiene una propia, la de la cuenta (C1).
   cx = { ...cx, cuenta: { ...cx.cuenta, campana_id: enSdr.dripify_campana_id ?? cx.cuenta.campana_id } };
@@ -759,6 +770,163 @@ export async function frenarPendientes(clientId, { hasta = Date.now() + 20_000 }
   return out;
 }
 
+// ---------------------------------------------------------------- la barrida de actividad
+
+// El gateway no depende del webhook para saber qué pasó con cada persona cargada (docs/35 §22): cada
+// BARRIDA_MIN minutos le pregunta a la API de Dripify. La lista de personas de la campaña trae la
+// última acción de cada una; sólo de quien tiene algo nuevo se pide el historial. De ahí salen la
+// invitación (con su fecha real, que es desde cuando corre el plazo para pasar a correo), la
+// aceptación, los mensajes de la secuencia, las respuestas y los envíos que Dripify no pudo hacer.
+const BARRIDA_MIN = 30;
+const BARRIDA_PERSONAS = 30; // historiales por perfil y por vuelta: lo que no entra, en la próxima
+const BARRIDA_DIAS = 60;
+const ACTIVIDAD = {
+  CONNECT_SENT: 'invitacion', CONNECT_BY_EMAIL_SENT: 'invitacion',
+  INVITE_ACCEPTED: 'conexion', CONNECTED: 'conexion',
+  MESSAGE_SENT: 'mensaje',
+  MESSAGE_RESPONDED: 'respuesta', MESSAGE_RESPONDED_EACH: 'respuesta',
+};
+// Lo que Dripify no pudo mandar y hay que mirar. Que no mande porque la persona respondió, o porque
+// se la frenó, no es una falla.
+const FALLAS_DE_ENVIO = { CONNECT_ERROR: 'mandar la invitación', CONNECT_BY_EMAIL_ERROR: 'mandar la invitación', MESSAGE_ERROR: 'mandar el mensaje' };
+const NO_ES_FALLA = ['LEAD_REPLIED', 'ACTION_ITEM_SUPPRESSED', 'NOT_READY_FOR_PROCESSING', 'LEAD_IN_CAMPAIGN_REMOVED'];
+const QUE_FALLO = {
+  LEAD_VARIABLE_MISSING: 'al mensaje le falta una variable de esta persona (su texto no llegó a Dripify)',
+  LEAD_INCOMPATIBLE_TEMPLATE_PLACEHOLDER: 'la plantilla de la campaña de Dripify usa una variable que esta persona no tiene',
+  NOTE_EXCEEDS_CHARACTER_LIMIT: 'la nota de la invitación supera el largo que permite LinkedIn',
+  NOTE_CHARACTER_LIMIT_CHANGED: 'LinkedIn cambió el largo permitido de la nota',
+  DUPLICATE_MESSAGE: 'Dripify lo tomó como un mensaje repetido',
+  NOT_A_FIRST_LEVEL_CONNECT: 'la persona no es un contacto de primer grado',
+  INVITE_ALREADY_SENT: 'ya tenía una invitación pendiente de este perfil',
+  PENDING_INVITATIONS_THRESHOLD_LIMIT_REACHED: 'el perfil llegó al tope de invitaciones pendientes de LinkedIn',
+  OUT_OF_CONNECTIONS: 'el perfil se quedó sin invitaciones',
+  OUT_OF_PERSONALIZED_CONNECTIONS: 'el perfil se quedó sin invitaciones con nota',
+  OUT_OF_MESSAGES: 'el perfil se quedó sin mensajes',
+  LEAD_NOT_FOUND: 'Dripify no encontró el perfil de la persona',
+};
+
+export async function barrerActividad(clientId, { hasta = Date.now() + 20_000, forzar = false, limite = BARRIDA_PERSONAS } = {}) {
+  const { rows } = await asClient(clientId, (c) => c.query(
+    `select perfil from sdr.dripify_cuenta
+      where client_id = $1 and activo and api_key_enc is not null and campana_id is not null
+        and ($2 or barrida_at is null or barrida_at < now() - make_interval(mins => $3))
+      order by barrida_at nulls first`, [clientId, forzar, BARRIDA_MIN]));
+  const out = [];
+  for (const { perfil } of rows) {
+    if (Date.now() > hasta) break;
+    try {
+      out.push({ perfil, ...(await barrerPerfil(clientId, perfil, { hasta, limite })) });
+    } catch (e) {
+      out.push({ perfil, error: e.message });
+    }
+  }
+  return out;
+}
+
+async function barrerPerfil(clientId, perfil, { hasta, limite }) {
+  const cx = await conexion(clientId, perfil);
+  const { rows: ps } = await asClient(clientId, (c) => c.query(
+    `select p.* from sdr.prospecto p
+      where p.client_id = $1 and p.linkedin_url is not null and p.dripify->>'estado' = 'cargado'
+        and coalesce(p.dripify->>'perfil', 'principal') = $2
+        and p.estado in ('investigado', 'en_contacto', 'sin_respuesta', 'respondio')
+        and (p.dripify->>'cargado_at')::timestamptz > now() - make_interval(days => $3)
+      order by (p.dripify->>'actividad_at') nulls first limit 2000`, [clientId, perfil, BARRIDA_DIAS]));
+  const porCampana = new Map();
+  for (const p of ps) {
+    const k = String(p.dripify.campana_id ?? cx.cuenta.campana_id);
+    if (!porCampana.has(k)) porCampana.set(k, []);
+    porCampana.get(k).push(p);
+  }
+  let revisadas = 0;
+  let novedades = 0;
+  let completa = true;
+  for (const [campanaId, personas] of porCampana) {
+    if (Date.now() > hasta) { completa = false; break; }
+    const leads = await todas(cx, '/v1/open-api/leads', { campaignId: campanaId }, 20);
+    const porSlug = new Map();
+    for (const l of leads) {
+      const slug = String(l.publicId ?? '').toLowerCase() || slugDe(l.linkedinProfileUrl);
+      if (slug) porSlug.set(slug, l);
+    }
+    for (const p of personas) {
+      const lead = porSlug.get(slugDe(p.linkedin_url));
+      const ultima = lead?.lastAction?.createdAt;
+      if (!ultima) continue;
+      if (p.dripify.actividad_at && new Date(ultima) <= new Date(p.dripify.actividad_at)) continue;
+      if (Date.now() > hasta || revisadas >= limite) { completa = false; break; }
+      revisadas += 1;
+      novedades += await barrerPersona(cx, p, lead);
+    }
+  }
+  // Si quedó gente sin mirar, la próxima vuelta sigue sin esperar la media hora.
+  if (completa) {
+    await asClient(clientId, (c) => c.query(`update sdr.dripify_cuenta set barrida_at = now() where client_id = $1 and perfil = $2`, [clientId, perfil]));
+  }
+  return { personas: ps.length, revisadas, novedades, completa };
+}
+
+const slugDe = (url) => {
+  try { return normalizeLinkedin(url).split('/in/')[1] ?? null; } catch { return null; }
+};
+
+// El historial de una persona, contra lo que el registro ya tiene. Devuelve cuántas novedades anotó.
+async function barrerPersona(cx, p, lead) {
+  const { clientId } = cx;
+  const historial = (await todas(cx, `/v1/open-api/leads/${lead.id}/activity`, {}, 2)).reverse(); // del más viejo al más nuevo
+  const desde = p.dripify.actividad_at ? new Date(p.dripify.actividad_at) : null;
+  const porTipo = { invitacion: [], conexion: [], mensaje: [], respuesta: [] };
+  const fallas = [];
+  for (const e of historial) {
+    const tipo = ACTIVIDAD[e.sequenceEventType];
+    if (tipo && !e.error) porTipo[tipo].push(e);
+    else if (FALLAS_DE_ENVIO[e.sequenceEventType] && !NO_ES_FALLA.includes(e.error) && (!desde || new Date(e.createdAt) > desde)) fallas.push(e);
+  }
+  let n = 0;
+  await asClient(clientId, async (c) => {
+    const { rows } = await c.query(
+      `select tipo, count(*)::int as n from sdr.evento
+        where client_id = $1 and prospecto_id = $2 and tipo in ('linkedin.invitacion', 'linkedin.conexion', 'linkedin.mensaje')
+          and coalesce(datos->>'manual', 'false') <> 'true' group by tipo`, [clientId, p.id]);
+    const hay = Object.fromEntries(rows.map((r) => [r.tipo, r.n]));
+    const meta = { bot: 'gateway', tarea: 'dripify', version: await versionActual(c, clientId) };
+    const registrar = async (tipo, e) => {
+      const ev = { tipo: TIPOS_WEBHOOK[tipo], canal: 'linkedin', prospecto_id: p.id,
+        ref: `dripify:actividad:${lead.id}:${e.sequenceEventType}:${e.createdAt}`,
+        datos: { perfil: cx.perfil, origen: 'barrida', en_dripify: e.createdAt } };
+      await insertarEvento(c, clientId, ev, meta);
+      await aplicarEvento(c, clientId, ev);
+      n += 1;
+    };
+    // La invitación y la aceptación valen una vez; de los mensajes de la secuencia, los que falten.
+    if (porTipo.invitacion.length && !hay['linkedin.invitacion']) await registrar('invitacion', porTipo.invitacion[0]);
+    if (porTipo.conexion.length && !hay['linkedin.conexion']) await registrar('conexion', porTipo.conexion[0]);
+    for (const e of porTipo.mensaje.slice(hay['linkedin.mensaje'] ?? 0)) await registrar('mensaje', e);
+    for (const e of fallas) {
+      await insertarEvento(c, clientId, { tipo: 'nota', canal: 'linkedin', prospecto_id: p.id,
+        ref: `dripify:actividad:${lead.id}:${e.sequenceEventType}:${e.createdAt}`,
+        datos: { dripify: 'no pudo enviar', accion: e.sequenceEventType, error: e.error ?? null, perfil: cx.perfil, en_dripify: e.createdAt } }, meta);
+      n += 1;
+    }
+    await c.query(
+      `update sdr.prospecto set dripify = coalesce(dripify, '{}'::jsonb) || $3::jsonb where client_id = $1 and id = $2`,
+      [clientId, p.id, JSON.stringify({ lead_id: Number(lead.id), actividad_at: lead.lastAction.createdAt })]);
+  });
+  // Una respuesta que el registro no tiene: se lee la conversación, como cuando avisa el webhook.
+  const respuesta = porTipo.respuesta.at(-1);
+  if (respuesta && (!p.dripify.ultimo_lead_at || new Date(respuesta.createdAt) > new Date(p.dripify.ultimo_lead_at))) {
+    n += await revisarUna(cx, { ...p, dripify: { ...p.dripify, lead_id: Number(lead.id) } });
+  }
+  // Lo que Dripify no pudo mandar: un pedido al orquestador por persona, con el último motivo.
+  if (fallas.length) {
+    const f = fallas.at(-1);
+    await pedir(clientId, { para_bot: 'orquestador', prospecto_id: p.id,
+      que: `Dripify no pudo ${FALLAS_DE_ENVIO[f.sequenceEventType]} a esta persona por LinkedIn (perfil «${cx.perfil}»): contáselo al operador.`,
+      por_que: QUE_FALLO[f.error] ?? `Dripify informó el error ${f.error ?? f.sequenceEventType}.` }, { bot: 'gateway', tarea: 'dripify' });
+  }
+  return n;
+}
+
 // ---------------------------------------------------------------- webhook
 
 const TIPOS_WEBHOOK = { invitacion: 'linkedin.invitacion', conexion: 'linkedin.conexion', mensaje: 'linkedin.mensaje', respuesta: 'respuesta' };
@@ -837,7 +1005,20 @@ async function webhookRepetido(c, clientId, { id, tipo, perfil, prospectoId, cue
     const { rowCount } = await c.query(
       `select 1 from sdr.dripify_evento where client_id = $1 and prospecto_id = $2 and tipo = $3 and perfil = $4 and procesado and id <> $5 limit 1`,
       [clientId, prospectoId, tipo, perfil, id]);
-    return rowCount ? `ya se había registrado la ${tipo === 'invitacion' ? 'invitación' : 'conexión'} de esta persona` : null;
+    if (rowCount) return `ya se había registrado la ${tipo === 'invitacion' ? 'invitación' : 'conexión'} de esta persona`;
+    // La barrida de actividad pudo haberla anotado antes que el aviso.
+    const { rowCount: barrida } = await c.query(
+      `select 1 from sdr.evento where client_id = $1 and prospecto_id = $2 and tipo = $3 and datos->>'origen' = 'barrida' limit 1`,
+      [clientId, prospectoId, TIPOS_WEBHOOK[tipo]]);
+    return barrida ? `la barrida de actividad ya había registrado la ${tipo === 'invitacion' ? 'invitación' : 'conexión'} de esta persona` : null;
+  }
+  if (tipo === 'mensaje') {
+    // El mensaje 1 y el 2 pueden llegar iguales siendo dos, así que no se filtra por cuerpo. Sí se
+    // descarta el aviso que llega después de que la barrida ya anotó ese mismo mensaje.
+    const { rowCount } = await c.query(
+      `select 1 from sdr.evento where client_id = $1 and prospecto_id = $2 and tipo = 'linkedin.mensaje' and datos->>'origen' = 'barrida'
+          and at > now() - interval '2 hours' limit 1`, [clientId, prospectoId]);
+    return rowCount ? 'la barrida de actividad ya había registrado este mensaje' : null;
   }
   if (tipo === 'respuesta') {
     const { rowCount: igual } = await c.query(
@@ -992,7 +1173,8 @@ async function revisarUna(cx, p) {
 
 function publico(r) {
   return {
-    id: Number(r.id), origen: r.origen, texto: r.texto, enviado_at: r.enviado_at, recibido_at: r.creado_at, avisos: r.avisos,
+    id: Number(r.id), origen: r.origen, texto: r.texto, falta_texto: r.texto === null, perfil: r.p_perfil ?? PRINCIPAL,
+    enviado_at: r.enviado_at, recibido_at: r.creado_at, avisos: r.avisos,
     prospecto: { id: r.prospecto_id, nombre: r.p_nombre, cargo: r.p_cargo, estado: r.p_estado, linkedin_url: r.p_linkedin },
     cuenta: r.k_nombre ? { nombre: r.k_nombre } : null,
   };
@@ -1001,7 +1183,8 @@ function publico(r) {
 export async function pendientes(clientId, limite = 20) {
   return asClient(clientId, async (c) => {
     const { rows } = await c.query(
-      `select l.*, p.nombre as p_nombre, p.cargo as p_cargo, p.estado as p_estado, p.linkedin_url as p_linkedin, k.nombre as k_nombre
+      `select l.*, p.nombre as p_nombre, p.cargo as p_cargo, p.estado as p_estado, p.linkedin_url as p_linkedin, k.nombre as k_nombre,
+              p.dripify->>'perfil' as p_perfil
          from sdr.linkedin_respuesta l join sdr.prospecto p on p.id = l.prospecto_id left join sdr.cuenta k on k.id = p.cuenta_id
         where l.client_id = $1 and l.estado = 'nuevo' order by l.id limit $2`, [clientId, limite]);
     const { rows: n } = await c.query(`select count(*)::int as n from sdr.linkedin_respuesta where client_id = $1 and estado = 'nuevo'`, [clientId]);
@@ -1011,6 +1194,14 @@ export async function pendientes(clientId, limite = 20) {
 
 export async function atendido(clientId, { ids, resultado, clasificacion }, meta) {
   return asClient(clientId, async (c) => {
+    // Sin lo que escribió la persona no hay nada que clasificar (docs/35 §7): no se cierra a ciegas.
+    const { rows: sinTexto } = await c.query(
+      `select id from sdr.linkedin_respuesta where client_id = $1 and id = any($2) and estado = 'nuevo' and texto is null order by id`, [clientId, ids]);
+    if (sinTexto.length) {
+      throw new GatewayError('falta_texto_linkedin',
+        `${sinTexto.length === 1 ? 'La respuesta' : 'Las respuestas'} ${sinTexto.map((r) => r.id).join(', ')} todavía no ${sinTexto.length === 1 ? 'tiene' : 'tienen'} el texto de lo que escribió la persona: ` +
+        'no se puede clasificar. linkedin_revisar lo vuelve a leer de Dripify; si sigue sin texto, avisale al orquestador.', 422, { ids: sinTexto.map((r) => Number(r.id)) });
+    }
     const { rows } = await c.query(
       `update sdr.linkedin_respuesta set estado = 'atendido', atendido_at = now(), atendido_por = $3, resultado = $4, clasificacion = $5
         where client_id = $1 and id = any($2) and estado = 'nuevo' returning id, prospecto_id`, [clientId, ids, meta.bot ?? null, resultado, clasificacion ?? null]);

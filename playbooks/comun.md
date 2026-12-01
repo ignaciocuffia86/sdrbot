@@ -205,6 +205,9 @@ cumplir, **no busques otro camino**: registrá el motivo y seguí con lo siguien
 | `prospecto_respondio` | La persona ya respondió (o dijo que no, o es positivo) | No va otro mensaje de la secuencia: lo que sigue es atender la respuesta, por el canal en que respondió |
 | `respuesta_sin_atender` | Tiene una respuesta sin leer | Esperá: la atiende el bot de ese canal |
 | `dripify_carga_rechazada` | Alguien de la carga no pasa los controles (`errores` dice quién y por qué) | Sacá o corregí a esos y volvé a cargar con la misma clave |
+| `tope_carga` | El perfil de LinkedIn ya cargó sus personas de hoy | Lo que no entra queda para mañana |
+| `falta_texto_linkedin` | La respuesta todavía no tiene lo que escribió la persona | No la cierres: `linkedin_revisar` la vuelve a leer |
+| `buzon_fuera_de_campana` | Ese buzón no es de la campaña del mensaje | Usá el que trae `mensaje_pendientes` |
 | `dripify_limite` | Se llegó al cupo de pedidos a Dripify | Reintentá después de `reintentar_en` segundos; si es el del día, mañana |
 | `dripify_campana_inactiva`, `dripify_faltan_campos`, `dripify_sin_configurar`, `dripify_clave`, `dripify_sin_api` | La campaña o la cuenta de Dripify del cliente no está lista | No cargues ni contestes por LinkedIn; avisá al orquestador con un pedido |
 | `dripify_sin_conversacion` | No aceptó la invitación todavía | No se le puede escribir por LinkedIn: esperá |

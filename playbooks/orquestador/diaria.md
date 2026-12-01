@@ -64,8 +64,13 @@ La cola es:
    bot no responde.
 5. **Respuestas sin atender:** si `registro_agenda` muestra `correo_sin_atender` o
    `linkedin_sin_atender`, mandale un mensaje corto al bot de ese canal: «Tenés respuestas para
-   atender».
-6. Una campaña de tipo lista: si su cola de candidatas está vacía y no quedan cuentas por trabajar
+   atender». Si muestra `linkedin_sin_texto`, hay respuestas de LinkedIn que llevan más de cuatro
+   horas hábiles sin que el gateway pueda leer lo que dijo la persona: decíselo al operador, que
+   revise la conexión con Dripify (Administración → LinkedIn, «Probar»).
+6. **Envíos que Dripify no pudo hacer:** te llegan como pedidos del gateway, con el motivo (falta
+   una variable del mensaje, el perfil se quedó sin invitaciones, la nota es demasiado larga).
+   Contáselos al operador en una línea cada uno y cerrá el pedido.
+7. Una campaña de tipo lista: si su cola de candidatas está vacía y no quedan cuentas por trabajar
    (`registro_cuentas_de_lista(campana, limite: 1)` con `quedan` en 0), la lista se terminó;
    decíselo al operador una vez.
 

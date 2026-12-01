@@ -305,11 +305,11 @@ const MAIL_OPS = [
       'persona tiene que estar entre los destinatarios (destinatario_no_coincide). La campaña sale de los destinatarios ' +
       'que son prospectos, que tienen que ser de una misma campaña: tiene que estar activa, el buzón tiene que ser de la ' +
       'campaña y los links, de los permitidos (campana_inactiva, buzon_fuera_de_campana, link_no_permitido, ' +
-      'en_otra_campana). Si la campaña está en calibración, exige aprobacion_id con una aprobación de exactamente este mail. ' +
+      'en_otra_campana). ' +
       'Con mensaje_id manda un mensaje que guardó el redactor (mensaje_pendientes): pasá sólo mailbox, mensaje_id e ' +
       'idempotency_key; el destinatario, el asunto, el texto y el hilo los pone el gateway, y el mismo mensaje no sale dos ' +
-      'veces. En un cliente con un bot por canal, sólo el bot correo envía, y a un prospecto sólo con mensaje_id ' +
-      '(no_es_tu_tarea, mensaje_requerido, mensaje_no_listo, buzon_del_hilo).',
+      'veces. En un cliente con el SDR, sólo el bot correo envía, y a un prospecto sólo con mensaje_id, ya aprobado si su ' +
+      'campaña calibra (no_es_tu_tarea, mensaje_requerido, mensaje_no_listo, buzon_del_hilo, buzon_fuera_de_campana).',
     schema: obj({
       mailbox, to: addressList, cc: addressList, bcc: addressList,
       subject: { type: 'string', maxLength: 500 }, text, html: text,

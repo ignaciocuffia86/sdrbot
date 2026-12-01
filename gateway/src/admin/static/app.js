@@ -1467,6 +1467,8 @@ function dripifyCard(clientId, d, reload, { nuevo = false, cancelar = null } = {
         'El número de la URL de la campaña en Dripify. La usan las campañas del SDR de este perfil que no eligen una propia (en cada campaña, Canales y ritmo).'),
       field('Largo máximo de la nota', h('input', { name: 'nota_max', type: 'number', min: 100, max: 300, value: d?.nota_max ?? 300 }),
         '300 con LinkedIn Premium, 200 sin.')),
+    field('Personas por día', h('input', { name: 'tope_carga_dia', type: 'number', min: 1, max: 500, value: d?.tope_carga_dia ?? '', placeholder: 'sin tope' }),
+      'Como mucho, cuántas personas se cargan por día en Dripify por este perfil. Lo que no entra queda para el día siguiente. Vacío: sin tope.'),
     field('Invitación', h('label', { class: 'check' }, sinNota, ' Invita sin nota'),
       'Si la campaña esqueleto de este perfil invita sin nota: el bot no escribe nota y lo personal va en el mensaje 1, y Dripify no necesita el campo sdr_nota.'));
   const err = h('p', { class: 'err', role: 'alert' });
@@ -1484,6 +1486,7 @@ function dripifyCard(clientId, d, reload, { nuevo = false, cancelar = null } = {
         e.campanas.map((x) => `«${x.nombre}» → ${x.dripify_nombre ? `«${x.dripify_nombre}» (${x.dripify_estado})` : `${x.dripify} (no existe)`}`).join(' · ')) : null,
       e.estadisticas ? h('p', { class: 'muted' }, `Prospectos: ${e.estadisticas.prospectos ?? '—'} · contactados: ${e.estadisticas.contactados ?? '—'}` +
         ` · aceptación: ${e.estadisticas.aceptacion ?? '—'} · respuesta: ${e.estadisticas.respuesta ?? '—'}`) : null,
+      e.carga ? h('p', { class: 'muted' }, `Personas cargadas hoy: ${e.carga.hoy}${e.carga.tope === null ? ' (sin tope)' : ` de ${e.carga.tope}`}.`) : null,
       e.cupo ? h('p', { class: 'muted' }, `Pedidos a la API hoy: ${e.cupo.dia} de ${e.cupo.tope_dia}.`) : null));
   } }, 'Probar') : null;
   const hook = h('button', { type: 'button', onclick: async (ev) => {
@@ -1505,6 +1508,7 @@ function dripifyCard(clientId, d, reload, { nuevo = false, cancelar = null } = {
     const body = {
       perfil: nuevo ? String(fd.get('perfil')).trim() : perfil,
       campana_id: Number(fd.get('campana_id')), nota_max: Number(fd.get('nota_max')), sin_nota: sinNota.checked,
+      tope_carga_dia: fd.get('tope_carga_dia') ? Number(fd.get('tope_carga_dia')) : null,
       ...(String(fd.get('nombre') ?? '').trim() ? { nombre: String(fd.get('nombre')).trim() } : {}),
       ...(fd.get('api_key') ? { api_key: String(fd.get('api_key')).trim() } : {}),
     };

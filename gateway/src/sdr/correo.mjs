@@ -543,12 +543,11 @@ const FUENTES = {
   },
   aprobaciones: {
     nombre: 'aprobaciones', tabla: 'aprobacion', columna: 'avisada_at',
-    sql: `select a.id, a.tipo, a.pedida_por, p.nombre as prospecto from sdr.aprobacion a
-            left join sdr.prospecto p on p.id = a.prospecto_id
+    sql: `select a.id, a.tipo, a.pedida_por from sdr.aprobacion a
            where a.client_id = $1 and a.estado = 'pendiente' and a.avisos < $2 and ${SQL_BIGUA_DECIDE}
              and (a.avisada_at is null or a.avisada_at < now() - make_interval(mins => $3))
            order by (a.tipo = 'respuesta_positivo') desc, a.creado_at limit 50`,
-    item: (x) => ({ id: x.id, tipo: x.tipo, pedida_por: x.pedida_por, prospecto: x.prospecto }),
+    item: (x) => ({ id: x.id, tipo: x.tipo, pedida_por: x.pedida_por }),
   },
 };
 
@@ -682,8 +681,10 @@ export async function tick({ hasta = Date.now() + 40_000, fetchImpl } = {}) {
     if (Date.now() > hasta) { linkedin.push({ cliente: clientId, salteado: 'sin tiempo' }); continue; }
     try {
       const frenos = await dripify.frenarPendientes(clientId, { hasta });
+      // Lo que pasó en Dripify, por su API, antes de decidir quién pasa a correo en la próxima vuelta.
+      const actividad = await dripify.barrerActividad(clientId, { hasta });
       const conversaciones = await dripify.revisarConversaciones(clientId, { hasta });
-      if (frenos.length || conversaciones.length) linkedin.push({ cliente: clientId, frenos, conversaciones });
+      if (frenos.length || conversaciones.length || actividad.some((x) => x.novedades || x.error)) linkedin.push({ cliente: clientId, frenos, actividad, conversaciones });
     } catch (e) {
       linkedin.push({ cliente: clientId, error: e.message });
     }
