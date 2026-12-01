@@ -1,0 +1,395 @@
+# SDRBot v2: un canal activo por persona y un equipo de bots por canal
+
+Estado: **diseño, 01/12/2026. Nada construido.** Sale de dos documentos de Biguá del mismo día,
+«Integraciones · Grok Bots, SDRBot y plataformas satélite» (a dónde hay que llegar) y «Requerimiento
+técnico para acomodar la plataforma al diseño del piloto Crombie» (el delta, cambios G1 a G10), y del
+tablero «Crombie · Equipo de Grok Bots». El requerimiento se escribió mirando la base y el playbook
+publicado; este documento lo contrasta con el código y dice cómo se construye.
+
+No confundir con `09-arquitectura-v2.md`: aquélla fue la v2 de la arquitectura (Grok orquesta, el
+gateway pone las barandas) y sigue valiendo. Ésta es la v2 del producto sobre esa arquitectura.
+
+Falta una fuente: la carpeta `bots/` (un archivo por bot; su parte B es el texto del playbook) no
+está en el repo ni vino con los documentos. Sin ella se puede construir todo el gateway; el playbook
+(§9) la necesita.
+
+## 1. Qué cambia, en una página
+
+| | Hoy (v1) | v2 |
+|---|---|---|
+| Canales | Mail y LinkedIn salen juntos; el freno cruzado actúa cuando alguien responde | **Un canal activo por persona.** LinkedIn primero; correo si no acepta en 7 días. Lo decide y lo hace cumplir el gateway |
+| Quién escribe y quién manda | El `redactor` escribe y manda en la misma corrida | El `redactor` deja el texto guardado; `linkedin` o `correo` mandan **exactamente** ese texto |
+| Equipo | Bots por etapa (`docs/34`): productores, `contactos_asci`, `redactor`, `seguimiento`, `documentador_crm` | Bots por canal: Director, Señales, Guardián CRM, Redactor, LinkedIn, Correo y Vocero |
+| Respuesta de LinkedIn | El gateway la lee por la API de Dripify | El webhook avisa; si la API no da el texto, lo lee el bot en la web de Dripify. Nada cuenta sin clasificar |
+| No contactar | Lista cargada a mano o por archivo | HubSpot es el origen; el Guardián la sincroniza a diario sin pisar lo manual ni las bajas |
+| CRM | El gateway escribe los positivos (`crm.mjs`) | Para este cliente escribe el Guardián por el conector; el gateway sólo le arma la cola |
+| Cliente final | No consulta | El Vocero le contesta con un acceso que sólo lee reportes |
+| Métricas | Por campaña | Por campaña, carnada, canal, perfil y buzón |
+
+Lo que **no** cambia: el reparto de `09` (los bots ponen el criterio; el gateway guarda estado, reglas
+y credenciales), el registro, las aprobaciones, la cola con reserva, el playbook versionado por
+canario, y todo lo que hace hoy `bairesqa`.
+
+## 2. Lo que dice el código
+
+Lo que el requerimiento pedía verificar, y lo que apareció y no estaba en él.
+
+| # | Qué | Dónde | Consecuencia |
+|---|---|---|---|
+| V1 | **El reloj sólo lee los buzones de los clientes con `seguimiento` activo.** Con el equipo nuevo (`correo` en su lugar) no se leería ningún buzón de Crombie | `correo.mjs`, `tick()` | Bloquea la opción B. Se resuelve con el catálogo por capacidades (§4) |
+| V2 | Los despertadores están atados al id del bot: `FUENTES` tiene `seguimiento` (correo y LinkedIn juntos) y `orquestador`; el panel valida `bot ∈ {seguimiento, orquestador}` | `correo.mjs`, `servicio.mjs` | G8 no es «permitir dos bots más»: hay que separar la fuente (correo, LinkedIn, aprobaciones) de quién la atiende |
+| V3 | El aviso del despertador lleva remitente y asunto de cada correo y el nombre de quien respondió por LinkedIn | `correo.mjs`, `FUENTES.*.item` | Contradice «sólo identificadores y cantidades». Los avisos nuevos van sin eso |
+| V4 | **El webhook de Dripify no es idempotente:** cada llamada inserta un `dripify_evento`, un evento y, si es respuesta, una `linkedin_respuesta` (el índice único es por `mensaje_id`, que el webhook no trae) | `dripify.mjs`, `webhook()` | El criterio «un webhook repetido no duplica ni vuelve a despertar» hoy no se cumple |
+| V5 | «Frenar» es poner el lead en la lista negra de Dripify; «reanudar» lo saca y llama a `resume`. No hay una pausa aparte | `dripify.mjs`, `frenarEn()`, `reanudar()` | Para el pase a correo la lista negra sirve de pausa. A verificar en la fase 0: que un lead en lista negra que acepta después no reciba el mensaje 1 |
+| V6 | El gateway ya completa por la API el texto de una respuesta que llegó sin él | `dripify.mjs`, `revisarUna()` | G3 es un respaldo sobre un camino que existe: primero la API, y lo que quede sin texto lo lee el bot por web |
+| V7 | Una baja carga `sdr.supresion` (por mail) y deja a la persona en `baja`. **No entra en `sdr.no_contactar`**, que no tiene origen y cuya clave es `(client_id, valor)` | `store.mjs`, `aplicarEvento()`; migraciones 010 y 019 | G4 necesita un conjunto de orígenes por entrada, no una columna simple. Y quien pide la baja por LinkedIn sin mail en el registro hoy no queda en ninguna lista |
+| V8 | El gateway no tiene rampa de calentamiento: el único tope de correo es `daily_send_cap` | `ops.mjs`, `reserveSend` | G9 confirmado, sin desarrollo |
+| V9 | Los bots ya pueden entrar con OAuth y un usuario bot, con permisos fijos `read, draft, send, sdr`, sin `manage` | `auth.mjs`, `panel/oauth.mjs`, migración 026 | El `manage` del token `CrombieGrokBot` se resuelve pasando Crombie a «Conectar» y revocando el token. Sin desarrollo |
+| V10 | Una llamada sin permiso queda en `mailgw.audit_log` con su código de error | `ops.mjs`, `runOp()` | El criterio de G6 sobre la auditoría ya se cumple |
+| V11 | `trabajo_tomar` admite una sola etapa por bot y `faltanEnLaCadena` pide un productor, un bot de contactos y el `redactor` por su id | `bots.mjs`, `trabajo.mjs` | `senales` produce y busca contactos; `guardian_crm` produce, documenta y sincroniza. El catálogo tiene que admitir varios papeles por bot |
+| V12 | Pasar una cuenta a `en_contacto` exige que a alguien ya se le haya escrito o tenga una aprobación pedida | `trabajo.mjs`, `controlarPaso()` | Con `con_textos` en el medio cambia quién hace ese paso (§6.2) |
+| V13 | El monitor del panel y varios mensajes de error nombran a `prospector` y `seguimiento` | `monitor.mjs`, `correo.mjs`, `dripify.mjs` | Se corrigen junto con V1 |
+
+## 3. Decisiones
+
+Las del requerimiento (§9 de ese documento) y las que salen de leer el código. Todas son
+recomendaciones hasta que Biguá las confirme.
+
+| # | Pregunta | Recomendación | Por qué |
+|---|---|---|---|
+| D1 | ¿Equipo por canal (B) o por etapa (A)? | **B, directo.** Plan de respaldo: si el 8/12 la entrega 2 (§11) no está en canario, Crombie sale por LinkedIn con el equipo de hoy más la entrega 3 | Crombie no tiene datos: arrancar con A obliga a migrar el equipo y las reglas en pleno piloto |
+| D2 | ¿Dónde vive el Vocero? | En **otra cuenta de Grok Bot**, con una credencial que sólo tiene `reporte` | Lee correo de terceros. En la cuenta de los demás bots compartiría conector y permisos |
+| D3 | ¿Qué pasa con quien aceptó y no respondió? | Pasa a correo **7 días después del mensaje 2**, con un ajuste propio (`dias_sin_responder`) | Es el valor propuesto en G1. El mail 1 cuenta que ya están conectados |
+| D4 | Zona horaria de `crombiedev` | Dejar `America/Chicago` | Los envíos de las 9:45 caen 10:45 en el Este y 7:45 en el Pacífico |
+| D5 | `envio_por_canal`: ¿ajuste aparte o se deduce? | **Se deduce del equipo:** vale cuando el cliente tiene `linkedin` o `correo` activos | Un dato menos que puede quedar incoherente con `bots_activos`. Se aparta del requerimiento, que pedía un ajuste |
+| D6 | ¿Quién pasa la cuenta de `con_textos` a `en_contacto`? | **El gateway**, cuando sale el primer mensaje de la cuenta. `linkedin` y `correo` no toman cuentas: trabajan con `mensaje_pendientes` | Dos bots reservando la misma cuenta se pisan; los mensajes son por persona, no por cuenta |
+| D7 | ¿Quién elige el buzón de un mail? | **El gateway:** el de menos envíos del día entre los de la campaña para el mail 1, y el mismo para todo el hilo | «Mismo buzón por hilo» deja de depender del criterio del bot |
+| D8 | Baja de alguien sin mail en el registro | Entra a «No contactar» con un tipo nuevo, `linkedin` (su URL) | Hoy la protege sólo el estado de su ficha (V7) |
+| D9 | Lo que el bot hace en la web de Dripify (contestar, pausar) | En dos pasos, como WhatsApp: el gateway autoriza, el bot ejecuta y confirma el resultado | El patrón existe (`whatsapp_turno`, `whatsapp_resultado`) y deja la traza del intento |
+| D10 | Qué permite la API de cada perfil de Dripify | Se guarda **como dato del perfil** (`capacidades`), no en el código | Lo que diga la fase 0 puede cambiar por plan o por perfil sin un despliegue |
+
+Siguen abiertas, con Crombie: los criterios de HubSpot para «No contactar», la base de remarketing,
+los remitentes autorizados del Vocero y las campañas iniciales (perfil, carnada y lista de cada una).
+
+## 4. El catálogo de bots, por capacidades
+
+Es el cambio de base y no modifica ningún comportamiento. Hoy el gateway pregunta «¿está
+`seguimiento`?»; pasa a preguntar «¿quién atiende el correo en este cliente?».
+
+`CATALOGO` (`gateway/src/sdr/bots.mjs`) suma a cada bot sus papeles:
+
+| Bot | Bot del diseño | Papeles |
+|---|---|---|
+| `orquestador` | Director | Coordina y registra las aprobaciones |
+| `senales` (nuevo) | Señales | Produce cuentas (origen `apify`), y toma `candidata` y deja `con_contactos` |
+| `guardian_crm` (nuevo) | Guardián CRM | Produce cuentas (origen `hubspot`), toma la cola `crm` y sincroniza «No contactar» |
+| `redactor` | Redactor | Toma `con_contactos`. Deja `con_textos` si otro bot envía, o `en_contacto` si envía él |
+| `linkedin` (nuevo) | LinkedIn | Envía y atiende el canal `linkedin` |
+| `correo` (nuevo) | Correo | Envía y atiende el canal `mail` |
+| `vocero` (nuevo) | Vocero | Reportes |
+| `seguimiento` | — | Atiende `mail` y `linkedin` (equipo por etapa) |
+| `prospector`, `buscador_avisos`, `scraper_apify`, `segmentador_hubspot`, `contactos_asci`, `documentador_crm`, `whatsapp` | — | Como hoy |
+
+Funciones nuevas: `quienAtiende(bots, canal)`, `quienEnvia(bots, canal)` y `envioPorCanal(bots)`.
+
+Lo que pasa a usarlas: el reloj (V1), los despertadores (V2), el monitor y los mensajes de error
+(V13), `trabajo_tomar` (V11) y `faltanEnLaCadena`, que además pide `linkedin` si la campaña tiene
+perfil y `correo` si tiene buzones.
+
+Equipos que no se mezclan (`roster_incoherente`): `seguimiento` con `linkedin` o `correo`;
+`prospector` con los de tarea única; `senales` con `scraper_apify` o `contactos_asci`; `guardian_crm`
+con `segmentador_hubspot` o `documentador_crm`.
+
+Los ids de hoy no se renombran y `bairesqa` no cambia de equipo.
+
+## 5. G1 · La secuencia de canales
+
+### 5.1 Datos
+
+- Campaña (`ajustes.mjs`, bloque «Canales y ritmo»): `secuencia_canales` (`juntos` por defecto, o
+  `linkedin_primero`), `dias_sin_aceptar` (7) y `dias_sin_responder` (7, D3).
+- `sdr.prospecto`: `canal_activo` (`linkedin`, `mail` o nulo), `canal_desde` y `buzon_id` (D7).
+
+### 5.2 Una sola función decide
+
+`canalQueToca(prospecto, campana)` devuelve el canal por el que se le puede escribir hoy a una
+persona, o el motivo por el que no. La consultan `trabajo_tomar`, `mensaje_guardar`, `enviar`,
+`dripify_cargar` y `registro_agenda`, así ninguna de las cinco puede opinar distinto.
+
+```
+persona nueva ─┬─ con URL de LinkedIn y campaña con perfil ──▶ LINKEDIN
+               └─ sin URL, con mail y campaña con buzones ───▶ MAIL
+
+LINKEDIN ─┬─ responde ──────────────────────────────────────▶ sin canal · «respondió»
+          ├─ no acepta en dias_sin_aceptar desde la invitación ─┐
+          └─ aceptó, mensaje 2 + dias_sin_responder ────────────┤
+                                                                ▼
+                                                    pausa pedida en Dripify
+                                                                │ confirmada (linkedin.pausado)
+                                             ┌──────────────────┴──────────────────┐
+                                             ▼ con mail                            ▼ sin mail
+                                            MAIL                       «sin respuesta», 90 días
+
+MAIL ─┬─ responde ──────────────────────────────────────────▶ sin canal · «respondió»
+      └─ mail 3 sin respuesta ──────────────────────────────▶ «sin respuesta», 90 días
+```
+
+Con `juntos` la función contesta lo de hoy y nada de esto corre.
+
+### 5.3 Reglas
+
+1. Con `canal_activo = linkedin`, `enviar` rechaza con `canal_linkedin_activo`.
+2. El plazo corre desde el evento `linkedin.invitacion`, no desde la carga: Dripify dosifica las
+   invitaciones. Si a los `dias_sin_aceptar + 7` días de la carga no llegó ese evento, el plazo se
+   cuenta desde la carga y el resumen avisa «invitaciones sin evento», que es síntoma de un webhook
+   caído.
+3. El pase lo hace el reloj (`tick()`), en tandas chicas. Pide la pausa por la API (hoy, la lista
+   negra) o, si el perfil no puede (`capacidades.pausar_api = false`), con un pedido al bot `linkedin`,
+   que pausa por web y confirma con `linkedin_pausa_confirmar`. **El correo no se libera hasta que
+   exista `linkedin.pausado`.**
+4. Liberado, la persona queda con `canal_activo = mail`, `proximo_canal = mail`,
+   `proximo_fecha = hoy` y `proximo_paso = "mail 1 con contexto de LinkedIn"`.
+5. `trabajo_tomar` y `registro_agenda` le dan al Redactor el `toque_previo`: canal, perfil, fechas
+   y textos enviados.
+6. **Campaña sin buzones** (diciembre): la persona espera con `proximo_canal = mail` y no llega al
+   Redactor hasta que la campaña tenga un buzón activo. Así no se escriben mails con un contexto que
+   va a envejecer; cuando entren los buzones, el tope de 15 por buzón dosifica lo acumulado.
+7. Con la campaña en pausa el plazo sigue corriendo y el pase se hace al reactivarla. La campaña de
+   Dripify se pausa a mano en Dripify: el gateway no la controla.
+
+Herramienta nueva: `linkedin_pausa_confirmar(prospecto_id)`. Errores nuevos: `canal_linkedin_activo`
+y `sin_canal` (la persona no tiene por dónde).
+
+## 6. G2 · Mensajes: uno escribe, otro envía
+
+### 6.1 Datos
+
+`sdr.mensaje`: `id`, `client_id`, `campana_id`, `prospecto_id`, `canal` (`mail`, `linkedin`), `paso`
+(`mail-1`, `mail-2`, `mail-3`, `linkedin`), `asunto`, `texto`, `linkedin` (`{mensaje1, mensaje2,
+nota?}`), `estado` (`borrador`, `para_aprobar`, `listo`, `enviado`, `descartado`), `aprobacion_id`,
+`escrito_por`, `corrida`, `version_reglas`, `carnada`, fechas. Un solo mensaje vivo por persona y
+paso.
+
+Etapa nueva de la cuenta: `con_textos`, entre `con_contactos` y `en_contacto`.
+
+### 6.2 Recorrido
+
+1. El `redactor` toma cuentas de `con_contactos`. Cada persona trae su `canal_que_toca`.
+2. `mensaje_guardar` valida lo que hoy valida `dripify_cargar` al final (largos, marcadores sin
+   completar, nota en un perfil sin nota) y lo que valida `enviar` (links permitidos), para que el
+   error le llegue a quien puede corregirlo. En calibración crea la aprobación `calibracion_mail`
+   de siempre y deja `para_aprobar`; fuera de calibración, `listo`.
+3. El `redactor` deja la cuenta en `con_textos` (exige al menos un mensaje guardado en la cuenta).
+4. Al decidirse la aprobación (`aprobar()` en `store.mjs`), el mensaje pasa a `listo` con la versión
+   corregida si el operador la editó, o a `descartado`.
+5. `mensaje_pendientes(canal, campana)` les da a `linkedin` y `correo` los `listo` que entran en el
+   tope del día (§10), cada uno con su perfil o su buzón (D7).
+6. `dripify_cargar` acepta `mensaje_id` por persona y `enviar` acepta `mensaje_id`: el gateway pone
+   destinatario, asunto y texto. Con envío por canal, un paso de secuencia sin `mensaje_id` se
+   rechaza.
+7. Al salir el primer mensaje de una cuenta, el gateway la pasa a `en_contacto` (D6) y anota el paso
+   en `sdr.etapa_paso`.
+
+La idempotencia sale del mensaje, no de la clave que mande el bot: el mismo `mensaje_id` no sale dos
+veces aunque cambie la `idempotency_key`.
+
+`responder` no usa `sdr.mensaje`: la respuesta a un positivo sigue con su aprobación
+`respuesta_positivo`, como hoy.
+
+Errores nuevos: `mensaje_no_listo` y `no_es_tu_tarea`.
+
+### 6.3 Permisos por bot (G10)
+
+Con envío por canal: `enviar` y `responder` sólo desde quien envía `mail`; `dripify_cargar`,
+`dripify_frenar` y las herramientas `linkedin_*` sólo desde quien envía `linkedin`;
+`no_contactar_sincronizar` sólo desde `guardian_crm`; `mensaje_guardar` sólo desde `redactor`;
+`registro_aprobar` sigue siendo del `orquestador`.
+
+El parámetro `bot` lo declara quien llama: esto ordena el trabajo y no es una barrera. Las barreras
+son el permiso de la credencial y los controles de cada herramienta.
+
+## 7. G3 · Respuestas de LinkedIn
+
+**Fase 0, antes de construir:** verificar contra una cuenta real de Dripify y dejar el resultado en
+`capacidades` de cada perfil (D10) y en `docs/20`.
+
+| Capacidad | Qué se verifica | Si no |
+|---|---|---|
+| `campos_api` | La API acepta los campos de mensaje por persona | Carga por CSV desde la web, que hace el operador |
+| `conversacion_api` | Devuelve el texto de los mensajes | Lo lee el bot por web |
+| `responder_api` | Manda un mensaje en una conversación | El bot contesta por web, autorizado |
+| `pausar_api` | La lista negra pausa a la persona, también si acepta después | El bot pausa por web y confirma |
+| Webhook | Qué eventos manda, con qué datos, si trae un id de evento y cuándo no dispara el de respuesta | La rutina de respaldo, dos veces al día |
+
+Lo que se construye, cualquiera sea el resultado:
+
+1. **Webhook idempotente (V4).** `sdr.dripify_evento.huella`: el hash de perfil, tipo, URL y el id
+   de evento del cuerpo si lo trae; si no, la ventana de tiempo. Única por cliente. Y una sola
+   `linkedin_respuesta` en `nuevo` y sin texto por persona.
+2. **Aceptación:** actualiza el registro y no despierta a nadie.
+3. **Respuesta:** crea la fila en `nuevo` aunque no haya texto, deja a la persona en `respondio` con
+   `canal_activo` nulo, y despierta a quien atiende `linkedin`.
+4. `linkedin_revisar` intenta completar el texto por la API (V6) y marca `falta_texto: true` en lo
+   que quede.
+5. `linkedin_texto_guardar(id, texto)` guarda lo que el bot leyó en la web, con `origen = bot_web`.
+6. `linkedin_atendido` rechaza un ítem sin texto (`falta_texto_linkedin`).
+7. **Clasificación** con valores fijos en `sdr.correo` y `sdr.linkedin_respuesta`: `positivo`,
+   `pregunta`, `objecion`, `mas_adelante`, `derivo`, `no_interesa`, `baja`, `fuera_de_oficina`,
+   `rebote`, `otro`. La pasan `correo_atendido` y `linkedin_atendido`; `resultado` sigue libre. El
+   gateway aplica lo que cada una implica (`baja` registra la baja, `no_interesa` deja en negativo),
+   así no depende de que el bot se acuerde. Un positivo se cuenta por su evento `positivo`.
+8. Si `responder_api = false`: `linkedin_respuesta_autorizar(prospecto_id, texto, aprobacion_id,
+   idempotency_key)` valida la aprobación y «No contactar» como `dripify_responder` y devuelve un
+   `envio_id`; `linkedin_respuesta_resultado(envio_id, enviado | fallido)` registra
+   `linkedin.mensaje` y usa la aprobación (D9).
+9. **Sesión caída:** el resumen avisa cuando hay respuestas sin texto de más de cuatro horas hábiles.
+   Es el síntoma, y no pide otra herramienta.
+
+Lo que el bot lee en la web de Dripify es texto de un tercero, como un mail.
+
+## 8. G4 a G8
+
+### 8.1 G4 · «No contactar» desde HubSpot
+
+- `sdr.no_contactar` suma `origenes text[]` (`manual`, `archivo`, `hubspot`, `baja`), `ref_externa`
+  y `sincronizado_at`. Lo de hoy se migra como `manual`, o `archivo` si tiene `lote_id`. Es un
+  conjunto y no una columna (V7): una entrada manual y de HubSpot a la vez pierde `hubspot` en la
+  sincronización y sigue por `manual`.
+- Tipo nuevo `linkedin` (D8); `coincidencias()` pasa a comparar también la URL de la persona.
+- `no_contactar_sincronizar(origen, items, completa)`, por tandas, la última marca el cierre.
+  Devuelve altas, bajas y sin cambios. Con `completa`, lo de ese origen que no vino se quita; si
+  quitaría más del 30 %, no aplica las bajas y devuelve `sincronizacion_sospechosa`.
+- Una baja (evento `baja`) agrega la entrada con origen `baja`; ninguna sincronización la quita.
+  `sdr.supresion` sigue igual.
+- Hoy `mailgw_app` sólo lee esa tabla: la migración le da escritura.
+- Lo que entra a la lista frena a las personas ya cargadas en Dripify, como hace hoy la carga por
+  archivo (`aplicarNoContactar`).
+- Panel: el origen de cada entrada y la fecha de la última sincronización. Con más de 48 horas, el
+  resumen avisa y el Director no pide cargas nuevas.
+
+### 8.2 G5 · La cola del CRM
+
+Sin `sdr.crm_conexion` para el cliente, un positivo aprobado no pasa por `crm.mjs`: queda en la cola
+`crm` como cualquier novedad (hoy ya entra, por `SQL_CRM`). Cada ítem de `trabajo_tomar("crm")`
+suma, por toque, el canal, el perfil de LinkedIn o el buzón, y la clasificación de la respuesta.
+`trabajo_dejar` con `documentado` queda como está.
+
+### 8.3 G6 · Vocero
+
+- Permiso nuevo `reporte` en `mailgw.token.scopes`, y un usuario bot de sólo lectura para entrar por
+  OAuth con ese único permiso.
+- Con él, el MCP lista sólo `reporte_resumen`, `reporte_campana`, `reporte_persona` (sin textos de
+  terceros) y `reporte_mensajes`. `opsForScopes` ya filtra las herramientas por permiso.
+- Ajuste de cliente `vocero_remitentes`. El bot verifica el remitente contra esa lista; el gateway
+  no ve el correo del Vocero.
+- Se construye después de confirmar D2 y de probar el disparo por correo entrante en Grok Bot.
+
+### 8.4 G7 · Métricas
+
+- Ajuste de campaña `carnada`. Cada `sdr.mensaje` guarda la carnada con la que se escribió.
+- `registro_resumen`, `reporte_*` y el panel abren por campaña, carnada, canal, perfil y buzón:
+  cargados, invitaciones, aceptaciones, mensajes, correos, respuestas por clasificación, positivos,
+  derivados y reuniones.
+
+### 8.5 G8 · Despertadores
+
+`FUENTES` pasa a ser por fuente (`correo`, `linkedin`, `aprobaciones`) y cada una despierta a quien
+la atiende en ese cliente (§4): en `bairesqa`, correo y LinkedIn siguen yendo juntos a `seguimiento`;
+en Crombie, cada una a su bot. El aviso de los bots nuevos lleva ids y cantidades (V3). `espera_min`,
+el reintento con espera creciente y la rutina horaria de respaldo quedan como están. El resumen
+avisa cuando un despertador acumula tres fallas.
+
+## 9. Playbook
+
+Versión nueva, primero en `canario` con `biguatest`.
+
+- **Comunes:** `quienes-somos` (el equipo sale de los bots activos), `la-cola-de-trabajo` (con
+  `con_textos`), `aprobaciones` (los textos de LinkedIn se aprueban antes de la carga, porque en
+  Dripify ya no pasan por el gateway), `reglas-duras-y-errores` (los errores de §5 a §8) y
+  `seguridad` (la web de Dripify).
+- **Por bot:** carpetas `senales`, `guardian_crm`, `linkedin`, `correo` y `vocero`, con la parte B
+  de `bots/`. `senales` y `guardian_crm` parten del texto de los bots que fusionan.
+- **`redactor`:** sus secciones de envío y de carga se parten en dos archivos de tarea, uno por
+  modo, porque `reglas_manual` no tiene secciones condicionales. Alternativa: que `manual()` filtre
+  secciones por una marca. Se decide al escribirlo.
+- **`orquestador`:** tarea `quincenal`, y los pedidos que iban a `prospector` van a `senales`.
+- **Routines:** las de la tabla §4.3 del requerimiento, en `playbooks/rutinas.json`. `reglas_alta`
+  ya filtra por bots activos.
+
+```
+candidata ──(senales)──▶ con_contactos ──(redactor)──▶ con_textos ──(gateway, al primer envío)──▶ en_contacto
+                                                            │                                        │
+                                              mensaje_pendientes ──▶ linkedin · correo               └─ novedades ──(guardian_crm)──▶ documentado
+```
+
+## 10. Topes (G9)
+
+| Tope | Quién lo aplica | Valor del piloto |
+|---|---|---|
+| Correos por buzón por día | Gateway, `daily_send_cap` | 15 |
+| Personas cargadas a Dripify por perfil por día | Gateway, ajuste nuevo del perfil (vacío: sin tope) | 30 |
+| Invitaciones y mensajes por día | Dripify | 30 y 25 |
+| Pedidos a la API de Dripify | Gateway, `dripify_uso` | 50 por minuto, 4.500 por día |
+| Cuentas por día y por etapa | Gateway, `cuentas_por_dia` | Por campaña |
+
+## 11. Entregas
+
+Un PR por entrega, con migraciones aditivas y todo lo nuevo apagado por defecto. Cada una lleva su
+parte del panel, de los asistentes, de `docs/29` y del MCP del panel, como pide `CLAUDE.md`.
+
+| # | Entrega | G | Formulario, asistentes y MCP del panel |
+|---|---|---|---|
+| 0 | Verificación de Dripify con una cuenta real; configuración de `crombiedev` (§5 del requerimiento) | G3, G9 | — |
+| 1 | Catálogo por capacidades, reloj y despertadores por fuente, webhook idempotente | G8, V1 a V4 | Bots del cliente; despertadores de `linkedin` y `correo`; pasos «Cuenta de Grok Bot», «Routines» y «Despertadores» del alta |
+| 2 | `sdr.mensaje`, `con_textos`, `enviar` y `dripify_cargar` con `mensaje_id`, permisos por bot | G2, G10 | Vista de mensajes en la campaña |
+| 3 | Respuestas de LinkedIn, clasificación, `capacidades` y tope de carga del perfil | G3, G9 | Canales → LinkedIn |
+| 4 | Playbook v2 en canario | §4 del req. | — |
+| 5 | Secuencia de canales | G1 | Campaña → Canales y ritmo; paso «Canales» del asistente de campaña |
+| 6 | «No contactar» sincronizado | G4 | Empresa → No contactar |
+| 7 | Cola del CRM y métricas | G5, G7 | `carnada` en la campaña; Resumen |
+| 8 | Vocero | G6 | Administración: `vocero_remitentes` y el acceso de reportes |
+
+**Orden y fechas.** El requerimiento ponía G1 y G4 en la fase 1 y G2 en la 2. Acá G2 va antes:
+
+- El mercado frena del 18/12 al 4/1. Para cargar personas en Dripify antes hacen falta las entregas
+  0 a 4.
+- G1 no puede actuar antes de enero: las primeras invitaciones saldrían hacia el 11/12, sus 7 días
+  vencen dentro del freno y los buzones siguen en calentamiento. La entrega 5 tiene que estar para
+  el 5/1.
+- G4 depende del acceso a HubSpot, en trámite. Hasta entonces alcanza la lista inicial cargada a
+  mano. La entrega 6 se construye en paralelo y se enciende con el acceso.
+- Las entregas 7 y 8, en enero.
+
+Punto de control el 8/12 (D1): si la entrega 2 no está en canario, Crombie sale por LinkedIn con el
+equipo de hoy y la entrega 3.
+
+## 12. Pruebas
+
+Cada entrega suma sus pruebas en `gateway/test/` y la batería de hoy tiene que pasar sin tocarla:
+es la regresión de `bairesqa`.
+
+| Prueba de punta a punta (§6 del requerimiento) | Entrega |
+|---|---|
+| 1 · Camino feliz por LinkedIn | 1 a 4 |
+| 2 · Pase a correo; 3 · Bloqueo de canal | 5 |
+| 4 · No contactar desde HubSpot | 6 |
+| 5 · Respuesta sin texto; 6 · «No me interesa» | 3 |
+| 7 · Duplicados (webhook y `mensaje_id`) | 1 y 2 |
+| 8 · Despertador caído | 1 |
+| 9 · Positivo por correo; 10 · Baja | 5 y 6 |
+| 11 · Vocero | 8 |
+| 12 · Regresión de `bairesqa` | Todas |
+
+Con `biguatest` en `canario`, una cuenta de Dripify de prueba y un buzón de prueba.
+
+## 13. Fuera de alcance
+
+Calentamiento de buzones, escritura en HubSpot desde el gateway para este cliente, WhatsApp, y
+cambios en ASCI o en el conector de Apify.
+
+## 14. Lo que hace falta para empezar
+
+1. La carpeta `bots/`.
+2. Confirmar D1 a D10, o corregirlas.
+3. Una cuenta real de Dripify para la fase 0.
+4. De Crombie: criterios de HubSpot, base de remarketing, remitentes del Vocero y campañas iniciales.
