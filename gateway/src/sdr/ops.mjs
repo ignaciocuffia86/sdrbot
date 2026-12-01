@@ -13,6 +13,7 @@ import * as whatsapp from './whatsapp.mjs';
 import * as crm from './crm.mjs';
 import * as trabajo from './trabajo.mjs';
 import * as mensajes from './mensajes.mjs';
+import * as secuencia from './secuencia.mjs';
 import { ETAPAS_TOMAR } from './bots.mjs';
 import { errors } from '../errors.mjs';
 
@@ -248,7 +249,8 @@ export const SDR_OPS = [
   {
     op: 'registro_agenda', mcp: 'registro_agenda', scope: 'sdr',
     description: 'Lo que toca hoy (o en una fecha): prospectos con próximo paso vencido, por canal, más cuántos pedidos ' +
-      'hay pendientes por bot y cuántas aprobaciones esperan. Es con lo que el orquestador arma el día.',
+      'hay pendientes por bot y cuántas aprobaciones esperan. Es con lo que el orquestador arma el día. En una campaña con ' +
+      'LinkedIn primero, quien pasó a correo viene con toque_previo: el perfil, las fechas y los textos que ya recibió por LinkedIn.',
     schema: obj({ fecha, canal: { enum: ['mail', 'linkedin', 'whatsapp', 'crm', 'otro'] }, limite: { type: 'integer', minimum: 1, maximum: 200, default: 50 }, ...META }),
     handler: (ctx, a) => sdr.agenda(ctx.clientId, a),
     summary: (r) => ({ prospectos: r.prospectos.length }),
@@ -510,6 +512,16 @@ export const SDR_OPS = [
     schema: obj({ prospecto_id: uuid, ...META }, ['prospecto_id']),
     handler: delCanal('envia', 'linkedin', 'Reanudar a alguien en LinkedIn', (ctx, a) => dripify.reanudar(ctx.clientId, a.prospecto_id, meta(a))),
     summary: (r) => ({ reanudado: r.reanudado }),
+  },
+  {
+    op: 'linkedin_pausa_confirmar', mcp: 'linkedin_pausa_confirmar', scope: 'sdr',
+    description: 'Confirma que pausaste a una persona en la campaña de Dripify por la web. Sólo cuando el gateway te lo ' +
+      'pidió (un pedido en registro_pendientes): venció su plazo en LinkedIn y pasa a correo, pero Dripify no la pudo ' +
+      'pausar por la API. Queda en la línea de tiempo como linkedin.pausado y recién ahí se libera el correo. Sin una ' +
+      'pausa pedida responde sin_pausa_pedida.',
+    schema: obj({ prospecto_id: uuid, ...META }, ['prospecto_id']),
+    handler: delCanal('envia', 'linkedin', 'Confirmar una pausa en LinkedIn', (ctx, a) => secuencia.pausaConfirmar(ctx.clientId, a.prospecto_id, meta(a))),
+    summary: (r) => ({ confirmada: r.confirmada, a_correo: r.a_correo }),
   },
   {
     op: 'linkedin_revisar', mcp: 'linkedin_revisar', scope: 'sdr',

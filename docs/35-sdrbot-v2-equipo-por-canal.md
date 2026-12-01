@@ -1,7 +1,7 @@
 # SDRBot v2: un canal activo por persona y un equipo de bots por canal
 
-Estado: **diseño del 01/12/2026, con las decisiones de §3 confirmadas por Biguá ese día. Entregas 1
-y 2 construidas (§15 y §16); el resto, sin construir.** Sale de dos documentos de Biguá del mismo día,
+Estado: **diseño del 01/12/2026, con las decisiones de §3 confirmadas por Biguá ese día. Entregas 1,
+2 y 5 construidas (§15 a §17); el resto, sin construir.** Sale de dos documentos de Biguá del mismo día,
 «Integraciones · Grok Bots, SDRBot y plataformas satélite» (a dónde hay que llegar) y «Requerimiento
 técnico para acomodar la plataforma al diseño del piloto Crombie» (el delta, cambios G1 a G10), y del
 tablero «Crombie · Equipo de Grok Bots». El requerimiento se escribió mirando la base y el playbook
@@ -112,7 +112,8 @@ Los ids de hoy no se renombran y `bairesqa` no cambia de equipo.
 
 - Campaña (`ajustes.mjs`, bloque «Canales y ritmo»): `secuencia_canales` (`juntos` por defecto, o
   `linkedin_primero`), `dias_sin_aceptar` (7) y `dias_sin_responder` (7, D3).
-- `sdr.prospecto`: `canal_activo` (`linkedin`, `mail` o nulo), `canal_desde` y `buzon_id` (D7).
+- `sdr.prospecto`: `canal_activo` (`linkedin`, `mail` o nulo) y `canal_desde`. El buzón del hilo (D7)
+  sale de los envíos ya registrados, sin columna propia.
 
 ### 5.2 Una sola función decide
 
@@ -459,3 +460,37 @@ tenga), el tope de carga por perfil (entrega 3) y las reglas del `redactor`, `li
 
 Pruebas: `gateway/test/mensajes.test.mjs`, de punta a punta con un SMTP de prueba y un Dripify
 simulado.
+
+## 17. Lo construido en la entrega 5
+
+Migración `029_secuencia_de_canales.sql` (`canal_activo` y `canal_desde` en la persona) y
+`gateway/src/sdr/secuencia.mjs`. Vale para cualquier equipo: en una campaña «juntos», que es el
+valor por defecto, nada de esto corre.
+
+| Qué | Cómo quedó |
+|---|---|
+| Ajustes de campaña | «Secuencia de canales», «Días para aceptar la invitación» y «Días para responder por LinkedIn», en Canales y ritmo. Los carga Biguá; entran solos al asistente de campaña, a la ficha de `alta_cargar` y a lo que leen los bots |
+| `canalQueToca` | La consultan `enviar` (con cualquier equipo), `mensaje_guardar`, `dripify_cargar` y lo que ve el redactor en `trabajo_tomar` (`canal_que_toca` por persona) |
+| El canal activo | La carga en Dripify lo deja en LinkedIn; el primer mail, en correo; una respuesta, una baja o un positivo lo cierran |
+| El plazo | Desde `linkedin.invitacion`. Sin ese evento, desde la carga con 7 días de margen. Si aceptó, desde el segundo `linkedin.mensaje`; sin ese evento, desde la conexión con 14 días de margen |
+| El pase | En cada vuelta del reloj: `avanzar()` pide la pausa, `frenarPendientes` la ejecuta en Dripify y `liberar()` pasa a correo a quien ya tiene `linkedin.pausado`. Sin mail, la persona queda «sin respuesta» a 90 días |
+| Si la API no pausa | Pasado un día, el freno queda marcado, el gateway le deja un pedido al bot que lleva LinkedIn y éste confirma con `linkedin_pausa_confirmar`. Hasta entonces el correo no se libera |
+| Campaña sin buzones | La persona pasa a correo sin fecha y no aparece en `registro_agenda`; cuando la campaña tiene un buzón activo, el reloj la suelta |
+| `toque_previo` | En `registro_agenda`, para quien tiene un mail por delante: perfil, fechas de carga, invitación, conexión y pausa, y los textos que recibió |
+| Para el Director | `trabajo_colas` suma por campaña cuántos hay en LinkedIn, esperando la pausa, en correo y esperando buzones, y las «invitaciones sin evento» (cargados hace más del plazo sin invitación ni conexión: síntoma de un webhook caído) |
+
+Errores nuevos: `canal_linkedin_activo`, `canal_no_toca` (ya pasó a correo y se le quiere escribir
+por LinkedIn), `sin_canal` y `sin_pausa_pedida`.
+
+Dos cosas que cambiaron al construir:
+
+- **El freno que Dripify rechaza** quedaba reintentándose para siempre: sólo se marcaba como fallido
+  cuando Dripify no encontraba a la persona. Ahora se marca también cuando lo rechaza por más de un
+  día. Vale para todos los frenos, no sólo los del pase.
+- **El pedido de pausa por web sale por el fallo y no por `capacidades.pausar_api`**, que llega con
+  la entrega 3. Cuando esté, el pedido sale de entrada y no después de un día.
+
+Queda para después: que «mensaje 2» se detecte bien depende de lo que mande el webhook de Dripify
+(fase 0); y las reglas de los bots (entrega 4).
+
+Pruebas: `gateway/test/secuencia.test.mjs`.

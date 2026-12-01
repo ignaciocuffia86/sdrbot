@@ -90,6 +90,14 @@ const DEF = {
     ayuda: 'Como máximo, cuántas veces por día se corre el actor de Apify para esta campaña (cada corrida cuesta). El gateway rechaza las de más. Vacío: 1.' },
   enriquecimiento: { titulo: 'De dónde salen los contactos', tipo: 'parrafo', max: 1000, cliente: false,
     ayuda: 'Cómo se encuentra a quién escribirle y sus datos. Vacío: ASCI (tomadores de decisión y revelar). Si se suma otra fuente, cuál y para qué, por ejemplo «ASCI; si no tiene el mail, Apollo».' },
+  // La secuencia de canales (docs/35 §5). La configura Biguá.
+  secuencia_canales: { titulo: 'Secuencia de canales', tipo: 'opcion', opciones: ['juntos', 'linkedin_primero'], cliente: false,
+    etiquetas: { juntos: 'Correo y LinkedIn juntos', linkedin_primero: 'LinkedIn primero; correo si no acepta o no responde' },
+    ayuda: 'Cómo se combinan los canales con cada persona. Vacío: juntos. Con LinkedIn primero va un canal por vez: quien tiene LinkedIn arranca por ahí y el gateway no deja salir un mail hasta pausarla en Dripify; quien no tiene LinkedIn arranca por correo.' },
+  dias_sin_aceptar: { titulo: 'Días para aceptar la invitación', tipo: 'numero', min: 3, max: 30, cliente: false,
+    ayuda: 'Con LinkedIn primero: cuántos días desde la invitación se espera a que acepte antes de pasar a correo. Vacío: 7.' },
+  dias_sin_responder: { titulo: 'Días para responder por LinkedIn', tipo: 'numero', min: 3, max: 30, cliente: false,
+    ayuda: 'Con LinkedIn primero: si aceptó, cuántos días desde el segundo mensaje se espera una respuesta antes de pasar a correo. Vacío: 7.' },
   acepta_mails_del_cliente: { titulo: 'Acepta los mails del archivo', tipo: 'si_no', autogestion: true,
     ayuda: 'En una campaña «Lista del cliente»: si el primer mail puede ir al mail que trae el archivo, sin verificarlo. Si no dice nada, sí.' },
 };
@@ -164,6 +172,9 @@ export const CAMPOS_CAMPANA = armar([
   ['link_agenda', 'respuestas'],
   ['acepta_mails_extrapolados', 'ritmo'],
   ['acepta_mails_del_cliente', 'ritmo'],
+  ['secuencia_canales', 'ritmo'],
+  ['dias_sin_aceptar', 'ritmo'],
+  ['dias_sin_responder', 'ritmo'],
 ]).map((c) => (HEREDABLES.includes(c.clave) ? { ...c, hereda: true } : c));
 
 // Los tipos (docs/21 §4.2): el valor de «Qué le pedimos al prospecto» cuando la campaña no dice

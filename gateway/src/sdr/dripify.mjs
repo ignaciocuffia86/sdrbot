@@ -30,6 +30,7 @@ import { insertarEvento, aplicarEvento, versionActual, errorsSdr, pideAprobacion
 
 import { norm, textosDeLinkedin } from './textos.mjs';
 import * as mensajes from './mensajes.mjs';
+import { esPrimero } from './secuencia.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -390,6 +391,7 @@ async function controlarCarga(c, clientId, items, cuenta, k) {
     if (!ESTADOS_CARGABLES.includes(p.estado)) { e(`está en estado ${p.estado}: no entra a la campaña`); continue; }
     if (p.sin_leer) { e('tiene una respuesta sin atender: la lee seguimiento antes'); continue; }
     if (p.dripify?.carga) { e(`ya se cargó en Dripify (carga ${p.dripify.carga})`); continue; }
+    if (esPrimero(k) && p.canal_activo === 'mail') { e('ya está en correo: en esta campaña va un canal por vez'); continue; }
     if (p.email) {
       const { rowCount } = await c.query(`select 1 from sdr.supresion where client_id = $1 and email = $2`, [clientId, p.email]);
       if (rowCount) { e('está en la supresión del cliente (baja o rebote)'); continue; }
@@ -688,6 +690,11 @@ export async function reanudar(clientId, prospectoId, meta) {
   await asClient(clientId, async (c) => {
     await c.query(`update sdr.prospecto set dripify = (coalesce(dripify, '{}'::jsonb) - 'freno') || '{"estado":"cargado"}'::jsonb
                     where client_id = $1 and id = $2`, [clientId, p.id]);
+    // Con LinkedIn primero (docs/35 §5), vuelve a estar en LinkedIn y su plazo corre de nuevo.
+    await c.query(
+      `update sdr.prospecto p set canal_activo = 'linkedin', canal_desde = now() where p.client_id = $1 and p.id = $2
+          and exists (select 1 from sdr.campana k where k.client_id = p.client_id and k.id = p.campana_id and k.ajustes->>'secuencia_canales' = 'linkedin_primero')`,
+      [clientId, p.id]);
     await insertarEvento(c, clientId, { tipo: 'nota', canal: 'linkedin', prospecto_id: p.id, datos: { dripify: 'reanudado', lead_id: lead } },
       { ...meta, version: await versionActual(c, clientId) });
   });
@@ -723,6 +730,13 @@ export async function frenarPendientes(clientId, { hasta = Date.now() + 20_000 }
     } catch (e) {
       out.push({ prospecto_id: p.id, frenado: false, error: e.message });
       if (['dripify_limite', 'dripify_clave', 'dripify_sin_api', 'dripify_sin_configurar'].includes(e.code)) cortados.add(perfil);
+      // Un freno que Dripify rechaza hace más de un día no se va a arreglar solo: queda marcado, para
+      // que alguien lo haga a mano (en el pase a correo, el bot por la web: docs/35 §5.3).
+      if (Date.now() - new Date(p.dripify.freno.desde).getTime() > FRENO_HORAS * 3_600_000) {
+        await asClient(clientId, (c) => c.query(
+          `update sdr.prospecto set dripify = dripify || jsonb_build_object('freno', (dripify->'freno') || '{"pendiente":false,"fallo":true}'::jsonb)
+            where client_id = $1 and id = $2`, [clientId, p.id])).catch(() => {});
+      }
     }
   }
   return out;

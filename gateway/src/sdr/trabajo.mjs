@@ -15,6 +15,7 @@ import { cuentaParaBot, pasoDeEtapa, versionActual } from './store.mjs';
 import * as enCampana from './en_campana.mjs';
 import { PASOS, tomaDe, envioPorCanal } from './bots.mjs';
 import * as mensajes from './mensajes.mjs';
+import * as secuencia from './secuencia.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -101,8 +102,23 @@ export async function tomar(clientId, { etapa, campana, cantidad }, meta) {
       `select k.*, m.clave as campana_clave from sdr.cuenta k join sdr.campana m on m.client_id = k.client_id and m.id = k.campana_id
         where k.client_id = $1 and k.id = any($2) order by k.prioridad nulls last, k.creado_at`, [clientId, ids]);
     const { rows: personas } = await c.query(
-      `select id, cuenta_id, nombre, cargo, area, seniority, email, email_calidad, linkedin_url, whatsapp, eleccion, estado, canales
+      `select id, cuenta_id, nombre, cargo, area, seniority, email, email_calidad, linkedin_url, whatsapp, eleccion, estado, canales,
+              canal_activo, dripify, campana_id
          from sdr.prospecto where client_id = $1 and cuenta_id = any($2) order by creado_at`, [clientId, ids]);
+    // Con LinkedIn primero (docs/35 §5), por dónde se le escribe hoy a cada persona.
+    const canales = new Map();
+    for (const p of personas) {
+      const kk = cuentas.find((x) => x.id === p.cuenta_id);
+      if (etapa === 'con_contactos' && kk) {
+        if (!canales.has(kk.campana_id)) {
+          const camp = await enCampana.porId(c, clientId, kk.campana_id);
+          canales.set(kk.campana_id, secuencia.esPrimero(camp) ? { camp, ...(await secuencia.canalesDe(c, clientId, camp)) } : null);
+        }
+        const x = canales.get(kk.campana_id);
+        if (x) p.canal_que_toca = secuencia.canalQueToca(p, x.camp, x).canal ?? 'ninguno';
+      }
+      delete p.canal_activo; delete p.dripify; delete p.campana_id;
+    }
     const { rows: porCampana } = await c.query(
       `select k.campana_id, count(*)::int as n from sdr.cuenta k where k.client_id = $1 and ${SQL_EN_ETAPA[etapa]} and ${SQL_LIBRE('cuenta', 'k')}
           ${k ? 'and k.campana_id = $2' : ''} group by k.campana_id`, [clientId, ...(k ? [k.id] : [])]);
@@ -292,7 +308,7 @@ async function controlarPaso(c, clientId, k, a) {
 export async function colas(clientId) {
   return asClient(clientId, async (c) => {
     const { rows: campanas } = await c.query(
-      `select id, clave, nombre, cuentas_por_dia from sdr.campana where client_id = $1 and estado = 'activa' order by creado_at`, [clientId]);
+      `select id, clave, nombre, cuentas_por_dia, ajustes from sdr.campana where client_id = $1 and estado = 'activa' order by creado_at`, [clientId]);
     const out = [];
     for (const k of campanas) {
       const etapas = {};
@@ -312,7 +328,8 @@ export async function colas(clientId) {
       const msj = await mensajes.resumenEn(c, clientId, k.id);
       out.push({ campana: k.clave, nombre: k.nombre, cuentas_por_dia: k.cuentas_por_dia, etapas, crm_pendientes: crm.n,
         ...(ct.n || msj.para_aprobar.mail + msj.para_aprobar.linkedin + msj.listos.mail + msj.listos.linkedin
-          ? { con_textos: ct.n, mensajes: { para_aprobar: msj.para_aprobar, listos: msj.listos } } : {}) });
+          ? { con_textos: ct.n, mensajes: { para_aprobar: msj.para_aprobar, listos: msj.listos } } : {}),
+        ...(secuencia.esPrimero(k) ? { secuencia: await secuencia.resumenEn(c, clientId, k) } : {}) });
     }
     // La última corrida de cada bot: para ver quién se quedó quieto con trabajo en su cola.
     const { rows: bots } = await c.query(

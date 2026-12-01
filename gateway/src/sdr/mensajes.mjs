@@ -21,6 +21,7 @@ import * as noContactar from './no_contactar.mjs';
 import { envioPorCanal, quienAtiende, quienEnvia } from './bots.mjs';
 import { insertarEvento, pasoDeEtapa, versionActual } from './store.mjs';
 import { norm, marcadores, textosDeLinkedin } from './textos.mjs';
+import * as secuencia from './secuencia.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 const err = (code, msg, status = 409, extra) => new GatewayError(code, msg, status, extra);
@@ -129,6 +130,9 @@ export async function guardar(clientId, a, meta) {
     if (nc.length) throw err('no_contactar', `El cliente pidió no escribirle a ${noContactar.describir(nc)}.`);
 
     const canal = a.paso === 'linkedin' ? 'linkedin' : 'mail';
+    // Un canal por vez (docs/35 §5): se escribe para el canal que le toca hoy a la persona.
+    const toca = await secuencia.canalDe(c, clientId, p, k);
+    if (!toca.libre && toca.canal !== canal) throw secuencia.errorDeCanal(p, toca, canal);
     const nuevo = { canal, asunto: null, texto: null, linkedin: null };
     if (canal === 'linkedin') {
       if (!a.linkedin) throw err('invalid_request', 'El paso «linkedin» lleva linkedin: { mensaje1, mensaje2 } (y nota, si el perfil invita con nota).', 400);

@@ -20,7 +20,8 @@ test('ajustes: cada campo vive en su nivel', () => {
   assert.deepEqual(claves(CAMPOS_EMPRESA), ['nombre_comercial', 'descripcion', 'direccion_postal', 'firma', 'acepta_mails_extrapolados']);
   assert.deepEqual(claves(CAMPOS_CAMPANA), ['propuesta', 'prueba_social', 'icp', 'roles_objetivo', 'excluir', 'senal_avisos',
     'dias_aviso', 'origen_cuentas', 'origen_detalle', 'apify_tope_dia', 'enriquecimiento', 'llamado_accion', 'idioma', 'tono', 'links_permitidos', 'can_spam', 'positivos', 'objeciones',
-    'responsable_positivos', 'responsable_email', 'derivacion', 'link_agenda', 'acepta_mails_extrapolados', 'acepta_mails_del_cliente']);
+    'responsable_positivos', 'responsable_email', 'derivacion', 'link_agenda', 'acepta_mails_extrapolados', 'acepta_mails_del_cliente',
+    'secuencia_canales', 'dias_sin_aceptar', 'dias_sin_responder']);
   for (const k of DE_CAMPANA_DESDE_024) assert.ok(!claves(CAMPOS_EMPRESA).includes(k) && claves(CAMPOS_CAMPANA).includes(k), k);
   assert.deepEqual(HEREDABLES, ['acepta_mails_extrapolados']);
   // La firma es del buzón y de Empresa, nunca de la campaña (decisión 11); el texto libre de

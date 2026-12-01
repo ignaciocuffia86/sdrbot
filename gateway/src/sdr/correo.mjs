@@ -23,6 +23,8 @@ import * as dripify from './dripify.mjs';
 import * as crm from './crm.mjs';
 import * as noContactar from './no_contactar.mjs';
 import { CATALOGO, BOTS_CON_AVISO, fuentesDe, losQueAtienden } from './bots.mjs';
+import * as secuencia from './secuencia.mjs';
+import * as enCampana from './en_campana.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -362,7 +364,7 @@ export async function controlarDestinatarios(clientId, recipients, kind, prospec
     if (kind !== 'send') return;
     if (campanaId) await controlarCampanaDelEnvio(c, clientId, emails, prospectoId, campanaId);
     const { rows } = await c.query(
-      `select p.id, p.email, p.estado, p.derivado_a,
+      `select p.id, p.nombre, p.email, p.estado, p.derivado_a, p.canal_activo, p.linkedin_url, p.dripify, p.campana_id,
               exists (select 1 from sdr.correo x where x.client_id = p.client_id and x.prospecto_id = p.id and x.estado = 'nuevo') as sin_leer
          from sdr.prospecto p where p.client_id = $1 and (p.email = any($2) or p.id = $3::uuid)`,
       [clientId, emails, prospectoId ?? null]);
@@ -379,6 +381,12 @@ export async function controlarDestinatarios(clientId, recipients, kind, prospec
         throw new GatewayError('prospecto_respondio',
           `${p.email ?? 'Esta persona'} ${CERRADOS[p.estado]} (estado ${p.estado}): no va otro mail de la secuencia. ` +
           'Lo que sigue lo decide seguimiento, y se contesta con responder en el hilo.', 409);
+      }
+      // Un canal por vez (docs/35 §5): con LinkedIn primero, el correo espera a que LinkedIn termine.
+      if (p.campana_id) {
+        const k = await enCampana.porId(c, clientId, p.campana_id);
+        const toca = await secuencia.canalDe(c, clientId, p, k);
+        if (!toca.libre && toca.canal !== 'mail') throw secuencia.errorDeCanal(p, toca, 'mail');
       }
     }
   });
@@ -649,6 +657,13 @@ export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } 
   }
   // LinkedIn: los frenos que dejó el correo y las conversaciones abiertas, antes de despertar.
   const linkedin = [];
+  // La secuencia de canales (docs/35 §5): primero se pide la pausa de quienes vencieron su plazo en
+  // LinkedIn; la ejecuta frenarPendientes, acá abajo; y después se pasa a correo a los ya pausados.
+  const conSecuencia = await secuencia.clientes().catch(() => []);
+  const pases = [];
+  for (const clientId of conSecuencia) {
+    try { pases.push({ cliente: clientId, ...(await secuencia.avanzar(clientId)) }); } catch (e) { pases.push({ cliente: clientId, error: e.message }); }
+  }
   for (const clientId of await dripify.clientesConDripify()) {
     if (Date.now() > hasta) { linkedin.push({ cliente: clientId, salteado: 'sin tiempo' }); continue; }
     try {
@@ -658,6 +673,10 @@ export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } 
     } catch (e) {
       linkedin.push({ cliente: clientId, error: e.message });
     }
+  }
+  for (const clientId of conSecuencia) {
+    const x = pases.find((y) => y.cliente === clientId);
+    try { Object.assign(x, await secuencia.liberar(clientId)); } catch (e) { x.error = e.message; }
   }
   const despertados = [];
   const { rows: conAviso } = await asOwner((c) => c.query(
@@ -670,7 +689,7 @@ export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } 
       despertados.push({ cliente: clientId, bot, despertado: false, error: e.message });
     }
   }
-  const resultado = { ms: Date.now() - inicio, crm: cargasCrm, buzones, linkedin, despertados };
+  const resultado = { ms: Date.now() - inicio, crm: cargasCrm, buzones, linkedin, ...(pases.length ? { secuencia: pases } : {}), despertados };
   await asOwner((c) => c.query(`update sdr.reloj set ultimo_tick_at = now(), ultimo_resultado = $1 where id`, [JSON.stringify(resultado)]));
   return resultado;
 }

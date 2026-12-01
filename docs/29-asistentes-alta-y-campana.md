@@ -62,7 +62,7 @@ campaña.
 | Qué ofrecemos | Propuesta y los casos y datos que se pueden citar, con su fuente |
 | Mensaje y llamado a la acción | Idioma (obligatorio para activarla) y tono, qué se le pide al prospecto, links y, si va a EE.UU., «Envíos a EE.UU. (CAN-SPAM)» (lo marca Biguá; pide la dirección postal de Empresa) |
 | Respuestas e interesados | Positivos, objeciones y quién toma a los interesados: nombre, mail (obligatorios para activarla, `26`), otros responsables según el interesado («condición: Nombre <mail>», por ejemplo un AM por país o vertical) y link de agenda |
-| Canales y ritmo | Buzones, cuentas por día, el perfil de LinkedIn (Biguá; sin elegir, el principal; elegido, la campaña se activa sin buzones y va sólo por LinkedIn), la campaña de Dripify (vacía, la por defecto del perfil) y calibración |
+| Canales y ritmo | Buzones, cuentas por día, el perfil de LinkedIn (Biguá; sin elegir, el principal; elegido, la campaña se activa sin buzones y va sólo por LinkedIn), la campaña de Dripify (vacía, la por defecto del perfil) y calibración La **secuencia de canales** (Biguá; `35` §5): juntos, como siempre, o LinkedIn primero, con los días para aceptar la invitación y para responder antes de pasar a correo |
 | Revisar y activar | Lo que falta para activarla, lo pendiente y cómo la leen los bots |
 
 Un paso queda listo al guardarlo sin que le falte nada de lo que exige la campaña para activarse. El de cuentas no tiene formulario: queda listo con «Listo, seguir», y en una lista sólo si ya hay cuentas cargadas.

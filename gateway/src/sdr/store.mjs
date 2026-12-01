@@ -11,6 +11,7 @@ import * as noContactar from './no_contactar.mjs';
 import * as enCampana from './en_campana.mjs';
 import { esProductor, produce, productoresDe } from './bots.mjs';
 import * as mensajes from './mensajes.mjs';
+import * as secuencia from './secuencia.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -320,6 +321,20 @@ export async function aplicarEvento(c, clientId, e) {
               actualizado_at = now()
         where client_id = $1 and id = $2`,
       [clientId, e.prospecto_id, e.canal ?? null, SALIENTES.has(e.tipo), e.tipo === 'respuesta']);
+  }
+  // El canal activo (docs/35 §5), sólo en campañas con LinkedIn primero: la carga en Dripify lo deja
+  // en LinkedIn; el primer mail, en correo; una respuesta, una baja o un positivo lo cierran.
+  const canal = e.tipo === 'linkedin.cargado' ? 'linkedin' : e.tipo === 'mail.enviado' && !e.datos?.respuesta ? 'mail' : null;
+  if (canal) {
+    await c.query(
+      `update sdr.prospecto p set canal_activo = $3, canal_desde = now()
+        where p.client_id = $1 and p.id = $2 and (p.canal_activo is null or $3 = 'linkedin')
+          and exists (select 1 from sdr.campana k where k.client_id = p.client_id and k.id = p.campana_id and k.ajustes->>'secuencia_canales' = 'linkedin_primero')`,
+      [clientId, e.prospecto_id, canal]);
+  }
+  if (['respuesta', 'baja', 'positivo'].includes(e.tipo)) {
+    await c.query(`update sdr.prospecto set canal_activo = null, canal_desde = now() where client_id = $1 and id = $2 and canal_activo is not null`,
+      [clientId, e.prospecto_id]);
   }
   const estado = { positivo: 'positivo', baja: 'baja', 'crm.cargado': 'en_crm' }[e.tipo];
   if (estado) {
@@ -812,6 +827,9 @@ export async function agenda(clientId, { fecha, canal, limite }) {
     const { rows: correo } = await c.query(
       `select (select count(*)::int from sdr.correo where client_id = $1 and estado = 'nuevo') as n,
               (select count(*)::int from sdr.linkedin_respuesta where client_id = $1 and estado = 'nuevo') as li`, [clientId]);
+    // A quien viene de LinkedIn, lo que ya pasó por ahí: el contexto para escribirle el mail.
+    const previos = await secuencia.toquesPrevios(c, clientId, prospectos.filter((p) => p.proximo_canal === 'mail').map((p) => p.id));
+    for (const p of prospectos) if (previos.has(p.id)) p.toque_previo = previos.get(p.id);
     return {
       fecha: dia, prospectos, correo_sin_atender: correo[0].n, linkedin_sin_atender: correo[0].li,
       pedidos_pendientes: Object.fromEntries(pedidos.map((r) => [r.para_bot, r.n])),
