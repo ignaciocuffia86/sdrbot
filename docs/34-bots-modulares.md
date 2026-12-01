@@ -1,0 +1,158 @@
+# Bots modulares: un bot, una tarea, el mismo en todos los clientes
+
+Estado: **diseño acordado con Biguá el 01/12/2026**, sin construir. Reemplaza al `prospector` de
+`09` (que hace de punta a punta: buscar cuentas, elegir a quién, revelar, escribir y mandar) por un
+catálogo de bots de tarea única. Cada cliente arma su combo.
+
+## 1. Por qué
+
+- **Medir y ajustar.** Si el mismo bot usa ASCI para un cliente y Apify para otro, no se sabe si
+  hace bien su trabajo: lo que cambia es la tarea. Con una sola tarea, igual en todos los
+  clientes, sus números se comparan entre clientes y entre versiones de sus reglas.
+- **Modularidad.** Una fuente nueva es un bot nuevo del catálogo, con su regla, sin tocar a los
+  demás. Cada cliente activa sólo lo que usa.
+- **Reglas cortas.** Cada bot tiene una regla sin ramas («si la fuente es…»).
+
+Lo que se paga, y cómo se compensa (§8): más traspasos, más corridas y más bots que crear.
+
+## 2. El catálogo
+
+| Etapa | Bot | Tarea única | Herramientas |
+|---|---|---|---|
+| Producir cuentas | `buscador_avisos` | Cuentas con avisos de empleo recientes, con la señal de la campaña | ASCI (`avisos_recientes`) |
+| | `scraper_apify` | Cuentas desde un actor de Apify, con la entrada de la campaña y su tope | Apify (cuenta de Biguá, §6) |
+| | `segmentador_hubspot` | Cuentas del segmento que dice la campaña, en el HubSpot del cliente. Sólo lee | HubSpot por MCP, con el usuario del cliente |
+| | *(lista del cliente)* | No es un bot: el gateway carga el Excel (`27`) y deja las cuentas como candidatas | — |
+| Contactos | `contactos_asci` | Para cada cuenta, a quién escribirle (por los cargos de la campaña) y su mail o LinkedIn | ASCI (decisores, revelar) |
+| Primer contacto | `redactor` | Escribe el mail y los textos de LinkedIn de cada persona, con un solo ángulo; pide aprobación en calibración y manda | SDRBOT (correo, Dripify) |
+| Conversación | `seguimiento` | Respuestas, positivos, derivación (sin cambios) | SDRBOT |
+| | `whatsapp` | Sin cambios | SDRBOT, WhatsApp Web |
+| CRM | `documentador_crm` | Escribe en el CRM del cliente lo que dice su regla: contactados, respuestas, positivos y la ficha de R1 | HubSpot por MCP |
+| Coordinación | `orquestador` | Plan del día, cupos por etapa, colas, aprobaciones, resumen | SDRBOT |
+
+Combos:
+
+| Cliente | Bots |
+|---|---|
+| Crombie | `segmentador_hubspot`, `scraper_apify` → `contactos_asci` → `redactor` → `seguimiento` → `documentador_crm`, más `orquestador` |
+| BairesQA | `buscador_avisos` → `contactos_asci` → `redactor` → `seguimiento`, más `orquestador` (lo de hoy, partido) |
+
+## 3. El contrato entre bots: etapas en el registro
+
+El contexto no viaja en la cabeza de un bot: viaja por el registro. Cada bot **toma** trabajo de
+una etapa y lo **deja** en la siguiente.
+
+```
+cuenta:  candidata ──(contactos_*)──▶ con_contactos ──(redactor)──▶ en_contacto ──▶ …
+         señal, evidencia,            prospectos con mail o
+         tesis, fuente, campaña       LinkedIn y su rol_compra
+```
+
+- **Productor → `candidata`.** Deja todo lo que el siguiente necesita: la señal (tipo, fecha,
+  evidencia, resumen), la **tesis** (por qué hoy), la fuente (qué bot y con qué entrada) y la
+  campaña. Una candidata sin tesis no pasa (el gateway la rechaza).
+- **`contactos_*` → `con_contactos`.** Elige por los cargos de la campaña y el `rol_compra`, no por el
+  ángulo del mensaje: así elegir y escribir quedan desacoplados. Deja el contacto, de dónde salió y
+  si está verificado. Una cuenta sin nadie útil pasa a `descartada` con su motivo.
+- **`redactor` → `en_contacto`.** Escribe con la señal y la tesis del registro, un solo ángulo para
+  mail y LinkedIn.
+- **`documentador_crm`** toma lo que el CRM todavía no tiene: contactados, respuestas, positivos.
+
+**Tomar trabajo.** Herramienta nueva `trabajo_tomar(etapa, campana?, cantidad)`: reserva ítems para
+la corrida durante un rato; si la corrida muere, vuelven a la cola. Dos bots no toman lo mismo y
+nada queda colgado. `trabajo_dejar(…)` los pasa a la etapa siguiente (o a `descartada`, con motivo).
+Reemplaza, para esto, a los pedidos entre bots, que son asincrónicos y sin garantía (`12`).
+
+**Cupos.** El `orquestador` fija por día y por campaña cuántas cuentas pasan por cada etapa (hoy:
+`cuentas_por_dia`). El gateway hace cumplir los topes duros como hoy.
+
+## 4. Medición por bot
+
+Cada evento del registro ya guarda el bot y la versión de las reglas. Con la tarea única, esto se
+compara entre clientes y entre versiones:
+
+| Bot | Qué mide si hace bien su trabajo |
+|---|---|
+| Productores | Candidatas por día; **% que llega a `con_contactos`** (calidad de la cuenta); % descartadas (ICP, exclusión, duplicada); antigüedad de la señal; costo por candidata (corridas de Apify) |
+| `contactos_asci` | % de cuentas con al menos un contacto; **rebote** del primer mail; créditos de ASCI por contacto |
+| `redactor` | En calibración, **% aprobado sin editar** (las ediciones del operador ya quedan en la aprobación); respuestas y positivos cada 100 envíos; rechazos del gateway |
+| `seguimiento` | Tiempo hasta contestar; clasificaciones corregidas por el operador; positivos derivados |
+| `documentador_crm` | % de lo que tenía que estar en el CRM y está; errores del conector |
+| `orquestador` | Etapas que se quedaron sin trabajo; aprobaciones que esperaron más de un día |
+
+Dos usos: **ajustar un bot** (sus números de esta versión contra la anterior, en todos los
+clientes) y **diagnosticar un combo** (si el `redactor` rinde mal sólo con las candidatas de un
+productor, el problema está en el productor). Se ven en una vista «Bots» del panel y por una
+herramienta del MCP del panel.
+
+## 5. Configuración
+
+- **`bots_activos` pasa a ser un catálogo con dependencias.** El gateway conoce cada bot, su etapa y
+  sus herramientas. Una campaña no se activa si falta un bot de su cadena: su productor (según su
+  origen, el bloque «Fuentes»), un `contactos_*` y el `redactor`.
+- **El bloque «Fuentes» de la campaña** (el origen de las cuentas, cómo se arman en esa fuente, el
+  tope de Apify y de dónde salen los contactos) dice qué productor la alimenta y es su entrada.
+- **Reglas:** una carpeta por bot en `playbooks/`, con una sola tarea. La regla común sigue siendo
+  una. `reglas_alta` devuelve las routines de los bots activos, como hoy.
+- **Alta:** el arranque de `33` crea los bots del combo del cliente (la lista sale del panel) y el
+  `orquestador` sigue con las routines.
+
+## 6. Aislamiento y credenciales
+
+- **Una cuenta de Grok por cliente.** Sus conectores (HubSpot con el usuario del cliente, Apify,
+  ASCI) viven en su asiento y no los ve otro cliente.
+- **Dentro del asiento**, todos los bots ven todos los conectores (`12` §3.6). Que sólo el
+  `segmentador_hubspot` lea HubSpot y sólo el `documentador_crm` escriba lo imponen sus reglas y las
+  reglas personalizadas de Grok («Ask first» para escribir); lo duro lo sigue frenando el gateway.
+- **Apify corre con la cuenta de Biguá.** Se factura dentro del servicio. Para controlar el costo:
+  el tope mensual de la cuenta de Apify como límite duro; un token por cliente si Apify lo
+  permite, para ver el uso de cada uno; y el `scraper_apify` registra cada corrida en el gateway
+  (`fuente_corrida`), que cuenta las del día contra el tope de la campaña y las rechaza de más.
+
+## 7. Ritmo
+
+Routines escalonadas; cada bot toma de su cola:
+
+| Hora (del cliente) | Bot |
+|---|---|
+| 6:00 | Productores |
+| 7:30 | `contactos_asci` |
+| 9:15 | `redactor` (y lo aprobado a las 11:30 y 15:30) |
+| 10, 13, 16, 19 | `seguimiento` |
+| 18:00 | `documentador_crm` |
+
+Si una etapa no corre, la siguiente trabaja con lo que quedó y el `orquestador` avisa.
+
+## 8. Lo que cuesta, y cómo se compensa
+
+| Costo | Compensación |
+|---|---|
+| Cada corrida paga leer reglas y bitácora: más bots, más costo fijo | Medir el uso por bot en Grok desde el primer día; juntar etapas si un bot casi no tiene trabajo |
+| Más traspasos que pueden fallar | Cola con reserva (§3) y alertas del `orquestador` |
+| El contexto pasa por escrito | La tesis es obligatoria en la candidata; se mide la calidad del productor por lo que logra el `redactor` |
+| Más bots que crear en cada cuenta de Grok | Una vez por cliente; el panel dice qué combo crear |
+
+## 9. Etapas
+
+| # | Qué | Dónde |
+|---|---|---|
+| B1 | Etapas de la cuenta, `trabajo_tomar` y `trabajo_dejar`, catálogo de bots con dependencias, `fuente_corrida` | Gateway, migración |
+| B2 | Reglas de `contactos_asci` y `redactor` (partiendo las del `prospector`), de los productores y del `documentador_crm` | `playbooks/` |
+| B3 | Crombie: `segmentador_hubspot`, `scraper_apify`, `contactos_asci`, `redactor`, `documentador_crm` | Grok y panel |
+| B4 | Métricas por bot: herramienta y vista «Bots» del panel | Gateway, panel, MCP del panel |
+| B5 | BairesQA: `buscador_avisos` en lugar del `prospector`, comparando sus números con los de antes | Grok |
+| B6 | Sacar el `prospector` cuando ningún cliente lo use | Todo |
+
+El bloque «Fuentes» (PR #46) es parte de B1: sus campos quedan; sus reglas para HubSpot y Apify se
+mudan a `segmentador_hubspot` y `scraper_apify`.
+
+## 10. Decisiones
+
+| # | Decisión |
+|---|---|
+| 1 | Un bot por tarea, igual en todos los clientes; cada cliente arma su combo |
+| 2 | Nombres: los de §2 |
+| 3 | Un solo `redactor` para mail y LinkedIn (un ángulo por persona) |
+| 4 | HubSpot lo lee un bot por el MCP del asiento del cliente, no el gateway |
+| 5 | Apify corre con la cuenta de Biguá |
+| 6 | El `documentador_crm` entra para Crombie |
