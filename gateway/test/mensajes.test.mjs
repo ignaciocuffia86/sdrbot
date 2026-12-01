@@ -12,7 +12,7 @@ import * as dripify from '../src/sdr/dripify.mjs';
 import { newToken, aadFor, encryptSecret } from '../src/crypto.mjs';
 import { startServer } from '../src/server.mjs';
 import { campanaMensajesVer } from '../src/admin/servicio.mjs';
-import { startSmtp, gw, HOST, PORTS, USERS } from './helpers.mjs';
+import { startSmtp, gw, EQUIPO, HOST, PORTS, USERS } from './helpers.mjs';
 
 const M = 'msj-m';
 const V = 'msj-v';
@@ -78,7 +78,7 @@ before(async () => {
   server = await startServer(0);
   api = gw(`http://127.0.0.1:${server.address().port}`);
   await store.upsertClient(M, 'Cliente Mensajes');
-  await store.upsertClient(V, 'Cliente por etapa');
+  await store.upsertClient(V, 'Otro cliente');
   await store.upsertAccount({
     client_id: M, email: BUZON, display_name: 'Carla', username: BUZON,
     secret_enc: encryptSecret(USERS[BUZON], aadFor(M, BUZON)),
@@ -86,9 +86,9 @@ before(async () => {
     smtp_host: HOST, smtp_port: PORTS.smtps, smtp_security: 'tls',
     timezone: 'America/Chicago', daily_send_cap: 15, append_sent: false,
   });
-  // El equipo por canal de docs/35, con dos mensajes de calibración.
+  // El equipo de docs/35, con dos mensajes de calibración.
   await sdr.setConfig(M, { calibracion_mails: 2, bots_activos: ['orquestador', 'senales', 'redactor', 'linkedin', 'correo'] });
-  await sdr.setConfig(V, { calibracion_mails: 0, bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'seguimiento'] });
+  await sdr.setConfig(V, { calibracion_mails: 0, bots_activos: EQUIPO });
   principal = (await sql(`select sdr.campana_principal($1) as id`, [M])).rows[0].id;
   await sql(`update sdr.campana set estado = 'activa', cuentas_por_dia = 5,
                     ajustes = ajustes || '{"origen_cuentas":"apify","origen_detalle":"actor de empleos"}'::jsonb where id = $1`, [principal]);
@@ -148,8 +148,8 @@ test('el redactor guarda los textos: controles, calibración y la etapa con_text
   await falla(tok.m, 'mensaje_guardar', { prospecto_id: P.ana.id, paso: 'linkedin', linkedin: li('Anita'), ...REDACTOR }, 'mensaje_ya_guardado');
 
   // La cuenta no pasa a «en_contacto» de la mano del redactor: queda con textos.
-  const mal = await ok(tok.m, 'trabajo_dejar', { items: [{ id: X.cuenta.id, etapa: 'en_contacto' }], ...REDACTOR });
-  assert.equal(mal.resultados[0].error.code, 'paso_invalido');
+  assert.equal((await call(tok.m, 'trabajo_dejar', { items: [{ id: X.cuenta.id, etapa: 'en_contacto' }], ...REDACTOR })).status, 400);
+  assert.equal((await sql(`select etapa from sdr.cuenta where id = $1`, [X.cuenta.id])).rows[0].etapa, 'con_contactos');
   const bien = await ok(tok.m, 'trabajo_dejar', { items: [{ id: X.cuenta.id, etapa: 'con_textos' }], ...REDACTOR });
   assert.equal(bien.resultados[0].etapa, 'con_textos');
   const colas = await ok(tok.m, 'trabajo_colas', { bot: 'orquestador', tarea: 'diaria' });
@@ -173,8 +173,16 @@ test('nada sale sin aprobar, y cada canal es de su bot', async () => {
   await falla(tok.m, 'dripify_cargar', { prospectos: [{ prospecto_id: P.ana.id, mensaje_id: X.ana.id }], idempotency_key: 'carga-redactor', ...REDACTOR }, 'no_es_tu_tarea');
   const sinAprobar = await falla(tok.m, 'dripify_cargar', { prospectos: [{ prospecto_id: P.ana.id, mensaje_id: X.ana.id }], idempotency_key: 'carga-temprana', ...LINKEDIN }, 'dripify_carga_rechazada');
   assert.match(JSON.stringify(sinAprobar), /espera su aprobación/);
-  const sinMensaje = await falla(tok.m, 'dripify_cargar', { prospectos: [{ prospecto_id: P.ana.id, ...li('Ana') }], idempotency_key: 'carga-a-mano', ...LINKEDIN }, 'dripify_carga_rechazada');
-  assert.match(JSON.stringify(sinMensaje), /falta mensaje_id/);
+  // Una carga lleva sólo a quién y qué mensaje: los textos escritos a mano no entran, con o sin mensaje_id.
+  await falla(tok.m, 'dripify_cargar', { prospectos: [{ prospecto_id: P.ana.id, ...li('Ana') }], idempotency_key: 'carga-a-mano', ...LINKEDIN }, 'invalid_request');
+  await falla(tok.m, 'dripify_cargar', { prospectos: [{ prospecto_id: P.ana.id }], idempotency_key: 'carga-sin-mensaje', ...LINKEDIN }, 'invalid_request');
+  await falla(tok.m, 'dripify_cargar', { prospectos: [{ prospecto_id: P.ana.id, mensaje_id: X.ana.id, ...li('Ana') }], idempotency_key: 'carga-con-texto', ...LINKEDIN }, 'invalid_request');
+  // Ni el mensaje de otra persona, ni un mail por LinkedIn.
+  const deOtra = await falla(tok.m, 'dripify_cargar', { prospectos: [{ prospecto_id: P.caro.id, mensaje_id: X.ana.id }], idempotency_key: 'carga-de-otra', ...LINKEDIN }, 'dripify_carga_rechazada');
+  assert.match(JSON.stringify(deOtra), /de otra persona/);
+  const unMail = await falla(tok.m, 'dripify_cargar', { prospectos: [{ prospecto_id: P.beto.id, mensaje_id: X.beto.id }], idempotency_key: 'carga-un-mail', ...LINKEDIN }, 'dripify_carga_rechazada');
+  assert.match(JSON.stringify(unMail), /es un mail/);
+  await falla(tok.m, 'send', { mailbox: BUZON, mensaje_id: X.ana.id, idempotency_key: 'ana-por-mail', ...CORREO }, 'mensaje_no_listo');
   await falla(tok.m, 'send', { mailbox: BUZON, mensaje_id: X.beto.id, idempotency_key: 'beto-por-redactor', ...REDACTOR }, 'no_es_tu_tarea');
   await falla(tok.m, 'send', { mailbox: BUZON, to: 'beto@lender-uno.test', subject: 'Otra cosa', text: 'Texto del bot', idempotency_key: 'beto-a-mano', ...CORREO }, 'mensaje_requerido');
   await falla(tok.m, 'send', { mailbox: BUZON, mensaje_id: X.beto.id, text: 'Otro texto', idempotency_key: 'beto-con-texto', ...CORREO }, 'invalid_request');
@@ -263,7 +271,7 @@ test('correo envía exactamente lo guardado, por el buzón que le toca, y el mis
   assert.equal(h.eventos.filter((e) => e.tipo === 'mail.enviado').length, 2);
 });
 
-test('el panel muestra los mensajes de la campaña, y un cliente con el equipo por etapa sigue como siempre', async () => {
+test('el panel muestra los mensajes de la campaña, y otro cliente no los ve ni los manda', async () => {
   const user = { role: 'bigua_admin', email: 'op@bigua.test', id: 1 };
   const v = await campanaMensajesVer({ user, params: { client: M, id: principal } });
   assert.deepEqual(v.resumen.enviados, { mail: 2, linkedin: 2 });
@@ -271,11 +279,17 @@ test('el panel muestra los mensajes de la campaña, y un cliente con el equipo p
   assert.equal(v.mensajes.length, 5);
   assert.ok(v.mensajes.every((m) => m.prospecto && m.paso && m.estado));
 
-  // Equipo por etapa: no hay mensajes guardados ni permisos por bot.
-  await falla(tok.v, 'mensaje_guardar', { prospecto_id: P.ana.id, paso: 'linkedin', linkedin: li('Ana'), ...REDACTOR }, 'sin_envio_por_canal');
-  await falla(tok.v, 'mensaje_pendientes', { canal: 'mail', ...CORREO }, 'sin_envio_por_canal');
-  const k = (await ok(tok.v, 'registro_guardar_cuenta', { nombre: 'Otra', dominio: 'otra.test', ...REDACTOR })).cuenta;
+  // Otro cliente, con su propio equipo: no escribe para las personas de este ni manda sus mensajes.
+  await falla(tok.v, 'mensaje_guardar', { prospecto_id: P.ana.id, paso: 'linkedin', linkedin: li('Ana'), ...REDACTOR }, 'no_existe');
+  assert.deepEqual((await ok(tok.v, 'mensaje_pendientes', { canal: 'mail', ...CORREO })).mensajes, []);
+  assert.deepEqual((await ok(tok.v, 'mensaje_pendientes', { canal: 'linkedin', ...LINKEDIN })).mensajes, []);
+  await falla(tok.v, 'send', { mailbox: BUZON, mensaje_id: X.beto.id, idempotency_key: 'beto-desde-otro-cliente', ...CORREO }, 'no_existe');
+  const ajena = await falla(tok.v, 'dripify_cargar', { prospectos: [{ prospecto_id: P.ana.id, mensaje_id: X.ana.id }], idempotency_key: 'carga-desde-otro-cliente', ...LINKEDIN }, 'dripify_carga_rechazada');
+  assert.match(JSON.stringify(ajena), /no existe el mensaje/);
+  assert.equal(smtp.received.length, 2);
+  // Y en el suyo, sin haberla tomado, el redactor no deja una cuenta con textos.
+  const k = (await ok(tok.v, 'registro_guardar_cuenta', { nombre: 'Otra', dominio: 'otra.test', ...SENALES })).cuenta;
   assert.ok(k.id);
   const dejar = await call(tok.v, 'trabajo_dejar', { items: [{ id: k.id, etapa: 'con_textos' }], ...REDACTOR });
-  assert.equal(dejar.data.resultados[0].ok, false, 'sin reserva (y sin equipo por canal) no pasa a con_textos');
+  assert.equal(dejar.data.resultados[0].ok, false, 'sin reserva no pasa a con_textos');
 });
