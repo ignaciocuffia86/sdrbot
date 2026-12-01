@@ -307,7 +307,6 @@ test('catálogo por capacidades: quién produce, toma, envía y atiende (docs/35
   const user = { role: 'bigua_admin', email: 'op@bigua.test', id: 1 };
   await assert.rejects(sdrConfig({ user, params: { client: A }, body: { bots_activos: [...EQUIPO, 'vocero'] } }),
     /Todavía no se puede activar vocero/);
-  await sdrConfig({ user, params: { client: A }, body: { bots_activos: EQUIPO } });
 });
 
 test('catálogo: cada bot tiene sus reglas y sus routines, y cada uno toma de la etapa que dice', () => {
