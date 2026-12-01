@@ -729,12 +729,16 @@ export async function frenarPendientes(clientId, { hasta = Date.now() + 20_000 }
       out.push({ prospecto_id: p.id, ...r });
     } catch (e) {
       out.push({ prospecto_id: p.id, frenado: false, error: e.message });
-      if (['dripify_limite', 'dripify_clave', 'dripify_sin_api', 'dripify_sin_configurar'].includes(e.code)) cortados.add(perfil);
-      // Un freno que Dripify rechaza hace más de un día no se va a arreglar solo: queda marcado, para
-      // que alguien lo haga a mano (en el pase a correo, el bot por la web: docs/35 §5.3).
-      if (Date.now() - new Date(p.dripify.freno.desde).getTime() > FRENO_HORAS * 3_600_000) {
+      const delPerfil = ['dripify_limite', 'dripify_clave', 'dripify_sin_api', 'dripify_sin_configurar'].includes(e.code);
+      if (delPerfil) cortados.add(perfil);
+      // Un freno nunca se abandona por un error: sigue pendiente y se reintenta en cada vuelta, sea
+      // por una baja, por «No contactar» o por el pase a correo. En el pase a correo (docs/35 §5.3),
+      // si Dripify rechaza a esa persona hace más de un día, además queda marcado para que el bot
+      // la pause por la web: lo que confirme primero, la API o el bot, libera el correo.
+      if (!delPerfil && p.dripify.freno.pase === true && p.dripify.freno.fallo !== true
+          && Date.now() - new Date(p.dripify.freno.desde).getTime() > FRENO_HORAS * 3_600_000) {
         await asClient(clientId, (c) => c.query(
-          `update sdr.prospecto set dripify = dripify || jsonb_build_object('freno', (dripify->'freno') || '{"pendiente":false,"fallo":true}'::jsonb)
+          `update sdr.prospecto set dripify = dripify || jsonb_build_object('freno', (dripify->'freno') || '{"fallo":true}'::jsonb)
             where client_id = $1 and id = $2`, [clientId, p.id])).catch(() => {});
       }
     }

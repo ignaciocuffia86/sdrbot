@@ -474,7 +474,7 @@ valor por defecto, nada de esto corre.
 | El canal activo | La carga en Dripify lo deja en LinkedIn; el primer mail, en correo; una respuesta, una baja o un positivo lo cierran |
 | El plazo | Desde `linkedin.invitacion`. Sin ese evento, desde la carga con 7 días de margen. Si aceptó, desde el segundo `linkedin.mensaje`; sin ese evento, desde la conexión con 14 días de margen |
 | El pase | En cada vuelta del reloj: `avanzar()` pide la pausa, `frenarPendientes` la ejecuta en Dripify y `liberar()` pasa a correo a quien ya tiene `linkedin.pausado`. Sin mail, la persona queda «sin respuesta» a 90 días |
-| Si la API no pausa | Pasado un día, el freno queda marcado, el gateway le deja un pedido al bot que lleva LinkedIn y éste confirma con `linkedin_pausa_confirmar`. Hasta entonces el correo no se libera |
+| Si la API no pausa | Pasado un día de rechazos, el freno queda marcado (y sigue reintentándose), el gateway le deja un pedido al bot que lleva LinkedIn y éste confirma con `linkedin_pausa_confirmar`. Hasta entonces el correo no se libera |
 | Campaña sin buzones | La persona pasa a correo sin fecha y no aparece en `registro_agenda`; cuando la campaña tiene un buzón activo, el reloj la suelta |
 | `toque_previo` | En `registro_agenda`, para quien tiene un mail por delante: perfil, fechas de carga, invitación, conexión y pausa, y los textos que recibió |
 | Para el Director | `trabajo_colas` suma por campaña cuántos hay en LinkedIn, esperando la pausa, en correo y esperando buzones, y las «invitaciones sin evento» (cargados hace más del plazo sin invitación ni conexión: síntoma de un webhook caído) |
@@ -484,9 +484,10 @@ por LinkedIn), `sin_canal` y `sin_pausa_pedida`.
 
 Dos cosas que cambiaron al construir:
 
-- **El freno que Dripify rechaza** quedaba reintentándose para siempre: sólo se marcaba como fallido
-  cuando Dripify no encontraba a la persona. Ahora se marca también cuando lo rechaza por más de un
-  día. Vale para todos los frenos, no sólo los del pase.
+- **Un freno nunca se abandona por un error de Dripify:** sigue pendiente y se reintenta en cada
+  vuelta, sea por una baja, por «No contactar» o por el pase a correo. En el pase a correo, si
+  Dripify rechaza a esa persona por más de un día, además queda marcado para que el bot la pause por
+  la web; lo que confirme primero, la API o el bot, libera el correo.
 - **El pedido de pausa por web sale por el fallo y no por `capacidades.pausar_api`**, que llega con
   la entrega 3. Cuando esté, el pedido sale de entrada y no después de un día.
 

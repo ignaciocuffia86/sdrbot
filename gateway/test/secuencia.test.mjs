@@ -110,7 +110,7 @@ before(async () => {
   await store.createToken(S, 'secuencia', hash, ['read', 'send', 'sdr'], null);
   tok.s = t;
   for (const [k, nombre, url, email] of [['ana', 'Ana', 'ana-sec', true], ['beto', 'Beto', 'beto-sec', false], ['caro', 'Caro', null, true],
-    ['dani', 'Dani', 'dani-sec', true], ['eva', 'Eva', 'eva-sec', true], ['fer', 'Fer', 'fer-sec', true]]) {
+    ['dani', 'Dani', 'dani-sec', true], ['eva', 'Eva', 'eva-sec', true], ['fer', 'Fer', 'fer-sec', true], ['gus', 'Gus', 'gus-sec', true]]) {
     P[k] = (await ok(tok.s, 'registro_guardar_prospecto', { nombre, ...(email ? { email: `${k}@lender.test` } : {}),
       ...(url ? { linkedin_url: `https://www.linkedin.com/in/${url}` } : {}), ...PROSPECTOR })).prospecto;
   }
@@ -148,10 +148,10 @@ test('con LinkedIn primero, el correo espera: canal_linkedin_activo', async () =
   await ok(tok.s, 'send', mail(P.caro));
   assert.equal((await persona(P.caro.id)).canal_activo, 'mail');
 
-  await ok(tok.s, 'dripify_cargar', { prospectos: ['ana', 'beto', 'dani', 'eva'].map((k) => ({ prospecto_id: P[k].id, ...textos(P[k].nombre) })),
+  await ok(tok.s, 'dripify_cargar', { prospectos: ['ana', 'beto', 'dani', 'eva', 'gus'].map((k) => ({ prospecto_id: P[k].id, ...textos(P[k].nombre) })),
     idempotency_key: 'sec-carga-1', ...PROSPECTOR });
   assert.equal((await persona(P.ana.id)).canal_activo, 'linkedin');
-  for (const k of ['ana-sec', 'beto-sec', 'dani-sec', 'eva-sec']) await hook('invitacion', k);
+  for (const k of ['ana-sec', 'beto-sec', 'dani-sec', 'eva-sec', 'gus-sec']) await hook('invitacion', k);
 
   // A los 3 días de la invitación sigue en LinkedIn.
   await haceDias(P.ana.id, 'linkedin.invitacion', 3);
@@ -236,6 +236,24 @@ test('si la API no puede pausar, lo hace el bot por la web y lo confirma; sin bu
   await sql(`insert into sdr.campana_buzon (client_id, campana_id, account_id) select $1, $2, id from mailgw.account where client_id = $1`, [S, principal]);
   assert.equal((await secuencia.liberar(S)).liberados, 1);
   assert.ok((await ok(tok.s, 'registro_agenda', { canal: 'mail', ...PROSPECTOR })).prospectos.some((x) => x.id === P.eva.id));
+});
+
+test('un freno por una baja no se abandona aunque Dripify lo rechace: sigue pendiente y sale cuando Dripify vuelve', async () => {
+  const lead = mock.s.leads.get('gus-sec').id;
+  mock.s.rechaza.add(lead);
+  await ok(tok.s, 'registro_evento', { tipo: 'baja', prospecto_id: P.gus.id, canal: 'mail', ...SEGUIMIENTO });
+  await sql(`update sdr.prospecto set dripify = jsonb_set(dripify, '{freno,desde}', to_jsonb(now() - interval '3 days')) where id = $1`, [P.gus.id]);
+  await correo.tick({ fetchImpl });
+  await correo.tick({ fetchImpl });
+  const pendiente = (await persona(P.gus.id)).dripify.freno;
+  assert.equal(pendiente.pendiente, true, 'después de días de rechazos, el freno sigue pendiente');
+  assert.equal(pendiente.fallo, undefined);
+  assert.ok(!mock.s.blacklist.has(lead));
+  // Dripify vuelve a aceptar: el freno se aplica.
+  mock.s.rechaza.delete(lead);
+  await correo.tick({ fetchImpl });
+  assert.ok(mock.s.blacklist.has(lead));
+  assert.equal((await persona(P.gus.id)).dripify.estado, 'frenado');
 });
 
 test('quien responde sale de la secuencia; y con un bot por canal el redactor escribe sólo para el canal que toca', async () => {
