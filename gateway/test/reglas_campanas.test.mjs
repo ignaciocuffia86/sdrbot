@@ -127,7 +127,7 @@ test('la sección de cada campaña dice de dónde salen sus cuentas y qué bot l
     con('de-lista', 'lista', { propuesta: 'QA' })] });
   const de = (clave) => s.find((x) => x.seccion === `campana-${clave}`).contenido;
   assert.match(de('de-apify'), /\*\*Fuentes:\*\* las cuentas de esta campaña salen de un actor de Apify \(las deja `senales`\)/);
-  assert.match(de('de-apify'), /### Cómo se arman las cuentas en esa fuente\n\n> actor: empleos; búsqueda: qa/);
+  assert.match(de('de-apify'), /### Cómo se arman las cuentas en esa fuente\n\nactor: empleos; búsqueda: qa/);
   assert.match(de('de-hubspot'), /un segmento del HubSpot del cliente \(las deja `guardian_crm`\)/);
   assert.match(de('de-lista'), /\*\*Lista del cliente:\*\* esta campaña no busca cuentas/);
   assert.match(de('de-lista'), /registro_cuentas_de_lista\(campana: "de-lista"\)`, en su orden, y las investiga `senales`/);
