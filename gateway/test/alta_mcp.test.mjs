@@ -21,12 +21,12 @@ before(async () => {
 
 const FICHA = {
   cliente: { id: ID, nombre: 'Alta MCP SA' },
-  sdr: { modo: 'operado', aprueba: 'cliente_y_bigua', bots_activos: ['orquestador', 'prospector', 'seguimiento'], calibracion_mails: 10 },
+  sdr: { modo: 'operado', aprueba: 'cliente_y_bigua', bots_activos: ['orquestador', 'senales', 'redactor', 'linkedin', 'correo'], calibracion_mails: 10 },
   empresa: { nombre_comercial: 'Alta MCP', descripcion: 'Hacemos testing de software para bancos.' },
   usuarios: [{ email: 'ana@altamcp.test', nombre: 'Ana Pérez' }],
   no_contactar: [{ valor: 'competidor.test', motivo: 'competencia' }, { valor: 'Banco Amigo SA' }],
   campana: { nombre: 'Bancos 2027', tipo: 'prospeccion', cuentas_por_dia: 5,
-    // Cómo habla, los casos, las exclusiones y quién toma a los interesados son de la campaña (migración 024).
+    // Cómo habla, los casos, las exclusiones y quién toma a los interesados son de la campaña.
     ajustes: { propuesta: 'Regresión automatizada para core bancario.', roles_objetivo: ['Head of QA', 'CTO'],
       tono: 'Cercano, técnico, sin exagerar.', idioma: 'Español, de vos',
       responsable_positivos: 'Ana Pérez', responsable_email: 'ana@altamcp.test',
