@@ -125,6 +125,7 @@ route('POST', '/clients/:client/no-contactar/cargas', S.noContactarCargaAplicar)
 route('POST', '/clients/:client/sdr/campanas/:id/cargas/previa', S.campanaCargaPrevia);
 route('POST', '/clients/:client/sdr/campanas/:id/cargas', S.campanaCargaAplicar);
 route('GET', '/clients/:client/sdr/campanas/:id/lista', S.campanaListaVer);
+route('GET', '/clients/:client/sdr/campanas/:id/mensajes', S.campanaMensajesVer);
 route('GET', '/clients/:client/cargas', S.cargasListar);
 route('GET', '/clients/:client/cargas/:id/informe', S.cargaInforme);
 route('POST', '/clients/:client/cargas/:id/deshacer', S.cargaDeshacer);

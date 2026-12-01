@@ -46,13 +46,15 @@ export const CATALOGO = {
 export const BOTS = Object.keys(CATALOGO);
 
 // Las etapas de una cuenta y la cola de las personas para el CRM.
-export const ETAPAS_CUENTA = ['candidata', 'con_contactos', 'en_contacto', 'descartada'];
+export const ETAPAS_CUENTA = ['candidata', 'con_contactos', 'con_textos', 'en_contacto', 'descartada'];
 export const ETAPAS_TOMAR = ['candidata', 'con_contactos', 'crm'];
 
-// A dónde puede pasar una cuenta desde cada etapa con trabajo_dejar.
+// A dónde puede pasar una cuenta desde cada etapa con trabajo_dejar. De «con_contactos» pasa a
+// «en_contacto» cuando el redactor envía, o a «con_textos» cuando otro bot envía (docs/35 §6): de
+// ahí a «en_contacto» la pasa el gateway cuando sale el primer mensaje.
 export const PASOS = {
   candidata: ['con_contactos', 'descartada'],
-  con_contactos: ['en_contacto', 'descartada'],
+  con_contactos: ['en_contacto', 'con_textos', 'descartada'],
 };
 
 const tiene = (bot, papel, valor) => (CATALOGO[bot]?.[papel] ?? []).includes(valor);

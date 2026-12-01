@@ -125,6 +125,11 @@ filas; un archivo más grande, acá), `campana_paso_marcar` deja un paso o un ca
 `campana_estado` es «Revisar y activar»: dice lo que falta y, si no falta nada, activa con la huella
 de la vista previa. Todo con vista previa antes de cambiar.
 
+En un cliente con un bot por canal (`35` §16), la pantalla de la campaña suma la tarjeta
+**Mensajes**: lo que escribió el redactor, cuántos hay para aprobar, listos, enviados y descartados, y
+los últimos con su texto. Es sólo lectura (un texto se corrige en su aprobación) y desde Claude es
+`campana_mensajes_ver`.
+
 ## Que no se quede atrás
 
 Cada PR que toque la configuración de un cliente o de una campaña suma lo nuevo al paso que le

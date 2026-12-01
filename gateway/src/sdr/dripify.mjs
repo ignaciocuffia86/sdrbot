@@ -28,10 +28,12 @@ import * as noContactar from './no_contactar.mjs';
 import * as enCampana from './en_campana.mjs';
 import { insertarEvento, aplicarEvento, versionActual, errorsSdr, pideAprobacionComoPositivo } from './store.mjs';
 
+import { norm, textosDeLinkedin } from './textos.mjs';
+import * as mensajes from './mensajes.mjs';
+
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
 export const VARIABLES = ['sdr_nota', 'sdr_mensaje1', 'sdr_mensaje2'];
-const MENSAJE_MAX = 1000; // tope de un campo personalizado en Dripify
 const TEXTO_MAX = 8000;
 // Dripify: 60 pedidos por minuto y 5000 por día por key. El gateway se queda abajo.
 export const CUPO = { minuto: 50, dia: 4500 };
@@ -350,8 +352,6 @@ async function prospectoEn(c, clientId, id) {
   return rows[0];
 }
 
-const norm = (s) => String(s ?? '').replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
-const marcadores = (s) => /\{\{|\}\}|\[(nombre|empresa|cargo|name|company)\]/i.test(s);
 
 // ---------------------------------------------------------------- cargar en la campaña
 
@@ -370,7 +370,6 @@ async function campanaDeCarga(c, clientId, items) {
 }
 
 async function controlarCarga(c, clientId, items, cuenta, k) {
-  const notaMax = cuenta.nota_max;
   enCampana.exigirActiva(k, 'no se carga a nadie en LinkedIn');
   const { rows: cfg } = await c.query(`select * from sdr.cliente_config where client_id = $1`, [clientId]);
   const { calibrando } = await enCampana.calibracion(c, clientId, k, cfg[0]);
@@ -401,15 +400,9 @@ async function controlarCarga(c, clientId, items, cuenta, k) {
     const nc = await noContactar.coincidencias(c, clientId, [p.email, dominio], { cuentas: [p.cuenta_id] });
     if (nc.length) { e(`está en la lista de no contactar del cliente: ${noContactar.describir(nc)}`); continue; }
     // Un perfil que invita sin nota: la nota no va (el texto por persona va en el mensaje 1).
-    if (cuenta.sin_nota && norm(it.nota)) { e('este perfil de LinkedIn invita sin nota: la nota va vacía y lo personal, en mensaje1'); continue; }
-    const textos = cuenta.sin_nota ? { mensaje1: it.mensaje1, mensaje2: it.mensaje2 } : { nota: it.nota, mensaje1: it.mensaje1, mensaje2: it.mensaje2 };
-    if (norm(it.nota).length > notaMax) { e(`la nota tiene ${norm(it.nota).length} caracteres y el tope es ${notaMax}`); continue; }
-    const largo = ['mensaje1', 'mensaje2'].find((k) => norm(textos[k]).length > MENSAJE_MAX);
-    if (largo) { e(`${largo} tiene más de ${MENSAJE_MAX} caracteres (tope de un campo de Dripify)`); continue; }
-    const vacio = Object.keys(textos).find((k) => !norm(textos[k]));
-    if (vacio) { e(`falta ${vacio}`); continue; }
-    const conMarcas = Object.keys(textos).find((k) => marcadores(textos[k]));
-    if (conMarcas) { e(`${conMarcas} tiene marcadores sin completar ({{…}} o [Nombre]): el texto va escrito entero`); continue; }
+    const v = textosDeLinkedin(cuenta, it);
+    if (v.error) { e(v.error); continue; }
+    const { textos } = v;
     if (calibrando || it.aprobacion_id) {
       if (!it.aprobacion_id) {
         e('el cliente está en calibración: hace falta la aprobación del primer contacto con el texto de LinkedIn ' +
@@ -438,6 +431,9 @@ export async function cargar(clientId, a, meta) {
     `select * from sdr.dripify_carga where client_id = $1 and clave = $2`, [clientId, a.idempotency_key]));
   if (prev[0]?.estado === 'ok') return { repetida: true, ...resultadoCarga(prev[0]) };
   if (prev[0]?.estado === 'enviando') throw errorsDripify.enCurso();
+
+  // Con mensaje_id, los textos son los que guardó el redactor (docs/35 §6): el bot no los escribe.
+  a = { ...a, prospectos: await mensajes.paraCargar(clientId, a.prospectos) };
 
   // El perfil de LinkedIn es el de la campaña del SDR; sin elegir, el principal.
   const enSdr = await asClient(clientId, (c) => campanaDeCarga(c, clientId, a.prospectos));
@@ -515,6 +511,7 @@ export async function cargar(clientId, a, meta) {
       await insertarEvento(c, clientId, ev, { ...meta, version });
       await aplicarEvento(c, clientId, ev);
     }
+    await mensajes.cargados(c, clientId, a.prospectos, id, meta);
     // Una aprobación sólo de LinkedIn (sin mail) se gasta acá; la que trae mail la gasta el envío.
     for (const ap of aprobaciones) {
       if ((ap.decision_contenido ?? ap.contenido)?.texto === undefined && ap.estado === 'aprobada') {

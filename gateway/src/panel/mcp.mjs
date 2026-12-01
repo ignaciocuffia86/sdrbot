@@ -339,6 +339,16 @@ const TOOLS = [
     },
   },
   {
+    name: 'campana_mensajes_ver',
+    description: 'Los mensajes guardados de una campaña en un cliente con un bot por canal (el redactor escribe; linkedin y correo '
+      + 'envían): cuántos hay para aprobar, listos, enviados y descartados por canal, y los últimos 50 con su texto, su paso y su estado.',
+    inputSchema: obj({ cliente: CLIENTE, campana: ID_CAMPANA }, ['campana']),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      return S.campanaMensajesVer(conCampana(ctx, await campanaIdDe(ctx, a.campana)));
+    },
+  },
+  {
     name: 'campana_ver',
     description: 'Una campaña completa: lo que dice (propuesta, ICP, cargos, positivos…), qué campos puede editar cada uno, sus buzones y su historial.',
     inputSchema: obj({ cliente: CLIENTE, campana: texto(60, 'El id o la clave de la campaña («principal»).') }, ['campana']),

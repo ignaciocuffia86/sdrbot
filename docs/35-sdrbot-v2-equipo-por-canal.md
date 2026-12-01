@@ -1,7 +1,7 @@
 # SDRBot v2: un canal activo por persona y un equipo de bots por canal
 
-Estado: **diseño del 01/12/2026, con las decisiones de §3 confirmadas por Biguá ese día. Entrega 1
-construida (§15); el resto, sin construir.** Sale de dos documentos de Biguá del mismo día,
+Estado: **diseño del 01/12/2026, con las decisiones de §3 confirmadas por Biguá ese día. Entregas 1
+y 2 construidas (§15 y §16); el resto, sin construir.** Sale de dos documentos de Biguá del mismo día,
 «Integraciones · Grok Bots, SDRBot y plataformas satélite» (a dónde hay que llegar) y «Requerimiento
 técnico para acomodar la plataforma al diseño del piloto Crombie» (el delta, cambios G1 a G10), y del
 tablero «Crombie · Equipo de Grok Bots». El requerimiento se escribió mirando la base y el playbook
@@ -171,8 +171,8 @@ y `sin_canal` (la persona no tiene por dónde).
 `sdr.mensaje`: `id`, `client_id`, `campana_id`, `prospecto_id`, `canal` (`mail`, `linkedin`), `paso`
 (`mail-1`, `mail-2`, `mail-3`, `linkedin`), `asunto`, `texto`, `linkedin` (`{mensaje1, mensaje2,
 nota?}`), `estado` (`borrador`, `para_aprobar`, `listo`, `enviado`, `descartado`), `aprobacion_id`,
-`escrito_por`, `corrida`, `version_reglas`, `carnada`, fechas. Un solo mensaje vivo por persona y
-paso.
+`buzon`, `enviado_ref`, `escrito_por`, `corrida`, `version_reglas`, fechas. Un solo mensaje en curso
+por persona y paso. La `carnada` se suma en la entrega 7.
 
 Etapa nueva de la cuenta: `con_textos`, entre `con_contactos` y `en_contacto`.
 
@@ -421,3 +421,41 @@ El paso «Despertadores» del alta ya salía de los bots con aviso: con el equip
 
 Pruebas: `trabajo.test.mjs` (capacidades, cadenas y equipos), `correo.test.mjs` (el reloj y el aviso
 con el equipo por canal) y `dripify.test.mjs` (webhook repetido).
+
+## 16. Lo construido en la entrega 2
+
+Migración `028_mensajes.sql` (la tabla `sdr.mensaje` y la etapa `con_textos`). Nada corre para un
+cliente con el equipo por etapa.
+
+| Herramienta | Qué hace |
+|---|---|
+| `mensaje_guardar` (nueva, `redactor`) | Guarda el texto de un paso (`linkedin`, `mail-1`, `mail-2`, `mail-3`) para una persona. Rechaza ahí mismo lo que antes rechazaba el envío: persona cerrada o con una respuesta sin atender, supresión, «No contactar», marcadores sin completar, nota en un perfil sin nota, links no permitidos. En calibración crea la aprobación y deja `para_aprobar`; si no, `listo`. Un paso tiene un solo mensaje en curso (`mensaje_ya_guardado`) |
+| `mensaje_pendientes` (nueva, `linkedin` y `correo`) | Los `listo` de su canal. En correo, cada uno con su buzón: el del hilo, o el de la campaña al que más le queda hoy (D7). `esperan` dice cuántos no entraron y por qué |
+| `enviar` con `mensaje_id` | El gateway pone destinatario, asunto, texto y las cabeceras del hilo. La clave de idempotencia sale del mensaje: no sale dos veces aunque el bot mande otra |
+| `dripify_cargar` con `mensaje_id` | Carga los textos guardados. Con un bot por canal es la única forma de cargar |
+| `trabajo_dejar` | Acepta `con_textos` (exige un mensaje guardado en la cuenta: `sin_textos`). Con un bot por canal, el `redactor` ya no deja en `en_contacto` (`paso_invalido`) |
+| `trabajo_colas` | Suma por campaña las cuentas `con_textos` y los mensajes para aprobar y listos, por canal |
+
+Cómo quedó cada punto del diseño:
+
+- **Calibración.** Para decidir si un mensaje nuevo pide aprobación cuentan las usadas y las que
+  están en camino, así no se piden más de las que faltan. Un mensaje sin aprobación espera en
+  `mensaje_pendientes` hasta que su campaña termina de calibrar.
+- **La aprobación es la de siempre** (`calibracion_mail`), una por mensaje: el Director y el panel
+  no cambian. Al decidirla, el mensaje queda `listo` con la corrección del operador, o `descartado`.
+- **D6.** Cuando sale el primer mensaje de una cuenta, el gateway la pasa a `en_contacto` y anota
+  el paso con el bot que envió.
+- **Permisos por bot (G10).** Con un bot por canal: `enviar` y `responder` sólo desde `correo`;
+  `dripify_*`, `linkedin_revisar` y `linkedin_atendido` sólo desde `linkedin`; `correo_revisar` y
+  `correo_atendido` sólo desde `correo`; `mensaje_guardar` sólo desde `redactor`. Un mail nuevo a
+  un prospecto sale sólo con `mensaje_id` (`mensaje_requerido`).
+- **Panel y MCP del panel.** La campaña muestra sus mensajes (cuántos por estado y los últimos 50
+  con su texto); la misma operación es la herramienta `campana_mensajes_ver`. Es sólo lectura: un
+  texto se corrige en su aprobación.
+
+Queda para después: `canalQueToca` (entrega 5; hoy `mensaje_guardar` acepta el canal que la persona
+tenga), el tope de carga por perfil (entrega 3) y las reglas del `redactor`, `linkedin` y `correo`
+(entrega 4).
+
+Pruebas: `gateway/test/mensajes.test.mjs`, de punta a punta con un SMTP de prueba y un Dripify
+simulado.

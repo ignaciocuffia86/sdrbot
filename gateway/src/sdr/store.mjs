@@ -10,6 +10,7 @@ import { CAMPOS, CAMPOS_CAMPANA, CAMPOS_EMPRESA, idiomaCorto, leerRegla, ordenar
 import * as noContactar from './no_contactar.mjs';
 import * as enCampana from './en_campana.mjs';
 import { esProductor, produce, productoresDe } from './bots.mjs';
+import * as mensajes from './mensajes.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -1156,6 +1157,8 @@ export async function aprobar(clientId, a, meta, { quien = null, simular = false
         datos: { aprobacion: a.id, decision: a.decision, operador: q.email ?? a.operador, rol: q.rol, via: q.via, editada: Object.keys(cambios).length > 0 } },
       { ...meta, version: await versionActual(c, clientId) });
     }
+    // El mensaje guardado que esperaba esta aprobación queda listo (con la corrección) o descartado.
+    await mensajes.alDecidir(c, clientId, a.id, a.decision, final, a.nota);
     // Un positivo aprobado entra a la cola del CRM en esta misma transacción (docs/23 §3.1): si la
     // decisión se guarda, la carga existe. Sólo si el cliente tiene el CRM conectado.
     let crm = null;

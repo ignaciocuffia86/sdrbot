@@ -32,6 +32,7 @@ import * as campanas from '../sdr/campanas.mjs';
 import * as carga from '../sdr/carga.mjs';
 import { leerBuzones } from './buzones_csv.mjs';
 import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.mjs';
+import * as mensajes from '../sdr/mensajes.mjs';
 import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena, rosterIncoherente, sinReglas } from '../sdr/bots.mjs';
 
 const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false });
@@ -1405,6 +1406,15 @@ export const campanaCargaAplicar = async ({ user, params, body }) => {
     `${x.semillas} semilla(s) del ICP y ${x.personas} persona(s).` +
     (x.prospectar ? ' Las cuentas para prospectar salen con registro_cuentas_de_lista.' : ' Las semillas no reciben nada.'));
   return { lote: r.lote };
+};
+
+// Los mensajes guardados de una campaña (docs/35 §6): cuántos hay por estado y canal y los últimos,
+// con su texto. Sólo hay en clientes con un bot por canal. Con el rol de la aplicación, ya
+// comprobado que la persona ve este cliente.
+export const campanaMensajesVer = async ({ user, params }) => {
+  await scoped(user, params.client, (c) => clienteExiste(c, params.client));
+  if (!UUID.test(String(params.id))) throw notFound('No existe esa campaña.');
+  return mensajes.deCampana(params.client, params.id);
 };
 
 // Cómo viene la lista de una campaña: cuántas cuentas cargadas quedan sin trabajar. Con el rol de

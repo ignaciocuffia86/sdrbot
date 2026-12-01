@@ -851,6 +851,7 @@ async function campanaView({ clientId, bigua, base, reload }, id) {
     : h('p', { class: 'muted small' }, 'Todavía no hay cambios registrados.');
 
   const semillas = await semillasCard({ clientId, path, k, terminada });
+  const guardados = await mensajesCard(path);
   return h('div', { class: 'stack' },
     h('a', { href: `${base}/campanas`, class: 'small' }, '← Campañas'),
     h('div', { class: 'row spread' },
@@ -861,6 +862,7 @@ async function campanaView({ clientId, bigua, base, reload }, id) {
     errEstado,
     h('div', { class: 'sdr-grid' }, form, h('div', { class: 'stack sticky' }, faltan, vista)),
     semillas,
+    guardados,
     h('section', {}, h('h2', {}, 'Historial de cambios'), historial));
 }
 
@@ -923,6 +925,37 @@ function tablaCargas(clientId, cargas, { vacio, alDeshacer }) {
 
 // Los lotes de la etapa 1 sólo traían semillas, contadas en «nuevas».
 const semillasDe = (r) => r.semillas ?? (r.prospectar === undefined ? r.nuevas ?? 0 : 0);
+
+// Los mensajes guardados de la campaña (docs/35 §6): en un cliente con un bot por canal, lo que
+// escribió el redactor y en qué quedó. Si la campaña no tiene ninguno, no se muestra nada.
+const ESTADO_MENSAJE = { borrador: ['borrador', 'b-mute'], para_aprobar: ['para aprobar', 'b-warn'], listo: ['listo para salir', 'b-ok'],
+  enviado: ['enviado', 'b-ok'], descartado: ['descartado', 'b-mute'] };
+async function mensajesCard(path) {
+  const { resumen, mensajes } = await api('GET', `${path}/mensajes`);
+  if (!mensajes.length) return null;
+  const suma = (x) => x.mail + x.linkedin;
+  const texto = (m) => (m.canal === 'mail' ? [m.asunto ? `Asunto: ${m.asunto}` : null, m.texto]
+    : [m.linkedin?.nota ? `Nota: ${m.linkedin.nota}` : null, `Mensaje 1: ${m.linkedin?.mensaje1 ?? ''}`, `Mensaje 2: ${m.linkedin?.mensaje2 ?? ''}`])
+    .filter(Boolean).join('\n\n');
+  return h('section', { class: 'card' },
+    h('h2', { class: 'first' }, 'Mensajes'),
+    h('p', { class: 'muted small' }, 'Lo que escribió el redactor para esta campaña. Lo envía el bot de cada canal, tal cual: si hay que corregir un texto, se corrige en su aprobación.'),
+    h('ul', { class: 'carga-totales' },
+      [[suma(resumen.para_aprobar), 'para aprobar'], [suma(resumen.listos), 'listo para salir', 'listos para salir'],
+        [resumen.enviados.linkedin, 'enviado por LinkedIn', 'enviados por LinkedIn'], [resumen.enviados.mail, 'enviado por correo', 'enviados por correo'],
+        [suma(resumen.descartados), 'descartado', 'descartados']]
+        .map(([n, uno, varios]) => h('li', {}, h('strong', {}, String(n)), ' ', n === 1 || !varios ? uno : varios))),
+    h('table', {}, h('thead', {}, h('tr', {}, ['Escrito', 'Persona', 'Paso', 'Estado', 'Texto'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, mensajes.map((m) => h('tr', {},
+        h('td', { class: 'small' }, fmtDate(m.creado_at)),
+        h('td', {}, m.prospecto, m.cuenta ? h('span', { class: 'small muted' }, ` · ${m.cuenta}`) : null),
+        h('td', { class: 'small' }, m.paso === 'linkedin' ? 'LinkedIn' : m.paso.replace('mail-', 'mail ')),
+        h('td', {}, h('span', { class: `badge ${ESTADO_MENSAJE[m.estado]?.[1] ?? 'b-mute'}` }, ESTADO_MENSAJE[m.estado]?.[0] ?? m.estado),
+          m.enviado_at ? h('div', { class: 'small muted' }, fmtDate(m.enviado_at)) : null,
+          m.descartado_motivo ? h('div', { class: 'small muted' }, m.descartado_motivo) : null),
+        h('td', {}, h('details', {}, h('summary', { class: 'small' }, 'Ver'), h('pre', { class: 'small', style: 'white-space: pre-wrap' }, texto(m)))))))),
+    mensajes.length >= 50 ? h('p', { class: 'small muted' }, 'Se muestran los últimos 50.') : null);
+}
 
 async function semillasCard({ clientId, path, k, terminada }) {
   const card = h('section', { class: 'card' });

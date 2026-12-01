@@ -278,6 +278,7 @@ cambia nada (§4.1).
 | `registro_buscar` | Buscar una cuenta o un prospecto | Sí | Sí |
 | `aprobaciones_listar`, `aprobacion_decidir` | Pendientes con el mensaje completo; aprobar o rechazar con correcciones, con vista previa (§5) | Sí, si su cliente lo permite | Sí |
 | `campanas_listar`, `campana_ver` | Campañas con su estado, sus números, lo que puede editar cada uno y su historial | Sí | Sí |
+| `campana_mensajes_ver` | Los mensajes guardados de una campaña en un cliente con un bot por canal (`35` §16): cuántos por estado y canal, y los últimos con su texto | Sí | Sí |
 | `campana_crear` | Una campaña nueva en borrador, con vista previa de cómo queda y de lo que le faltaría para activarla. Los buzones van por su mail | Sí, los campos de su rol | Sí |
 | `campana_editar` | Cambiar campos de una campaña, con antes y después. Los mismos permisos del panel (`21` §6.2): en modo operado el cliente cambia lo que dice la campaña, no el volumen, los buzones ni la campaña de Dripify | Sí, los campos de su rol | Sí, todos |
 | `campana_estado` | Activar, pausar o terminar. Si le falta algo, no se activa y dice qué. Vista previa con huella obligatoria | En autogestionado | Sí |
