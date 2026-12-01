@@ -35,7 +35,7 @@ const ok = async (t, op, body) => {
   assert.equal(r.status, 200, `${op}: ${JSON.stringify(r.error)}`);
   return r.data;
 };
-const META = { bot: 'seguimiento', tarea: 'respuestas' };
+const META = { bot: 'followup', tarea: 'respuestas' };
 
 function dsn({ to, originalId, status = '5.1.1', action = 'failed' }) {
   return [
@@ -86,7 +86,7 @@ before(async () => {
     smtp_host: HOST, smtp_port: PORTS.smtps, smtp_security: 'tls',
     timezone: 'America/Argentina/Buenos_Aires', daily_send_cap: 40, append_sent: false,
   });
-  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'seguimiento'] });
+  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'enrichment', 'copywriter', 'followup'] });
   tok.c = await token(C, ['read', 'send', 'sdr']);
   tok.d = await token(D, ['read', 'send', 'sdr']);
 
@@ -166,7 +166,7 @@ test('correo_revisar: respuesta en el hilo, rebote, fuera de oficina, baja y alg
 
   const h1 = await ok(tok.c, 'registro_historia', { prospecto_id: P.uno.id });
   assert.equal(h1.prospecto.estado, 'respondio');
-  assert.equal(h1.prospecto.proximo_paso, 'seguimiento: leer la respuesta');
+  assert.equal(h1.prospecto.proximo_paso, 'followup: leer la respuesta');
   assert.ok(h1.eventos.some((e) => e.tipo === 'respuesta' && e.bot === 'gateway'));
   const h2 = await ok(tok.c, 'registro_historia', { prospecto_id: P.dos.id });
   assert.ok(h2.eventos.some((e) => e.tipo === 'mail.rebotado'));
@@ -236,7 +236,7 @@ test('aislamiento: otro cliente no ve el correo ni la supresión', async () => {
 });
 
 test('despertador: agrupa, avisa con la clave, reintenta con espera y no se repite', async () => {
-  const out = await runCli(['sdr-despertador', C, 'seguimiento', '--url', 'https://grok.test/hook/1', '--desde', '0', '--hasta', '24',
+  const out = await runCli(['sdr-despertador', C, 'followup', '--url', 'https://grok.test/hook/1', '--desde', '0', '--hasta', '24',
     '--dias', '1,2,3,4,5,6,7', '--espera', '10'], 'clave-del-webhook\n');
   assert.equal(out.status, 0, out.stderr);
 
@@ -247,15 +247,15 @@ test('despertador: agrupa, avisa con la clave, reintenta con espera y no se repi
     return { ok: responder < 300, status: responder };
   };
   responder = 503;
-  const f = await correo.despertar(C, 'seguimiento', { fetchImpl });
+  const f = await correo.despertar(C, 'followup', { fetchImpl });
   assert.equal(f.despertado, false);
   assert.equal(f.estado, 503);
-  const espera = await correo.despertar(C, 'seguimiento', { fetchImpl });
+  const espera = await correo.despertar(C, 'followup', { fetchImpl });
   assert.equal(espera.motivo, 'esperando para agrupar', 'después de una falla espera antes de reintentar');
 
   responder = 200;
   const dentroDe3 = new Date(Date.now() + 3 * 60_000);
-  const d = await correo.despertar(C, 'seguimiento', { fetchImpl, ahora: dentroDe3 });
+  const d = await correo.despertar(C, 'followup', { fetchImpl, ahora: dentroDe3 });
   assert.equal(d.despertado, true);
   assert.equal(d.items, 4);
   const ultima = llamadas.at(-1);
@@ -265,12 +265,12 @@ test('despertador: agrupa, avisa con la clave, reintenta con espera y no se repi
   assert.equal(cuerpo.correos_nuevos, 4);
   assert.match(cuerpo.instruccion, /correo_revisar/);
 
-  const luego = await correo.despertar(C, 'seguimiento', { fetchImpl, ahora: new Date(Date.now() + 30 * 60_000) });
+  const luego = await correo.despertar(C, 'followup', { fetchImpl, ahora: new Date(Date.now() + 30 * 60_000) });
   assert.equal(luego.motivo, 'nada nuevo', 'lo avisado no se vuelve a avisar enseguida');
 
-  const off = await runCli(['sdr-despertador', C, 'seguimiento', '--apagar']);
+  const off = await runCli(['sdr-despertador', C, 'followup', '--apagar']);
   assert.equal(off.status, 0, off.stderr);
-  assert.equal((await correo.despertar(C, 'seguimiento', { fetchImpl })).motivo, 'sin despertador');
+  assert.equal((await correo.despertar(C, 'followup', { fetchImpl })).motivo, 'sin despertador');
 });
 
 test('reloj: /cron/correo exige su secreto y lee los buzones de los clientes con seguimiento', async () => {
@@ -305,7 +305,7 @@ test('despertador del orquestador: avisa las aprobaciones pendientes, primero la
   await sdr.pedirAprobacion(C, { tipo: 'calibracion_mail', prospecto_id: P.cuatro.id,
     contenido: { buzon: BUZON, destinatario: 'cuatro@empresa.test', asunto: 'Hola', texto: 'Hola' } }, { bot: 'prospector' });
   await sdr.pedirAprobacion(C, { tipo: 'respuesta_positivo', prospecto_id: P.uno.id,
-    contenido: { buzon: BUZON, texto: '¿Jueves a las 11?' } }, { bot: 'seguimiento' });
+    contenido: { buzon: BUZON, texto: '¿Jueves a las 11?' } }, { bot: 'followup' });
   const d = await correo.despertar(C, 'orquestador', { fetchImpl });
   assert.equal(d.despertado, true);
   assert.equal(d.items, 2);

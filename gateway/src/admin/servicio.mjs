@@ -32,7 +32,8 @@ import * as campanas from '../sdr/campanas.mjs';
 import * as carga from '../sdr/carga.mjs';
 import { leerBuzones } from './buzones_csv.mjs';
 import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.mjs';
-import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS, COMBOS, botsDelCombo, botsSugeridos, comboDe, conectoresDe, faltanEnLaCadena } from '../sdr/bots.mjs';
+import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS } from '../sdr/bots.mjs';
+import * as reglasCliente from '../sdr/reglas.mjs';
 
 const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false });
 const forbidden = () => new GatewayError('forbidden', 'No tenés permiso para esto.', 403);
@@ -129,7 +130,6 @@ const V = {
     properties: {
       canal: { enum: ['estable', 'canario'] },
       calibracion_mails: { type: 'integer', minimum: 0, maximum: 500 },
-      combo: { enum: Object.keys(COMBOS) },
       bots_activos: { type: 'array', uniqueItems: true, minItems: 1, items: { enum: BOTS_CATALOGO } },
       zona_horaria: { type: 'string', maxLength: 64 },
       modo: { enum: ['operado', 'autogestionado'] },
@@ -184,7 +184,7 @@ const V = {
       dias: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'integer', minimum: 1, maximum: 7 } },
       espera_min: { type: 'integer', minimum: 1, maximum: 240 },
       apagar: { type: 'boolean' },
-      bot: { enum: ['seguimiento', 'orquestador'], default: 'seguimiento' },
+      bot: { enum: ['followup', 'orquestador'], default: 'followup' },
     } }),
   dripify: validator({ type: 'object', additionalProperties: false, minProperties: 1,
     properties: {
@@ -635,13 +635,8 @@ async function leerSdr(c, user, clientId) {
     } : null;
     out.bots = BOTS;
     // Qué hace cada bot (docs/34), para el panel.
-    // Los combos de partida, el que coincide con los bots de hoy y los que piden las campañas (docs/34).
-    out.combos = Object.fromEntries(Object.entries(COMBOS).map(([k, x]) => [k, { titulo: x.titulo, descripcion: x.descripcion, bots: x.bots }]));
-    out.combo = cfg ? comboDe(cfg.bots_activos) : null;
-    out.bots_sugeridos = botsSugeridos((await c.query(
-      `select tipo, ajustes from sdr.campana where client_id = $1 and estado in ('activa', 'borrador')`, [clientId])).rows, TIPOS);
-    out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { etapa: CATALOGO_BOTS[b].etapa, descripcion: CATALOGO_BOTS[b].descripcion, legado: Boolean(CATALOGO_BOTS[b].legado) }]));
-    out.despertador = await verDespertador(c, clientId, 'seguimiento');
+    out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { descripcion: CATALOGO_BOTS[b].descripcion }]));
+    out.despertador = await verDespertador(c, clientId, 'followup');
     out.despertadores = {};
     for (const b of BOTS_CON_AVISO) out.despertadores[b] = await verDespertador(c, clientId, b);
     out.dripify = await dripify.ver(c, clientId);
@@ -728,35 +723,78 @@ export const ajustesRestaurar = async ({ user, params, simular = false }) => {
   return { ...r, sdr: await scoped(user, params.client, (c) => leerSdr(c, user, params.client)) };
 };
 
-// Un combo (docs/34) se guarda como sus bots, más los sueltos que se pasen en bots_activos.
-function conCombo(b) {
-  if (!b.combo) return b;
-  const { combo, ...resto } = b;
-  return { ...resto, bots_activos: botsDelCombo(combo, b.bots_activos ?? []) };
-}
-
-// Sacar un bot que una campaña activa necesita la dejaría sin trabajar (docs/34 §5): no se puede.
-async function controlarCadenas(clientId, bots) {
-  const activas = (await asOwner((c) => c.query(
-    `select nombre, tipo, ajustes from sdr.campana where client_id = $1 and estado = 'activa' order by creado_at`, [clientId]))).rows;
-  const problemas = activas.map((k) => ({ k, faltan: faltanEnLaCadena(bots, k, TIPOS[k.tipo] ?? TIPOS.prospeccion) }))
-    .filter((x) => x.faltan.length);
-  if (problemas.length) {
-    throw errors.invalid(`Con esos bots, estas campañas activas se quedan sin una etapa: ${problemas
-      .map((x) => `«${x.k.nombre}» necesita ${x.faltan.map((f) => f.bot).join(', ')}`).join('; ')}. Sumalos o pausá la campaña primero.`);
-  }
-}
-
 export const sdrConfig = async ({ user, params, body }) => {
   requireBigua(user);
-  const b = conCombo(V.sdrConfig(body));
+  const b = V.sdrConfig(body);
   if (b.zona_horaria !== undefined) checkTimezone(b.zona_horaria);
   const exists = await asOwner((c) => c.query(`select 1 from mailgw.client where id = $1`, [params.client]));
   if (!exists.rowCount) throw notFound('No existe ese cliente.');
-  if (b.bots_activos) await controlarCadenas(params.client, b.bots_activos);
   await setConfig(params.client, b);
   await asOwner((c) => audit(c, user, params.client, 'admin.sdr.config', b));
   return { sdr: await asOwner((c) => leerSdr(c, user, params.client)) };
+};
+
+// ----- reglas de los bots, por cliente (docs/36): sólo Biguá
+
+const BOT_DOC = /^(\*|[a-z][a-z0-9_]{1,30})$/;
+const TAREA_DOC = /^(\*|[a-z][a-z0-9_]{1,40})$/;
+const docDe = (params) => {
+  const bot = decodeURIComponent(params.bot ?? '');
+  const tarea = decodeURIComponent(params.tarea ?? '');
+  if (!BOT_DOC.test(bot) || !TAREA_DOC.test(tarea)) throw notFound('No existe ese documento de reglas.');
+  return { bot, tarea };
+};
+V.reglaGuardar = validator({ type: 'object', additionalProperties: false, required: ['contenido'],
+  properties: { contenido: { type: ['string', 'null'], maxLength: 60000 }, nota: { type: 'string', maxLength: 300 } } });
+V.reglaRestaurar = validator({ type: 'object', additionalProperties: false, required: ['historial_id'],
+  properties: { historial_id: { type: 'integer', minimum: 1 } } });
+
+async function botsDelCliente(clientId) {
+  const cfg = (await asOwner((c) => c.query(`select bots_activos from sdr.cliente_config where client_id = $1`, [clientId]))).rows[0];
+  return cfg?.bots_activos ?? BOTS_CATALOGO;
+}
+
+export const reglasListar = async ({ user, params }) => {
+  requireBigua(user);
+  await asOwner((c) => clienteExiste(c, params.client));
+  return reglasCliente.listar(params.client, await botsDelCliente(params.client));
+};
+
+export const reglaVer = async ({ user, params }) => {
+  requireBigua(user);
+  await asOwner((c) => clienteExiste(c, params.client));
+  const { bot, tarea } = docDe(params);
+  return reglasCliente.ver(params.client, bot, tarea);
+};
+
+// Guarda (o borra, con contenido null) un documento. Con simular, sólo valida y dice qué cambia.
+export const reglaGuardar = async ({ user, params, body, simular = false }) => {
+  requireBigua(user);
+  await asOwner((c) => clienteExiste(c, params.client));
+  const { bot, tarea } = docDe(params);
+  const b = V.reglaGuardar(body);
+  const r = await reglasCliente.guardar(params.client, bot, tarea, b.contenido, { por: user.email, nota: b.nota, simular });
+  if (!simular && r.cambia) await asOwner((c) => audit(c, user, params.client, 'admin.reglas', { bot, tarea, version: r.version, borrado: b.contenido === null }));
+  return r;
+};
+
+export const reglaRestaurar = async ({ user, params, body, simular = false }) => {
+  requireBigua(user);
+  await asOwner((c) => clienteExiste(c, params.client));
+  const { bot, tarea } = docDe(params);
+  const b = V.reglaRestaurar(body);
+  const r = await reglasCliente.restaurar(params.client, bot, tarea, b.historial_id, { por: user.email, simular });
+  if (!simular && r.cambia) await asOwner((c) => audit(c, user, params.client, 'admin.reglas', { bot, tarea, version: r.version, restaurada: b.historial_id }));
+  return r;
+};
+
+// Copia las reglas publicadas como reglas propias del cliente, para empezar a editarlas.
+export const reglasSembrar = async ({ user, params, simular = false }) => {
+  requireBigua(user);
+  await asOwner((c) => clienteExiste(c, params.client));
+  const r = await reglasCliente.sembrar(params.client, { por: user.email, simular });
+  if (!simular) await asOwner((c) => audit(c, user, params.client, 'admin.reglas.sembrar', { desde: r.desde, docs: r.docs.length }));
+  return r;
 };
 
 export const despertadorGuardar = async ({ user, params, body }) => {
@@ -1779,9 +1817,7 @@ export const aprobacionDecidir = async ({ user, params, body, via = 'panel' }) =
 // una definición, un paso que no aplica o uno que se hace fuera del panel (la cuenta de Grok).
 
 // Los pasos del alta, por etapa. campos/requeridos: ajustes de Empresa que se cargan en el paso;
-// manual: se marca hecho a mano (no hay un dato que lo compruebe). para(bots): el paso sólo va con
-// esos bots activos (docs/34); con otro combo queda «no aplica» solo.
-const conConector = (x) => (bots) => conectoresDe(bots).includes(x);
+// manual: se marca hecho a mano (no hay un dato que lo compruebe).
 export const PASOS_ALTA = [
   { etapa: 'Cuenta', clave: 'sdr', titulo: 'Activar el SDR' },
   { etapa: 'Cuenta', clave: 'usuario', titulo: 'Usuario del cliente' },
@@ -1795,9 +1831,10 @@ export const PASOS_ALTA = [
   { etapa: 'Canales', clave: 'linkedin', titulo: 'LinkedIn · Dripify' },
   { etapa: 'Canales', clave: 'whatsapp', titulo: 'WhatsApp' },
   { etapa: 'Canales', clave: 'crm', titulo: 'CRM · HubSpot o planilla' },
-  { etapa: 'Bots', clave: 'asci', titulo: 'Usuario de ASCI', manual: true, para: conConector('asci') },
-  { etapa: 'Bots', clave: 'hubspot', titulo: 'Conector de HubSpot en Grok', manual: true, campos: ['crm_documentar'], para: conConector('hubspot') },
-  { etapa: 'Bots', clave: 'apify', titulo: 'Conector de Apify en Grok', manual: true, para: conConector('apify') },
+  { etapa: 'Bots', clave: 'reglas', titulo: 'Reglas de los bots' },
+  { etapa: 'Bots', clave: 'asci', titulo: 'Usuario de ASCI', manual: true },
+  { etapa: 'Bots', clave: 'hubspot', titulo: 'Conector de HubSpot en Grok', manual: true, campos: ['crm_documentar'] },
+  { etapa: 'Bots', clave: 'apify', titulo: 'Conector de Apify en Grok', manual: true },
   { etapa: 'Bots', clave: 'token', titulo: 'Acceso de los bots al gateway' },
   { etapa: 'Bots', clave: 'grok', titulo: 'Cuenta de Grok Bot' },
   { etapa: 'Bots', clave: 'grupo', titulo: 'Grupo «SDR · bots» en Grok', manual: true },
@@ -1894,17 +1931,24 @@ async function datosDelAlta(c, user, clientId) {
       : { hecho: true };
   const conAviso = activos.filter((b) => BOTS_CON_AVISO.includes(b));
   const sinDespertador = conAviso.filter((b) => !sdr.despertadores?.[b]);
+  // Las reglas: cada bot activo tiene las suyas (las propias del cliente, docs/36).
+  const docs = (await c.query(`select bot, tarea from sdr.regla_doc where client_id = $1`, [clientId])).rows;
+  const sinReglas = activos.filter((b) => !docs.some((d) => d.bot === b));
+  out.reglas = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
+    : !docs.length ? { hecho: false, falta: 'El cliente no tiene reglas propias: copiá las publicadas en Administración → Reglas y editalas.' }
+      : sinReglas.length ? { hecho: false, falta: `Faltan las reglas de ${sinReglas.join(', ')}.` }
+        : !docs.some((d) => d.bot === '*' && d.tarea === 'rutinas') ? { hecho: false, falta: 'Faltan las routines.' } : { hecho: true };
   out.despertadores = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
     : sinDespertador.length ? { hecho: false, falta: `Falta el de ${sinDespertador.join(' y ')}.` } : { hecho: true };
   for (const p of PASOS_ALTA.filter((x) => x.manual && !x.campos)) out[p.clave] = { hecho: false };
-  return { datos: out, titulos, bots: activos };
+  return { datos: out, titulos };
 }
 
 export const altaVer = async ({ user, params }) => {
   requireBigua(user);
   return asOwner(async (c) => {
     await clienteExiste(c, params.client);
-    const { datos, titulos, bots } = await datosDelAlta(c, user, params.client);
+    const { datos, titulos } = await datosDelAlta(c, user, params.client);
     const filas = await filasAsistente(c, params.client, 'alta');
     const fila = Object.fromEntries(filas.map((r) => [r.paso, r]));
     const campos = filas.filter((r) => r.paso.startsWith('campo:'))
@@ -1912,11 +1956,9 @@ export const altaVer = async ({ user, params }) => {
     const pasos = PASOS_ALTA.map((p) => {
       const r = fila[p.clave];
       const pendientes = campos.filter((x) => p.campos?.includes(x.clave));
-      // Un paso de otro combo de bots no aplica (docs/34): se ve igual, pero no queda pendiente.
-      const fueraDelCombo = p.para && bots.length && !p.para(bots);
-      const d = fueraDelCombo ? { hecho: false, falta: 'No aplica con el combo de bots de este cliente.' } : datos[p.clave];
+      const d = datos[p.clave];
       let estado = 'por_hacer';
-      if (fueraDelCombo || r?.estado === 'no_aplica') estado = 'no_aplica';
+      if (r?.estado === 'no_aplica') estado = 'no_aplica';
       else if (r?.estado === 'esperando' || pendientes.length) estado = 'esperando';
       else if (d.hecho || (p.manual && r?.estado === 'listo')) estado = 'listo';
       return { clave: p.clave, etapa: p.etapa, titulo: p.titulo, campos: p.campos ?? [], manual: Boolean(p.manual),
@@ -2006,6 +2048,7 @@ export const ALTA_DESDE_CLAUDE = {
   whatsapp: { como: 'datos', con: 'whatsapp' },
   crm: { como: 'fuera', motivo: 'El token de HubSpot es un secreto, y la planilla se verifica en el panel: Canales → CRM.' },
   asci: { como: 'marcar' },
+  reglas: { como: 'fuera', motivo: 'Las reglas de cada bot se escriben en el panel (Administración → Reglas) o con reglas_editar; se comprueba solo: listo cuando cada bot activo tiene las suyas.' },
   hubspot: { como: 'marcar', nota: '«Cómo se documenta en el CRM» llega con la ficha (empresa.crm_documentar); el conector se conecta en Grok con el usuario del cliente.' },
   apify: { como: 'marcar', nota: 'El conector de Apify se conecta en Grok con la cuenta de Biguá.' },
   grupo: { como: 'marcar' },
@@ -2076,7 +2119,6 @@ export function esquemaFichaAlta() {
 const V_SDR_PROPS = {
   canal: { enum: ['estable', 'canario'] },
   calibracion_mails: { type: 'integer', minimum: 0, maximum: 500 },
-  combo: { enum: Object.keys(COMBOS), description: `El combo de bots (docs/34): ${Object.entries(COMBOS).map(([k, x]) => `${k} (${x.titulo}: ${x.bots.join(', ')})`).join('; ')}. Con bots_activos, esos se suman al combo.` },
   bots_activos: { type: 'array', uniqueItems: true, minItems: 1, items: { enum: BOTS_CATALOGO } },
   zona_horaria: { type: 'string', maxLength: 64 },
   modo: { enum: ['operado', 'autogestionado'] },
@@ -2107,10 +2149,7 @@ async function planDelAlta(user, f) {
   else plan.push({ paso: 'cliente', que: 'Ya existe.', sin_cambios: true });
 
   if (f.sdr || !cfg) {
-    const b = prueba('Activar el SDR', () => { const x = conCombo(V.sdrConfig(f.sdr && Object.keys(f.sdr).length ? f.sdr : { canal: 'estable' })); if (x.zona_horaria) checkTimezone(x.zona_horaria); return x; });
-    if (b?.bots_activos) {
-      try { await controlarCadenas(id, b.bots_activos); } catch (e) { errores.push(`Activar el SDR: ${e.message}`); }
-    }
+    const b = prueba('Activar el SDR', () => { const x = (V.sdrConfig(f.sdr && Object.keys(f.sdr).length ? f.sdr : { canal: 'estable' })); if (x.zona_horaria) checkTimezone(x.zona_horaria); return x; });
     if (b) plan.push({ paso: 'sdr', que: cfg ? `Cambiar la configuración del SDR: ${Object.keys(b).join(', ')}.` : `Activar el SDR${f.sdr ? ` (${Object.entries(b).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join('+') : v}`).join(', ')})` : ' con los valores por defecto'}.` });
   }
   if (f.empresa && Object.keys(f.empresa).length) {

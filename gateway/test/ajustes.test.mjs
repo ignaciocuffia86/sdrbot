@@ -125,35 +125,17 @@ test('ajustes: el volumen de las activas no pasa el tope del cliente (decisión 
   assert.deepEqual(aplicarColumnasCampana(borrador, { cuentas_por_dia: 50 }, AUTO, { tope: 13, otrasActivas: 5 }), { cuentas_por_dia: 50 });
 });
 
-test('ajustes: lo que falta para activar una campaña', () => {
+test('ajustes: lo que falta para activar una campaña es sólo lo que necesita el gateway (docs/36)', () => {
   const empresa = { nombre_comercial: 'Acme' };
-  const vacia = { tipo: 'prospeccion', ajustes: {}, buzones: [], cuentas_por_dia: 0 };
-  assert.deepEqual(faltantesParaActivar(vacia, empresa).map((f) => f.clave), ['propuesta', 'icp', 'roles_objetivo', 'buzones', 'cuentas_por_dia',
-    'responsable_positivos', 'responsable_email', 'idioma']);
-
-  const lista = { tipo: 'prospeccion', ajustes: { propuesta: 'QA', icp: 'Software', roles_objetivo: ['CTO'],
-    responsable_positivos: 'Ana Pérez', responsable_email: 'ana@acme.test', idioma: 'español' },
-    buzones: ['00000000-0000-0000-0000-000000000001'], cuentas_por_dia: 5 };
-  assert.deepEqual(faltantesParaActivar(lista, empresa), []);
-  // Quién toma a los interesados es de la campaña: el de Empresa ya no cuenta.
-  const sinResponsable = { ...lista, ajustes: { propuesta: 'QA', icp: 'Software', roles_objetivo: ['CTO'], idioma: 'inglés' } };
-  assert.deepEqual(faltantesParaActivar(sinResponsable, { ...empresa, responsable_positivos: 'Ana', responsable_email: 'ana@acme.test' })
-    .map((f) => f.clave), ['responsable_positivos', 'responsable_email']);
-  assert.deepEqual(faltantesParaActivar(lista, {}).map((f) => f.clave), ['nombre_comercial']);
-
-  const evento = { ...lista, tipo: 'evento' };
-  assert.deepEqual(faltantesParaActivar(evento, empresa).map((f) => f.clave), ['fin', 'links_permitidos']);
-  // Fuentes: si las cuentas no salen de ASCI, hace falta cómo se arman en su fuente (docs/29).
-  const hubspot = { ...lista, ajustes: { ...lista.ajustes, origen_cuentas: 'hubspot' } };
-  assert.deepEqual(faltantesParaActivar(hubspot, empresa).map((f) => f.clave), ['origen_detalle']);
-  assert.deepEqual(faltantesParaActivar({ ...hubspot, ajustes: { ...hubspot.ajustes, origen_detalle: 'Empresas con sdr_segmento = lending' } }, empresa), []);
-  assert.deepEqual(faltantesParaActivar({ ...lista, ajustes: { ...lista.ajustes, origen_cuentas: 'avisos_asci' } }, empresa), []);
-  // Sin buzones, una campaña con su perfil de LinkedIn elegido va sólo por LinkedIn (docs/32 §6.4).
-  assert.deepEqual(faltantesParaActivar({ ...lista, buzones: [] }, empresa).map((f) => f.clave), ['buzones']);
-  assert.deepEqual(faltantesParaActivar({ ...lista, buzones: [], dripify_perfil: 'lara' }, empresa), []);
-  // La reactivación no necesita audiencia: trabaja sobre prospectos propios.
-  const reac = { ...lista, tipo: 'reactivacion', ajustes: { propuesta: 'Retomar', responsable_positivos: 'Ana', responsable_email: 'ana@acme.test', idioma: 'español' } };
-  assert.deepEqual(faltantesParaActivar(reac, empresa), []);
+  // Lo que se ofrece, a quién y quién firma está en las reglas: no se pide en la campaña.
+  assert.deepEqual(faltantesParaActivar({ tipo: 'prospeccion', ajustes: {}, buzones: [] }, empresa).map((f) => f.clave), ['buzones']);
+  const conBuzon = { tipo: 'prospeccion', ajustes: {}, buzones: ['00000000-0000-0000-0000-000000000001'] };
+  assert.deepEqual(faltantesParaActivar(conBuzon, empresa), []);
+  // Sin buzones, una campaña con su perfil de LinkedIn elegido va sólo por LinkedIn.
+  assert.deepEqual(faltantesParaActivar({ ...conBuzon, buzones: [], dripify_perfil: 'lara' }, empresa), []);
+  // CAN-SPAM pide la dirección postal de Empresa; una lista vacía no se activa.
+  assert.deepEqual(faltantesParaActivar({ ...conBuzon, ajustes: { can_spam: true } }, empresa).map((f) => f.clave), ['direccion_postal']);
+  assert.deepEqual(faltantesParaActivar({ ...conBuzon, tipo: 'lista', cuentas_de_lista: 0 }, empresa).map((f) => f.clave), ['lista']);
 });
 
 test('ajustes: lo que leen los bots, quién es la empresa y lo de la campaña', () => {

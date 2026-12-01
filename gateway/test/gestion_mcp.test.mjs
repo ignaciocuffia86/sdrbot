@@ -31,7 +31,7 @@ before(async () => {
       imap_host: 'imap.test', imap_port: 993, imap_security: 'tls', smtp_host: 'smtp.test', smtp_port: 465, smtp_security: 'tls',
       timezone: 'America/Argentina/Buenos_Aires', daily_send_cap: 40, append_sent: false,
     });
-    await sdr.setConfig(id, { bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor'], modo, tope_cuentas_dia: 20 });
+    await sdr.setConfig(id, { bots_activos: ['orquestador', 'prospector', 'enrichment', 'copywriter'], modo, tope_cuentas_dia: 20 });
   }
 });
 
@@ -118,8 +118,7 @@ test('campañas: activar sólo en autogestionado, con lo que falta a la vista y 
   await tool(auto, 'campana_crear', { nombre: 'Retail', cuentas_por_dia: 3, ajustes: { propuesta: 'X.' }, confirmar: true });
   const falta = await tool(auto, 'campana_estado', { campana: 'retail', estado: 'activa' });
   assert.equal(falta.se_puede, false);
-  assert.ok(falta.faltantes.some((m) => /buzón/.test(m)) && falta.faltantes.some((m) => /cargos/.test(m)), falta.faltantes.join(' | '));
-  assert.ok(falta.faltantes.some((m) => /quién toma a los interesados/.test(m)), falta.faltantes.join(' | '));
+  assert.ok(falta.faltantes.some((m) => /buzón/.test(m)), falta.faltantes.join(' | '));
   // Con confirmar tampoco: lo que falta frena antes.
   assert.equal((await tool(auto, 'campana_estado', { campana: 'retail', estado: 'activa', confirmar: true })).se_puede, false);
   assert.equal((await q(`select estado from sdr.campana where client_id = $1 and clave = 'retail'`, [AUTO])).rows[0].estado, 'borrador');

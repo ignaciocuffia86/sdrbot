@@ -1,5 +1,8 @@
 # Crombie con los bots modulares: el proceso de punta a punta y lo que falta
 
+> **Reemplazado por `36-cinco-bots-en-grok.md`** (01/12/2026): sin combos ni cola de trabajo, cinco
+> bots en Grok y las reglas de cada uno en el panel. Queda como registro del diseño anterior.
+
 Estado: **borrador del 01/12/2026**, para revisar con Biguá antes de rearmar la cuenta de Grok de
 Crombie. Toma el requerimiento de `32` (fuentes F1 a F6) y lo que Biguá definió el 30/11 para la
 primera campaña (Apify para buscar avisos, HubSpot por tag para segmentar, ASCI para los

@@ -1,5 +1,8 @@
 # Bots modulares: un bot, una tarea, el mismo en todos los clientes
 
+> **Reemplazado por `36-cinco-bots-en-grok.md`** (01/12/2026): sin combos ni cola de trabajo, cinco
+> bots en Grok y las reglas de cada uno en el panel. Queda como registro del diseño anterior.
+
 Estado: **construido** (01/12/2026): B1 (el gateway), B2 (las reglas) y B6 (sin `prospector`), con
 los combos y el alta según el combo (§13). Reemplazó al `prospector` de `09` (que hacía de punta a
 punta: buscar cuentas, elegir a quién, revelar, escribir y mandar) por un catálogo de bots de tarea

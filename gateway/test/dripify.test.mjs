@@ -152,8 +152,8 @@ before(async () => {
   api = gw(base);
   await store.upsertClient(C, 'Cliente Dripify C');
   await store.upsertClient(D, 'Cliente Dripify D');
-  await sdr.setConfig(C, { calibracion_mails: 1, bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'seguimiento'] });
-  await sdr.setConfig(D, { calibracion_mails: 0, bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor'] });
+  await sdr.setConfig(C, { calibracion_mails: 1, bots_activos: ['orquestador', 'prospector', 'enrichment', 'copywriter', 'followup'] });
+  await sdr.setConfig(D, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'enrichment', 'copywriter'] });
   tok.c = await token(C, ['sdr']);
   tok.d = await token(D, ['sdr']);
   for (const [k, nombre, li] of [['ana', 'Ana', 'ana-qa'], ['beto', 'Beto', 'beto-ti'], ['caro', 'Caro', 'caro-cto'], ['sin', 'Sin LinkedIn', null]]) {
@@ -312,23 +312,23 @@ test('webhook de la campaña: secreto en la URL, eventos por tipo y la respuesta
   assert.deepEqual(h.eventos.filter((x) => x.canal === 'linkedin').map((x) => x.tipo),
     ['linkedin.cargado', 'linkedin.invitacion', 'linkedin.conexion', 'respuesta']);
   assert.equal(h.prospecto.estado, 'respondio');
-  assert.equal(h.prospecto.proximo_paso, 'seguimiento: leer la respuesta de LinkedIn');
+  assert.equal(h.prospecto.proximo_paso, 'followup: leer la respuesta de LinkedIn');
 
   // Respondió por LinkedIn: no le sale otro mail de la secuencia.
   await assert.rejects(correo.controlarDestinatarios(C, ['ana@empresa.test'], 'send', P.ana.id), /respuesta sin atender|ya respondió/);
 
   // Queda para seguimiento, y el despertador lo incluye.
-  const l = await ok(tok.c, 'linkedin_revisar', { sincronizar: false, bot: 'seguimiento', tarea: 'respuestas' });
+  const l = await ok(tok.c, 'linkedin_revisar', { sincronizar: false, bot: 'followup', tarea: 'respuestas' });
   assert.equal(l.total, 1);
   assert.match(l.pendientes[0].texto, /contame más/);
   assert.equal(l.pendientes[0].prospecto.nombre, 'Ana');
-  const c = await ok(tok.c, 'correo_revisar', { sincronizar: false, bot: 'seguimiento', tarea: 'respuestas' });
+  const c = await ok(tok.c, 'correo_revisar', { sincronizar: false, bot: 'followup', tarea: 'respuestas' });
   assert.equal(c.linkedin_sin_atender, 1);
 
-  await correo.configurarDespertador(C, 'seguimiento', { url: 'https://grok.test/webhook/seg', clave: 'clave-routine-1234', dias: [1, 2, 3, 4, 5, 6, 7], hora_desde: 0, hora_hasta: 24, espera_min: 1 });
+  await correo.configurarDespertador(C, 'followup', { url: 'https://grok.test/webhook/seg', clave: 'clave-routine-1234', dias: [1, 2, 3, 4, 5, 6, 7], hora_desde: 0, hora_hasta: 24, espera_min: 1 });
   let cuerpoAviso;
   const fetchImpl = async (_url, init) => { cuerpoAviso = JSON.parse(init.body); return { ok: true, status: 200 }; };
-  const d = await correo.despertar(C, 'seguimiento', { fetchImpl });
+  const d = await correo.despertar(C, 'followup', { fetchImpl });
   assert.equal(d.despertado, true);
   assert.equal(cuerpoAviso.motivo, 'linkedin');
   assert.equal(cuerpoAviso.linkedin_nuevos, 1);
@@ -341,60 +341,60 @@ test('dripify_conversacion y dripify_responder: lee de Dripify, contesta y a un 
     { eventId: 'm1', direction: 'SENDER', message: 'Gracias por aceptar, Ana.', createdAt: '2026-11-04T12:00:00Z' },
     { eventId: 'm2', direction: 'LEAD', message: 'Hola, sí, contame más. ¿El martes?', createdAt: '2026-11-05T12:00:00Z' },
   ] });
-  const conv = await ok(tok.c, 'dripify_conversacion', { prospecto_id: P.ana.id, bot: 'seguimiento', tarea: 'respuestas' });
+  const conv = await ok(tok.c, 'dripify_conversacion', { prospecto_id: P.ana.id, bot: 'followup', tarea: 'respuestas' });
   assert.equal(conv.lead_id, leadAna);
   assert.deepEqual(conv.mensajes.map((m) => m.de), ['nosotros', 'prospecto']);
 
   // Al de Beto todavía no lo cargamos: Dripify no lo tiene.
-  const beto = await ok(tok.c, 'dripify_conversacion', { prospecto_id: P.beto.id, bot: 'seguimiento', tarea: 'respuestas' });
+  const beto = await ok(tok.c, 'dripify_conversacion', { prospecto_id: P.beto.id, bot: 'followup', tarea: 'respuestas' });
   assert.equal(beto.en_dripify, false);
 
   const r = await ok(tok.c, 'dripify_responder', {
-    prospecto_id: P.ana.id, texto: 'Buenísimo, Ana. ¿Martes 11 h?', idempotency_key: 'resp-ana-1', bot: 'seguimiento', tarea: 'respuestas',
+    prospecto_id: P.ana.id, texto: 'Buenísimo, Ana. ¿Martes 11 h?', idempotency_key: 'resp-ana-1', bot: 'followup', tarea: 'respuestas',
   });
   assert.equal(r.event_id, 'ev-1');
   const rep = await ok(tok.c, 'dripify_responder', {
-    prospecto_id: P.ana.id, texto: 'Buenísimo, Ana. ¿Martes 11 h?', idempotency_key: 'resp-ana-1', bot: 'seguimiento', tarea: 'respuestas',
+    prospecto_id: P.ana.id, texto: 'Buenísimo, Ana. ¿Martes 11 h?', idempotency_key: 'resp-ana-1', bot: 'followup', tarea: 'respuestas',
   });
   assert.equal(rep.repetido, true);
   assert.equal(mock.s.mensajesEnviados.length, 1);
 
   // Positivo: sin aprobación no sale; con una de LinkedIn y el mismo texto, sí.
-  await ok(tok.c, 'registro_evento', { tipo: 'positivo', prospecto_id: P.ana.id, canal: 'linkedin', bot: 'seguimiento', tarea: 'respuestas' });
+  await ok(tok.c, 'registro_evento', { tipo: 'positivo', prospecto_id: P.ana.id, canal: 'linkedin', bot: 'followup', tarea: 'respuestas' });
   const sinAp = await call(tok.c, 'dripify_responder', {
-    prospecto_id: P.ana.id, texto: 'Te paso el link de la agenda.', idempotency_key: 'resp-ana-2', bot: 'seguimiento', tarea: 'respuestas',
+    prospecto_id: P.ana.id, texto: 'Te paso el link de la agenda.', idempotency_key: 'resp-ana-2', bot: 'followup', tarea: 'respuestas',
   });
   assert.equal(sinAp.status, 409);
   assert.equal(sinAp.error.code, 'aprobacion_requerida');
   // Una aprobación de otra cosa no sirve: de otro tipo, para mail, o sin prospecto.
   const texto = 'Te paso el link de la agenda.';
   const aprobada = async (pedido) => {
-    const x = (await ok(tok.c, 'registro_pedir_aprobacion', { ...pedido, bot: 'seguimiento' })).aprobacion;
+    const x = (await ok(tok.c, 'registro_pedir_aprobacion', { ...pedido, bot: 'followup' })).aprobacion;
     await ok(tok.c, 'registro_aprobar', { id: x.id, decision: 'aprobada', operador: 'Ignacio', bot: 'orquestador' });
     return x.id;
   };
   const conAp = (id, clave) => call(tok.c, 'dripify_responder', {
-    prospecto_id: P.ana.id, texto, aprobacion_id: id, idempotency_key: clave, bot: 'seguimiento', tarea: 'respuestas' });
+    prospecto_id: P.ana.id, texto, aprobacion_id: id, idempotency_key: clave, bot: 'followup', tarea: 'respuestas' });
   const otra = await aprobada({ tipo: 'otro', prospecto_id: P.ana.id, contenido: { canal: 'linkedin', texto } });
   assert.equal((await conAp(otra, 'resp-ana-otra')).error.code, 'aprobacion_requerida');
   const deMail = await aprobada({ tipo: 'respuesta_positivo', prospecto_id: P.ana.id, contenido: { buzon: 'ventas@cliente.test', texto } });
   assert.match((await conAp(deMail, 'resp-ana-mail')).error.message, /el canal/);
-  const sinPersona = await call(tok.c, 'registro_pedir_aprobacion', { tipo: 'respuesta_positivo', contenido: { canal: 'linkedin', texto }, bot: 'seguimiento' });
+  const sinPersona = await call(tok.c, 'registro_pedir_aprobacion', { tipo: 'respuesta_positivo', contenido: { canal: 'linkedin', texto }, bot: 'followup' });
   assert.equal(sinPersona.status, 400, 'una respuesta a un positivo se pide para una persona');
   const deOtro = await aprobada({ tipo: 'respuesta_positivo', prospecto_id: P.beto.id, contenido: { canal: 'linkedin', texto } });
   assert.match((await conAp(deOtro, 'resp-ana-otro')).error.message, /el prospecto/);
   assert.equal(mock.s.mensajesEnviados.length, 1, 'no salió nada');
 
   const ap = (await ok(tok.c, 'registro_pedir_aprobacion', {
-    tipo: 'respuesta_positivo', prospecto_id: P.ana.id, contenido: { canal: 'linkedin', texto: 'Te paso el link de la agenda.' }, bot: 'seguimiento',
+    tipo: 'respuesta_positivo', prospecto_id: P.ana.id, contenido: { canal: 'linkedin', texto: 'Te paso el link de la agenda.' }, bot: 'followup',
   })).aprobacion;
   await ok(tok.c, 'registro_aprobar', { id: ap.id, decision: 'aprobada', operador: 'Ignacio', bot: 'orquestador' });
   const distinto = await call(tok.c, 'dripify_responder', {
-    prospecto_id: P.ana.id, texto: 'Otro texto.', aprobacion_id: ap.id, idempotency_key: 'resp-ana-3', bot: 'seguimiento', tarea: 'respuestas',
+    prospecto_id: P.ana.id, texto: 'Otro texto.', aprobacion_id: ap.id, idempotency_key: 'resp-ana-3', bot: 'followup', tarea: 'respuestas',
   });
   assert.equal(distinto.error.code, 'aprobacion_no_coincide');
   await ok(tok.c, 'dripify_responder', {
-    prospecto_id: P.ana.id, texto: 'Te paso el link de la agenda.', aprobacion_id: ap.id, idempotency_key: 'resp-ana-4', bot: 'seguimiento', tarea: 'respuestas',
+    prospecto_id: P.ana.id, texto: 'Te paso el link de la agenda.', aprobacion_id: ap.id, idempotency_key: 'resp-ana-4', bot: 'followup', tarea: 'respuestas',
   });
   assert.equal(mock.s.mensajesEnviados.length, 2);
   const h = await ok(tok.c, 'registro_historia', { prospecto_id: P.ana.id, ...META });
@@ -404,7 +404,7 @@ test('dripify_conversacion y dripify_responder: lee de Dripify, contesta y a un 
 
 test('conversaciones abiertas: el reloj trae las respuestas que el webhook no avisa', async () => {
   const { rows } = await sql(`select id from sdr.linkedin_respuesta where client_id = $1 and estado = 'nuevo'`, [C]);
-  await ok(tok.c, 'linkedin_atendido', { ids: rows.map((r) => Number(r.id)), resultado: 'positivo: agenda pedida', bot: 'seguimiento', tarea: 'respuestas' });
+  await ok(tok.c, 'linkedin_atendido', { ids: rows.map((r) => Number(r.id)), resultado: 'positivo: agenda pedida', bot: 'followup', tarea: 'respuestas' });
 
   const leadAna = mock.s.leads.get('ana-qa').id;
   mock.s.conversaciones.get(leadAna).mensajes.push(
@@ -412,14 +412,14 @@ test('conversaciones abiertas: el reloj trae las respuestas que el webhook no av
   await sql(`update sdr.prospecto set dripify = dripify - 'revisado_at' where id = $1`, [P.ana.id]);
   const r = await dripify.revisarConversaciones(C);
   assert.equal(r.find((x) => x.prospecto_id === P.ana.id).nuevos, 1);
-  const l = await ok(tok.c, 'linkedin_revisar', { sincronizar: true, bot: 'seguimiento', tarea: 'respuestas' });
+  const l = await ok(tok.c, 'linkedin_revisar', { sincronizar: true, bot: 'followup', tarea: 'respuestas' });
   assert.equal(l.total, 1);
   assert.equal(l.pendientes[0].origen, 'api');
   assert.match(l.pendientes[0].texto, /martes a las 11/);
   // Releída enseguida, no se duplica.
   await sql(`update sdr.prospecto set dripify = dripify - 'revisado_at' where id = $1`, [P.ana.id]);
   await dripify.revisarConversaciones(C);
-  assert.equal((await ok(tok.c, 'linkedin_revisar', { sincronizar: false, bot: 'seguimiento', tarea: 'respuestas' })).total, 1);
+  assert.equal((await ok(tok.c, 'linkedin_revisar', { sincronizar: false, bot: 'followup', tarea: 'respuestas' })).total, 1);
 });
 
 test('freno cruzado: si responde por mail o pide la baja, sale de la campaña de LinkedIn', async () => {
@@ -446,15 +446,15 @@ test('freno cruzado: si responde por mail o pide la baja, sale de la campaña de
   assert.deepEqual(await dripify.frenarPendientes(C), []);
 
   // Reanudar lo saca de la lista negra.
-  await ok(tok.c, 'dripify_reanudar', { prospecto_id: P.beto.id, bot: 'seguimiento', tarea: 'respuestas' });
+  await ok(tok.c, 'dripify_reanudar', { prospecto_id: P.beto.id, bot: 'followup', tarea: 'respuestas' });
   assert.ok(!mock.s.blacklist.has(mock.s.leads.get('beto-ti').id));
 
   // A quien pidió la baja no se lo reanuda, ni aunque su estado se haya cambiado después.
-  const conBaja = await call(tok.c, 'dripify_reanudar', { prospecto_id: P.caro.id, bot: 'seguimiento', tarea: 'respuestas' });
+  const conBaja = await call(tok.c, 'dripify_reanudar', { prospecto_id: P.caro.id, bot: 'followup', tarea: 'respuestas' });
   assert.equal(conBaja.status, 409);
   assert.equal(conBaja.error.code, 'prospecto_cerrado');
   await sql(`update sdr.prospecto set estado = 'en_contacto' where id = $1`, [P.caro.id]);
-  const igual = await call(tok.c, 'dripify_reanudar', { prospecto_id: P.caro.id, bot: 'seguimiento', tarea: 'respuestas' });
+  const igual = await call(tok.c, 'dripify_reanudar', { prospecto_id: P.caro.id, bot: 'followup', tarea: 'respuestas' });
   assert.equal(igual.status, 409);
   assert.match(igual.error.message, /pidió la baja|supresión/);
   assert.ok(mock.s.blacklist.has(mock.s.leads.get('caro-cto').id), 'sigue en la lista negra de Dripify');
@@ -484,15 +484,15 @@ test('errores de Dripify y cupo de la API', async () => {
 test('aislamiento: otro cliente no ve ni usa el Dripify ni las respuestas de este', async () => {
   const r = await call(tok.d, 'dripify_estado', META);
   assert.equal(r.error.code, 'dripify_sin_configurar');
-  const l = await ok(tok.d, 'linkedin_revisar', { sincronizar: false, bot: 'seguimiento', tarea: 'respuestas' });
+  const l = await ok(tok.d, 'linkedin_revisar', { sincronizar: false, bot: 'followup', tarea: 'respuestas' });
   assert.equal(l.total, 0);
-  const conv = await call(tok.d, 'dripify_conversacion', { prospecto_id: P.ana.id, bot: 'seguimiento', tarea: 'respuestas' });
+  const conv = await call(tok.d, 'dripify_conversacion', { prospecto_id: P.ana.id, bot: 'followup', tarea: 'respuestas' });
   assert.equal(conv.error.code, 'dripify_sin_configurar');
   // Con Dripify propio, el prospecto de C sigue sin existir para D.
   await dripify.configurar(D, { api_key: KEY, campana_id: CAMPANA });
-  const conv2 = await call(tok.d, 'dripify_conversacion', { prospecto_id: P.ana.id, bot: 'seguimiento', tarea: 'respuestas' });
+  const conv2 = await call(tok.d, 'dripify_conversacion', { prospecto_id: P.ana.id, bot: 'followup', tarea: 'respuestas' });
   assert.equal(conv2.error.code, 'no_existe');
-  const at = await ok(tok.d, 'linkedin_atendido', { ids: [1, 2, 3], resultado: 'intento ajeno', bot: 'seguimiento', tarea: 'respuestas' });
+  const at = await ok(tok.d, 'linkedin_atendido', { ids: [1, 2, 3], resultado: 'intento ajeno', bot: 'followup', tarea: 'respuestas' });
   assert.deepEqual(at.atendidos, []);
   // El webhook de C con el secreto de C no sirve para D.
   const { ruta } = await dripify.generarWebhook(C);
@@ -615,7 +615,7 @@ test('varios perfiles de LinkedIn: cada campaña carga por el suyo, sin nota si 
 
   // La conversación de Fede se lee con la key de Lara: su lead existe sólo en esa cuenta.
   const desde = mock.s.pedidos.length;
-  const conv = await ok(tok.c, 'dripify_conversacion', { prospecto_id: fede.id, bot: 'seguimiento', tarea: 'respuestas' });
+  const conv = await ok(tok.c, 'dripify_conversacion', { prospecto_id: fede.id, bot: 'followup', tarea: 'respuestas' });
   assert.equal(conv.en_dripify, true);
   assert.ok(mock.s.pedidos.slice(desde).every((x) => x.key === KEY2));
   await sql(`delete from sdr.campana where client_id = $1 and clave = 'lenders'`, [C]).catch(() => {});

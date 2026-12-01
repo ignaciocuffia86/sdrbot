@@ -19,15 +19,15 @@ pasárselo.
 >
 > 1. **El conector SDRBOT**: `https://sdrbot.bigua.lat/mcp`, sin cabeceras. Pedile al operador que
 >    toque **Conectar**, entre con **su usuario de Biguá** y elija **<Cliente>**.
-> 2. Llamá `reglas_alta` (bot `orquestador`, tarea `alta`). Devuelve el combo del cliente, `bots`
->    (cada bot con el texto exacto de su descripción) y `conectores` (los que necesitan además de
->    SDRBOT).
+> 2. Llamá `reglas_alta` (bot `orquestador`, tarea `alta`). Devuelve `bots` (los cinco de `36`,
+>    cada uno con el texto exacto de su descripción) y las routines de las reglas del cliente.
 > 3. **Un bot por cada uno de `bots`**, con su nombre exacto y esa descripción, tal cual y nada
 >    más (sin skills ni instrucciones propias).
-> 4. **Los conectores** de `conectores`. El operador toca **Conectar** en cada uno:
->    - `asci`: `https://mcp.bigua.lat/mcp`, con el usuario de ASCI del cliente;
->    - `hubspot`: el de HubSpot, con el usuario que da el cliente (no uno de Biguá);
->    - `apify`: el de Apify, con la cuenta de Biguá.
+> 4. **Los conectores**. El operador toca **Conectar** en cada uno:
+>    - ASCI (`https://mcp.bigua.lat/mcp`), con el usuario de ASCI del cliente: `prospector` y
+>      `enrichment`;
+>    - HubSpot, con el usuario que da el cliente (no uno de Biguá): `prospector` y `followup`;
+>    - Apify, con la cuenta de Biguá: `prospector`.
 > 5. **El grupo «SDR · bots»** con todos los bots: por ahí se despiertan cuando se pasan trabajo.
 > 6. Mandale al `orquestador`: «Hacé el alta: pedí tus reglas con reglas_manual (bot
 >    orquestador, tarea alta) y seguilas». Él crea sus routines, les pide las suyas a los otros

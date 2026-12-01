@@ -21,7 +21,7 @@ before(async () => {
 
 const FICHA = {
   cliente: { id: ID, nombre: 'Alta MCP SA' },
-  sdr: { modo: 'operado', aprueba: 'cliente_y_bigua', bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'seguimiento'], calibracion_mails: 10 },
+  sdr: { modo: 'operado', aprueba: 'cliente_y_bigua', bots_activos: ['orquestador', 'prospector', 'enrichment', 'copywriter', 'followup'], calibracion_mails: 10 },
   empresa: { nombre_comercial: 'Alta MCP', descripcion: 'Hacemos testing de software para bancos.' },
   usuarios: [{ email: 'ana@altamcp.test', nombre: 'Ana Pérez' }],
   no_contactar: [{ valor: 'competidor.test', motivo: 'competencia' }, { valor: 'Banco Amigo SA' }],

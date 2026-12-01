@@ -98,11 +98,11 @@ test('campañas MCP: cuentas y personas van a su campaña; sin campaña, a la de
   // Las aprobaciones y los pedidos quedan en la campaña de la persona (o la que se pasa).
   const ap = await ok('registro_pedir_aprobacion', { tipo: 'otro', prospecto_id: ids.ana, contenido: { contexto: 'x' }, ...META });
   assert.equal(ap.aprobacion.campana_id, k.webinar.id);
-  const ped = await ok('registro_pedir', { para_bot: 'seguimiento', que: 'mirá a Ana', prospecto_id: ids.ana, ...META });
+  const ped = await ok('registro_pedir', { para_bot: 'followup', que: 'mirá a Ana', prospecto_id: ids.ana, ...META });
   assert.equal(ped.pedido.campana_id, k.webinar.id);
   const ped2 = await ok('registro_pedir', { para_bot: 'prospector', que: '3 cuentas', campana: 'otra', bot: 'orquestador' });
   assert.equal(ped2.pedido.campana_id, k.otra.id);
-  const mal = await call('registro_pedir', { para_bot: 'seguimiento', que: 'mirá a Ana', prospecto_id: ids.ana, campana: 'otra', ...META });
+  const mal = await call('registro_pedir', { para_bot: 'followup', que: 'mirá a Ana', prospecto_id: ids.ana, campana: 'otra', ...META });
   assert.equal(mal.status, 409);
   assert.equal(mal.error.code, 'en_otra_campana');
 });

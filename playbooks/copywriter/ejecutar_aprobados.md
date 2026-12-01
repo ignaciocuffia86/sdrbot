@@ -2,7 +2,7 @@
 
 > Exactamente lo que aprobó el operador, una sola vez.
 
-1. `registro_pendientes(redactor)`: mirá `aprobaciones_para_ejecutar`.
+1. `registro_pendientes(copywriter)`: mirá `aprobaciones_para_ejecutar`.
 2. Para cada una de tipo `calibracion_mail`:
    - **la señal sigue viva:** si pasaron más de 7 días desde la fecha del aviso de la cuenta,
      y la señal es un aviso de ASCI (el `fuente.bot` de la cuenta es `buscador_avisos`), confirmá que siga publicado: `avisos_recientes` con la misma señal y `dias: 60` tiene que

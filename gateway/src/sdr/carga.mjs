@@ -688,7 +688,7 @@ export async function aplicarCampana(c, clientId, campana, plan, { loteId, motiv
                                origen, uso, lote_id, datos_origen, prioridad, etapa, etapa_at, fuente)
        select $1, x.nombre, x.dominio, x.pais, x.vertical, x.tamano, x.tesis, x.estado, x.estado_motivo, $2, 'archivo', x.uso, $3,
               coalesce(x.datos_origen, '{}'::jsonb), x.prioridad,
-              -- Una cuenta para prospectar entra como candidata para el bot de contactos (docs/34 §3).
+              -- Una cuenta para prospectar entra como candidata para el enrichment (docs/36).
               case when x.uso = 'prospectar' and x.estado = 'en_investigacion' then 'candidata' end,
               case when x.uso = 'prospectar' and x.estado = 'en_investigacion' then now() end,
               case when x.uso = 'prospectar' then jsonb_build_object('bot', 'lista_cliente') end
@@ -704,12 +704,6 @@ export async function aplicarCampana(c, clientId, campana, plan, { loteId, motiv
     return rows;
   });
   for (const r of creadas) idDe.set(r.prioridad, r.id);
-  const candidatas = creadas.filter((r) => r.etapa === 'candidata').map((r) => r.id);
-  if (candidatas.length) {
-    await c.query(
-      `insert into sdr.etapa_paso (client_id, cuenta_id, campana_id, de, a, bot, productor)
-       select $1, id, $2, null, 'candidata', 'panel', 'lista_cliente' from unnest($3::uuid[]) as id`, [clientId, campana.id, candidatas]);
-  }
   for (const f of plan.sumarNota) {
     await c.query(`update sdr.cuenta set tesis = coalesce(tesis, $3), actualizado_at = now() where client_id = $1 and id = $2`,
       [clientId, f.cuenta_id, f.nota]);

@@ -77,9 +77,10 @@ export async function proximaHora(c, account, { ahora = new Date(), azar = Math.
       [account.id, dia(local)]);
     if (e.enviados + x.programados >= tope) continue;
     const espacio = (fin.getTime() - inicio.getTime()) / tope;
-    let t = Math.max(inicio.getTime(), ahora.getTime() + ANTICIPO_MS, x.ultimo ? new Date(x.ultimo).getTime() + espacio : 0);
-    t += Math.floor(azar() * espacio * VARIACION);
-    if (t < fin.getTime()) return new Date(t);
+    const base = Math.max(inicio.getTime(), ahora.getTime() + ANTICIPO_MS, x.ultimo ? new Date(x.ultimo).getTime() + espacio : 0);
+    if (base >= fin.getTime()) continue;
+    // La variación no saca el envío de la ventana: si el lugar cabe hoy, sale hoy (y en orden).
+    return new Date(base + Math.floor(azar() * Math.min(espacio * VARIACION, fin.getTime() - base - 1)));
   }
   throw new GatewayError('sin_lugar_para_programar',
     `El buzón ${account.email} no tiene lugar en su tope diario en los próximos ${DIAS_MAX} días.`, 409);
@@ -148,58 +149,77 @@ export async function cancelar(ctx, { id, idempotency_key: clave, motivo }) {
 
 // Manda lo que ya llegó a su hora. enviar(ctx, args): `enviar` con todos sus controles (lo pasa el
 // reloj, para no depender de ops.mjs desde acá). Devuelve una línea por envío.
-export async function procesar({ hasta = Date.now() + 30_000, limite = 40, enviar }) {
+export async function procesar({ hasta = Date.now() + 30_000, limite = 40, porCliente = 3, enviar }) {
   // Un envío que quedó «enviando» (una vuelta que se cortó) vuelve a la cola: la clave de
   // idempotencia de `enviar` evita que salga dos veces.
   await asOwner((c) => c.query(
     `update mailgw.envio_programado set estado = 'pendiente', actualizado_at = now()
       where estado = 'enviando' and actualizado_at < now() - interval '15 minutes'`));
+  // Parejo entre clientes: a lo sumo porCliente envíos de cada uno por vuelta, y cada cliente en su
+  // propia fila de espera, para que el servidor lento de uno no se coma el reloj de los demás.
   const { rows } = await asOwner((c) => c.query(
     `update mailgw.envio_programado set estado = 'enviando', intentos = intentos + 1, actualizado_at = now()
-      where id in (select id from mailgw.envio_programado where estado = 'pendiente' and enviar_at <= now()
-                    order by enviar_at limit $1 for update skip locked)
-      returning *`, [limite]));
+      where id in (
+        select id from (
+          select id, row_number() over (partition by client_id order by enviar_at) as n
+            from mailgw.envio_programado where estado = 'pendiente' and enviar_at <= now()
+        ) x where n <= $2 limit $1)
+        and estado = 'pendiente'
+      returning *`, [limite, porCliente]));
+  const porCli = Map.groupBy(rows.sort((a, b) => a.enviar_at - b.enviar_at), (r) => r.client_id);
   const out = [];
-  for (const r of rows) {
-    if (Date.now() > hasta) {
-      await asOwner((c) => c.query(`update mailgw.envio_programado set estado = 'pendiente', intentos = intentos - 1 where id = $1`, [r.id]));
-      out.push({ id: r.id, salteado: 'sin tiempo' });
-      continue;
-    }
-    const ctx = { clientId: r.client_id, scopes: ['send'], tokenId: null, programado: true };
-    try {
-      const res = await enviar(ctx, r.args);
+  await Promise.all([...porCli.values()].map(async (filas) => {
+    for (const r of filas) out.push(await procesarUno(r, { hasta, enviar }));
+  }));
+  return out;
+}
+
+// Un tope de tiempo que no depende del servidor de correo: si no contestó a tiempo, el envío queda
+// «enviando» y vuelve a la cola a los 15 minutos (la clave de idempotencia evita que salga dos veces).
+const SIN_TIEMPO = Symbol('sin tiempo');
+const conTope = (p, ms) => new Promise((resolve, reject) => {
+  const t = setTimeout(() => resolve(SIN_TIEMPO), Math.max(0, ms));
+  p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+});
+
+async function procesarUno(r, { hasta, enviar }) {
+  if (hasta - Date.now() < 250) { // sin tiempo para esperar a un servidor
+    await asOwner((c) => c.query(`update mailgw.envio_programado set estado = 'pendiente', intentos = intentos - 1 where id = $1`, [r.id]));
+    return { id: r.id, salteado: 'sin tiempo' };
+  }
+  const ctx = { clientId: r.client_id, scopes: ['send'], tokenId: null, programado: true };
+  try {
+    const res = await conTope(enviar(ctx, r.args), hasta - Date.now());
+    if (res === SIN_TIEMPO) return { id: r.id, salteado: 'el servidor de correo no contestó a tiempo' };
+    await asOwner((c) => c.query(
+      `update mailgw.envio_programado set estado = 'enviado', resultado = $2, error_code = null, error = null, actualizado_at = now()
+        where id = $1`, [r.id, JSON.stringify({ message_id: res.message_id ?? null, duplicate: Boolean(res.duplicate) })]));
+    return { id: r.id, enviado: true };
+  } catch (e) {
+    const code = e instanceof GatewayError ? e.code : 'internal';
+    const mensaje = e instanceof GatewayError ? e.message : 'Error interno del gateway.';
+    if (code === 'cap_reached') {
+      // El tope del día se llenó con envíos en el momento: pasa al próximo lugar libre.
+      const nueva = await asOwner(async (c) => {
+        const { rows: [a] } = await c.query(`select * from mailgw.account where id = $1`, [r.account_id]);
+        return proximaHora(c, a);
+      }).catch(() => null);
       await asOwner((c) => c.query(
-        `update mailgw.envio_programado set estado = 'enviado', resultado = $2, error_code = null, error = null, actualizado_at = now()
-          where id = $1`, [r.id, JSON.stringify({ message_id: res.message_id ?? null, duplicate: Boolean(res.duplicate) })]));
-      out.push({ id: r.id, enviado: true });
-    } catch (e) {
-      const code = e instanceof GatewayError ? e.code : 'internal';
-      const mensaje = e instanceof GatewayError ? e.message : 'Error interno del gateway.';
-      if (code === 'cap_reached') {
-        // El tope del día se llenó con envíos en el momento: pasa al próximo lugar libre.
-        const nueva = await asOwner(async (c) => {
-          const { rows: [a] } = await c.query(`select * from mailgw.account where id = $1`, [r.account_id]);
-          return proximaHora(c, a);
-        }).catch(() => null);
-        await asOwner((c) => c.query(
-          `update mailgw.envio_programado set estado = $2, enviar_at = coalesce($3, enviar_at), error_code = $4, error = $5, actualizado_at = now()
-            where id = $1`, [r.id, nueva ? 'pendiente' : 'error', nueva, code, mensaje]));
-        out.push({ id: r.id, reprogramado: Boolean(nueva) });
-      } else if (PASAJEROS.has(code) && r.intentos < REINTENTOS) {
-        await asOwner((c) => c.query(
-          `update mailgw.envio_programado set estado = 'pendiente', enviar_at = now() + make_interval(mins => 10 * $2),
-                  error_code = $3, error = $4, actualizado_at = now() where id = $1`, [r.id, r.intentos, code, mensaje]));
-        out.push({ id: r.id, reintento: r.intentos });
-      } else {
-        // Lo que ya no tiene que salir (respondió, baja, campaña en pausa, aprobación que no coincide)
-        // se cancela con el motivo; el bot lo ve en envios_programados.
-        await asOwner((c) => c.query(
-          `update mailgw.envio_programado set estado = $2, error_code = $3, error = $4, actualizado_at = now() where id = $1`,
-          [r.id, PASAJEROS.has(code) ? 'error' : 'cancelado', code, mensaje]));
-        out.push({ id: r.id, cancelado: code });
-      }
+        `update mailgw.envio_programado set estado = $2, enviar_at = coalesce($3, enviar_at), error_code = $4, error = $5, actualizado_at = now()
+          where id = $1`, [r.id, nueva ? 'pendiente' : 'error', nueva, code, mensaje]));
+      return { id: r.id, reprogramado: Boolean(nueva) };
+    } else if (PASAJEROS.has(code) && r.intentos < REINTENTOS) {
+      await asOwner((c) => c.query(
+        `update mailgw.envio_programado set estado = 'pendiente', enviar_at = now() + make_interval(mins => 10 * $2),
+                error_code = $3, error = $4, actualizado_at = now() where id = $1`, [r.id, r.intentos, code, mensaje]));
+      return { id: r.id, reintento: r.intentos };
+    } else {
+      // Lo que ya no tiene que salir (respondió, baja, campaña en pausa, aprobación que no coincide)
+      // se cancela con el motivo; el bot lo ve en envios_programados.
+      await asOwner((c) => c.query(
+        `update mailgw.envio_programado set estado = $2, error_code = $3, error = $4, actualizado_at = now() where id = $1`,
+        [r.id, PASAJEROS.has(code) ? 'error' : 'cancelado', code, mensaje]));
+      return { id: r.id, cancelado: code };
     }
   }
-  return out;
 }

@@ -11,12 +11,11 @@ import { createUser } from '../src/admin/auth.mjs';
 import * as carga from '../src/sdr/carga.mjs';
 import * as sdr from '../src/sdr/store.mjs';
 import * as correo from '../src/sdr/correo.mjs';
-import * as trabajo from '../src/sdr/trabajo.mjs';
 
 let server, base;
 const A = 'carga-a';
 const B = 'carga-b';
-const meta = { bot: 'contactos_asci', tarea: 'diaria' };
+const meta = { bot: 'enrichment', tarea: 'diaria' };
 
 function browser() {
   let cookie = null;
@@ -522,24 +521,24 @@ test('lista: se carga con sus contactos, no se activa vacía y entra como candid
   assert.deepEqual(etapas.map((x) => [x.nombre, x.etapa]), [['Exportadora Uno', 'candidata'], ['Exportadora Dos', 'candidata'],
     ['Prohibida SA', null], ['Exportadora Tres', 'candidata'], ['Cliente Modelo', null]]);
   assert.deepEqual(etapas[0].fuente, { bot: 'lista_cliente' });
-  assert.equal((await q(`select count(*)::int as n from sdr.etapa_paso where client_id = $1 and productor = 'lista_cliente'`, [A])).rows[0].n, 3);
 
-  // El bot de contactos las toma en el orden del archivo, con sus personas y la nota como dato del cliente.
+  // Enrichment las lee en el orden del archivo, con sus personas y la nota como dato del cliente.
   await q(`update sdr.campana set estado = 'activa' where id = $1`, [k.id]);
-  let r = await trabajo.tomar(A, { etapa: 'candidata', campana: k.clave, cantidad: 5 }, meta);
-  assert.deepEqual(r.items.map((x) => x.cuenta.nombre), ['Exportadora Uno', 'Exportadora Dos'], 'el cupo del día es 2');
-  assert.deepEqual(r.items[0].personas.map((p) => p.nombre), ['Ana Pérez', 'Beto Soto']);
-  assert.equal(r.items[0].cuenta.datos_del_cliente.nota, 'Exporta cerezas a China');
-  assert.equal(r.items[0].cuenta.tesis, undefined);
-  assert.equal(r.items[1].personas.length, 0, 'sin contacto: el bot de contactos busca a quien decide');
+  let r = await sdr.cuentasEnEtapa(A, { etapa: 'candidata', campana: k.clave, limite: 2 });
+  assert.equal(r.total, 3);
+  assert.deepEqual(r.cuentas.map((x) => x.nombre), ['Exportadora Uno', 'Exportadora Dos']);
+  assert.deepEqual(r.cuentas[0].personas.map((p) => p.nombre), ['Ana Pérez', 'Beto Soto']);
+  assert.equal(r.cuentas[0].datos_del_cliente.nota, 'Exporta cerezas a China');
+  assert.equal(r.cuentas[0].tesis, undefined);
+  assert.equal(r.cuentas[1].personas.length, 0, 'sin contacto: enrichment busca a quien decide');
 
-  // Una pasa con contactos y la otra se descarta: no vuelven a salir.
-  await trabajo.dejar(A, [{ id: r.items[0].cuenta.id, etapa: 'con_contactos' },
-    { id: r.items[1].cuenta.id, etapa: 'descartada', motivo: 'sin contacto en ASCI ni Apollo' }], meta);
+  // Una pasa con contactos y la otra se descarta: dejan de ser candidatas.
+  await sdr.guardarCuenta(A, { id: r.cuentas[0].id, etapa: 'con_contactos' }, meta);
+  await sdr.guardarCuenta(A, { id: r.cuentas[1].id, etapa: 'descartada', estado: 'descartada', motivo: 'sin contacto en ASCI ni Apollo' }, meta);
   lista = ok(await u.a.call('GET', `${path}/lista`)).lista;
   assert.deepEqual(lista, { cargadas: 4, sin_trabajar: 1, en_curso: 1, cerradas: 2, semillas: 1 });
-  r = await trabajo.tomar(A, { etapa: 'candidata', campana: k.clave }, meta);
-  assert.deepEqual(r.items.map((x) => x.cuenta.nombre), ['Exportadora Tres']);
+  r = await sdr.cuentasEnEtapa(A, { etapa: 'candidata', campana: k.clave });
+  assert.deepEqual(r.cuentas.map((x) => x.nombre), ['Exportadora Tres']);
 
   // Otra campaña no es una lista; y a una campaña que no es lista no se le cargan cuentas para prospectar.
   const principal = ok(await u.a.call('GET', `/clients/${A}/sdr/campanas`)).campanas.find((x) => x.clave === 'principal');
@@ -549,7 +548,7 @@ test('lista: se carga con sus contactos, no se activa vacía y entra como candid
   assert.equal(enPrincipal.totales.semillas, 1);
 
   // Los bots ven en la sección de la campaña que es una lista y de dónde salen sus cuentas.
-  const cfg = { ajustes: { nombre_comercial: 'A SA' }, calibracion_mails: 20, bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor'] };
+  const cfg = { ajustes: { nombre_comercial: 'A SA' }, calibracion_mails: 20, bots_activos: ['orquestador', 'prospector', 'enrichment', 'copywriter'] };
   const secciones = sdr.seccionesCliente(A, 'Carga A', cfg, { buzones: [], noContactar: { dominios: 0, emails: 0, empresas: 0 },
     campanas: [{ ...k, estado: 'activa', buzones: [], usadas: 0 }] });
   const seccion = secciones.find((x) => x.seccion === `campana-${k.clave}`);

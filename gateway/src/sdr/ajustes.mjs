@@ -11,7 +11,6 @@
 // la «principal» juntas): sólo para armar esa sección de las reglas, ya no se editan así (migración 022).
 
 import { GatewayError } from '../errors.mjs';
-import { faltanEnLaCadena } from './bots.mjs';
 
 const invalido = (msg) => new GatewayError('invalid_request', msg, 400);
 const prohibido = (msg) => new GatewayError('forbidden', msg, 403);
@@ -482,55 +481,24 @@ export function controlarTope(actual, cambios, { tope = null, otrasActivas = 0 }
 const dos = (n) => String(n).padStart(2, '0');
 const fecha = (v) => (v instanceof Date ? `${v.getFullYear()}-${dos(v.getMonth() + 1)}-${dos(v.getDate())}` : String(v));
 
-// Lo que le falta a una campaña para activarla (docs/21 §3.2: «una campaña no se puede activar con
-// puntos pendientes»). campana: la fila con sus ajustes y buzones (lista de ids); empresa: los
-// ajustes de Empresa; bots: los bots activos del cliente (sin el dato, no se controla la cadena).
+// Lo que le falta a una campaña para activarla: sólo lo que el gateway necesita para mandar (docs/36).
+// Qué se ofrece, a quién, quién firma y de dónde salen las cuentas está en las reglas del cliente.
+// campana: la fila con sus ajustes y buzones (lista de ids); empresa: los ajustes de Empresa.
 // Devuelve [{ bloque, clave, mensaje }], vacío si se puede activar.
-export function faltantesParaActivar(campana, empresa = {}, bots) {
+export function faltantesParaActivar(campana, empresa = {}) {
   const a = campana.ajustes ?? {};
   const tipo = TIPOS[campana.tipo] ?? TIPOS.prospeccion;
   const faltan = [];
   const falta = (bloque, clave, mensaje) => faltan.push({ bloque, clave, mensaje });
-  if (!a.propuesta) falta('propuesta', 'propuesta', 'Falta la propuesta de la campaña.');
-  if (!tipo.sinSenal) {
-    if (!a.icp) falta('audiencia', 'icp', 'Falta a quién le venden.');
-    if (!a.roles_objetivo?.length) falta('audiencia', 'roles_objetivo', 'Faltan los cargos a los que se escribe.');
-  }
-  // Una lista: los cargos, para buscar a quien decide cuando la fila no trae contacto, y al menos
-  // una cuenta cargada (campana.cuentas_de_lista la cuenta quien llama; sin el dato, no se exige).
-  if (tipo.lista) {
-    if (!a.roles_objetivo?.length) falta('audiencia', 'roles_objetivo', 'Faltan los cargos a los que se escribe cuando la fila no trae contacto.');
-    if (campana.cuentas_de_lista === 0) falta('lista', 'lista', 'Falta cargar la lista de cuentas (Subir Excel o CSV, abajo).');
-  }
-  // Sin buzones, la campaña puede ir sólo por LinkedIn si eligió su perfil (docs/32 §6.4: LinkedIn
-  // sale antes, mientras se calientan las casillas).
+  // Una lista: al menos una cuenta cargada (campana.cuentas_de_lista la cuenta quien llama; sin el dato, no se exige).
+  if (tipo.lista && campana.cuentas_de_lista === 0) falta('lista', 'lista', 'Falta cargar la lista de cuentas (Subir Excel o CSV, abajo).');
+  // Sin buzones, la campaña puede ir sólo por LinkedIn si eligió su perfil.
   if (!(campana.buzones ?? []).length && !campana.dripify_perfil) {
     falta('ritmo', 'buzones', 'Falta elegir al menos un buzón, o el perfil de LinkedIn si la campaña va sólo por LinkedIn.');
   }
-  if (!campana.cuentas_por_dia) falta('ritmo', 'cuentas_por_dia', 'Faltan las cuentas nuevas por día.');
-  if (tipo.fechas && (!campana.inicio || !campana.fin)) falta('objetivo', 'fin', 'Una campaña de evento necesita inicio y fin.');
-  if (tipo.links && !a.links_permitidos?.length) falta('mensajes', 'links_permitidos', 'Falta el link de inscripción.');
-  // Otra fuente que no sea ASCI necesita su detalle: sin él, el bot no sabe qué buscar.
-  if (!tipo.sinSenal && a.origen_cuentas && a.origen_cuentas !== 'avisos_asci' && !a.origen_detalle) {
-    falta('fuentes', 'origen_detalle', 'Falta cómo se arman las cuentas en su fuente (HubSpot o Apify).');
-  }
-  // Cada etapa de la cadena la hace un bot (docs/34): su productor, el de contactos y el redactor.
-  if (bots) {
-    const faltanBots = faltanEnLaCadena(bots, campana, tipo);
-    if (faltanBots.length) {
-      falta('fuentes', 'bots_activos', `Faltan bots en el combo del cliente (Administración → Operación): ${faltanBots.map((b) => `${b.bot}, que ${b.motivo}`).join('; ')}.`);
-    }
-  }
-  // Un interesado se deriva en copia a quien lo toma (docs/26): sin su nombre y su mail, la respuesta
-  // a un positivo no puede salir. Es de cada campaña (el AM de la vertical, del territorio…).
-  if (!a.responsable_positivos) falta('respuestas', 'responsable_positivos', 'Falta quién toma a los interesados.');
-  if (!a.responsable_email) falta('respuestas', 'responsable_email', 'Falta el mail de quien toma a los interesados.');
-  // Sin idioma, los bots escriben en español neutro: una campaña en inglés saldría mal sin que nadie lo note.
-  if (!a.idioma) falta('mensajes', 'idioma', 'Falta en qué idioma se escribe.');
   if (a.can_spam && !empresa.direccion_postal) {
     falta('empresa', 'direccion_postal', 'Falta la dirección postal en Empresa: los mails a EE.UU. (CAN-SPAM) la llevan al pie.');
   }
-  if (!empresa.nombre_comercial) falta('empresa', 'nombre_comercial', 'Falta el nombre comercial en Empresa.');
   return faltan;
 }
 

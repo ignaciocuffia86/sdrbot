@@ -44,7 +44,7 @@ before(async () => {
     smtp_host: HOST, smtp_port: PORTS.smtps, smtp_security: 'tls',
     timezone: 'America/Argentina/Buenos_Aires', daily_send_cap: 40, append_sent: false,
   });
-  await sdr.setConfig(C, { bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor'], calibracion_mails: 3 });
+  await sdr.setConfig(C, { bots_activos: ['orquestador', 'prospector', 'enrichment', 'copywriter'], calibracion_mails: 3 });
   const { token: t, hash } = newToken();
   await store.createToken(C, 'bots', hash, ['read', 'send', 'sdr'], null);
   tok = t;

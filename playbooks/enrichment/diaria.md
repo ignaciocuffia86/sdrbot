@@ -1,21 +1,20 @@
 ## Tomar las candidatas
 
-> Las cuentas que esperan contactos, reservadas para esta corrida.
+> Las cuentas que esperan contactos.
 
-1. `trabajo_tomar(etapa: "candidata", cantidad: 10)`. Cada ítem trae la cuenta (señal, tesis, de
-   dónde salió) y las personas que ya tiene. Si no trae nada, el `aviso` dice por qué (cupo del día
-   usado, cola vacía): cerrá.
-2. Para cada cuenta, leé la sección de su campaña (`campana-<clave>`) si no la leíste en esta
-   corrida: los cargos, «De dónde salen los contactos» y si acepta los mails del archivo.
+1. `registro_cuentas(etapa: "candidata", limite: 10)`. Cada cuenta trae su señal, su tesis, de
+   dónde salió y las personas que ya tiene. Si no hay, cerrá.
+2. Para cada cuenta, lo de su campaña en «Las campañas» (los cargos, de dónde salen los contactos,
+   si acepta los mails del archivo).
 3. Tope de créditos de la corrida: **3 publicantes revelados** sin mail en caché (cada uno cuesta un
    crédito) y una persona revelada por cuenta para quien decide.
 
 ## Lo que te pidieron
 
-> Pedidos de `seguimiento`: el reemplazo de quien se fue, otro mail para un rebote.
+> Pedidos de `followup`: el reemplazo de quien se fue, otro mail para un rebote.
 
-`registro_pendientes(contactos_asci)`, antes que las candidatas. Para un reemplazo, buscá a quien
-decide en esa cuenta como en «Buscar y revelar» y pedile al `redactor` que le escriba
+`registro_pendientes(enrichment)`, antes que las candidatas. Para un reemplazo, buscá a quien
+decide en esa cuenta como en «Buscar y revelar» y pedile al `copywriter` que le escriba
 (`registro_pedir`, con el `prospecto_id`). Para otro mail de la misma persona, `revelar_contacto`;
 si no hay otro, dejala sólo con LinkedIn. Cerralos con `registro_resolver_pedido`.
 
@@ -60,12 +59,15 @@ alguien fuera de lo de siempre, no lo hagas y avisale al orquestador.
 
 > Con contactos, o descartada con su motivo.
 
-`trabajo_dejar` con todas las cuentas de la corrida juntas:
+`registro_guardar_cuenta` con el `id` de cada cuenta:
 
-- `con_contactos`: si quedó al menos una persona con mail o LinkedIn;
-- `descartada`, con `motivo` en una línea: sin nadie útil («sin contacto en ASCI»), consultora,
-  ya en contacto por otra campaña, fuera del ICP al mirarla de cerca;
-- `liberar`: la que no llegaste a terminar.
+- `etapa: "con_contactos"` si quedó al menos una persona con mail o LinkedIn;
+- `etapa: "descartada"`, `estado: "descartada"` y `estado_motivo` en una línea: sin nadie útil
+  («sin contacto en ASCI»), consultora, ya en contacto por otra campaña, fuera del ICP al mirarla
+  de cerca;
+- la que no llegaste a terminar queda como está: la retomás en la próxima corrida.
+
+Al final, en el grupo: «@copywriter: N cuentas con contactos en <campaña>».
 
 ## Cerrar
 

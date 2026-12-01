@@ -129,3 +129,25 @@ test('el reloj manda lo que llegó a su hora, cancela lo que ya no tiene que sal
   const { rows } = await q(`select detail from mailgw.audit_log where client_id = $1 and op = 'send' and ok order by id desc limit 1`, [C]);
   assert.equal(rows[0].detail.programado, true);
 });
+
+test('el reloj reparte entre clientes: el servidor lento de uno no frena a los demás ni pasa del tope', async () => {
+  await q(`insert into mailgw.envio_programado (client_id, account_id, idempotency_key, args, enviar_at)
+           select $1, id, 'lento-' || g, '{}'::jsonb, now() - interval '1 minute' from mailgw.account, generate_series(1, 5) g where client_id = $1`, [C]);
+  await q(`insert into mailgw.envio_programado (client_id, account_id, idempotency_key, args, enviar_at)
+           select $1, (select id from mailgw.account where client_id = $2), 'rapido-1', '{}'::jsonb, now() - interval '1 minute'`, [OTRO, C]);
+  const inicio = Date.now();
+  const r = await envios.procesar({
+    hasta: Date.now() + 1500, porCliente: 3,
+    enviar: async (ctx) => {
+      if (ctx.clientId === C) return new Promise(() => {}); // nunca contesta
+      return { message_id: '<rapido@test>' };
+    },
+  });
+  assert.ok(Date.now() - inicio < 4000, 'no espera al servidor lento');
+  // De C, a lo sumo 3 en esta vuelta; el primero queda esperando y los otros, sin tiempo.
+  const deC = await q(`select estado from mailgw.envio_programado where client_id = $1 and idempotency_key like 'lento-%'`, [C]);
+  assert.equal(deC.rows.filter((x) => x.estado !== 'pendiente').length, 1);
+  assert.ok(r.some((x) => x.salteado === 'el servidor de correo no contestó a tiempo'));
+  const otro = await q(`select estado from mailgw.envio_programado where client_id = $1 and idempotency_key = 'rapido-1'`, [OTRO]);
+  assert.equal(otro.rows[0].estado, 'enviado');
+});

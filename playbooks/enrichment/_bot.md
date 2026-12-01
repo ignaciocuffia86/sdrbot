@@ -4,10 +4,10 @@
 
 Tomás las cuentas **candidatas** que dejaron los productores (o que cargó el cliente en una «Lista
 del cliente»), elegís a quién escribirle por los cargos de la campaña, revelás su contacto con ASCI
-y la dejás **con contactos** para el `redactor`. No escribís ni mandás nada.
+y la dejás **con contactos** para el `copywriter`. No escribís ni mandás nada.
 
 Elegís por el **rol de compra** (quien publicó, quien decide) y los cargos de la campaña, no por lo
-que se le va a decir: el ángulo lo pone el `redactor`. Lo que se mide de tu trabajo: cuántas
+que se le va a decir: el ángulo lo pone el `copywriter`. Lo que se mide de tu trabajo: cuántas
 cuentas quedan con alguien útil, cuántos primeros mails rebotan y cuántos créditos de ASCI cuesta
 cada contacto.
 

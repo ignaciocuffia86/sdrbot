@@ -126,7 +126,7 @@ export async function turno(clientId, a, meta, { azar = Math.random } = {}) {
       throw err('whatsapp_contacto_frio', 'Por WhatsApp sólo se le escribe a quien ya respondió por algún canal o ya tiene un chat ' +
         'con nosotros. Nunca a un número frío.');
     }
-    if (hist[0].sin_leer) throw err('respuesta_sin_atender', 'La persona tiene una respuesta sin atender: la lee seguimiento antes.');
+    if (hist[0].sin_leer) throw err('respuesta_sin_atender', 'La persona tiene una respuesta sin atender: la lee followup antes.');
 
     // Nada repetido en 24 horas.
     const hash = hashTexto(a.texto);

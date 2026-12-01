@@ -184,7 +184,7 @@ async function procesar(c, clientId, account, uidvalidity, m) {
     if (tipo === 'respuesta') {
       // El próximo paso con esta persona lo decide `seguimiento`, no la secuencia de mails.
       await c.query(
-        `update sdr.prospecto set proximo_paso = 'seguimiento: leer la respuesta', proximo_canal = null, proximo_fecha = null,
+        `update sdr.prospecto set proximo_paso = 'followup: leer la respuesta', proximo_canal = null, proximo_fecha = null,
                 actualizado_at = now() where client_id = $1 and id = $2`, [clientId, prospecto.id]);
     }
   } else if (cuentaId && tipo !== 'rebote_temporal') {
@@ -338,7 +338,7 @@ const CERRADOS = { respondio: 'ya respondió', positivo: 'es un positivo', deriv
   negativo: 'dijo que no', baja: 'pidió la baja', en_crm: 'ya está en el CRM', descartado: 'está descartado' };
 
 // Antes de que salga un mail: nadie de la supresión; y un mail nuevo (no una respuesta en el
-// hilo) no va a quien ya respondió o tiene una respuesta sin leer: eso lo decide `seguimiento`.
+// hilo) no va a quien ya respondió o tiene una respuesta sin leer: eso lo decide `followup`.
 // campanaId: la campaña con la que controlarEnvio decidió la calibración y la aprobación. Acá se
 // verifica contra los destinatarios canónicos del mail armado (los que van al SMTP), no contra lo
 // que vino en los argumentos: una dirección escrita de otra forma (un grupo, un nombre con coma)
@@ -372,12 +372,12 @@ export async function controlarDestinatarios(clientId, recipients, kind, prospec
       }
       if (p.sin_leer) {
         throw new GatewayError('respuesta_sin_atender',
-          `${p.email ?? 'Esta persona'} tiene una respuesta sin atender: la lee seguimiento (correo_revisar) antes de escribirle otra cosa.`, 409);
+          `${p.email ?? 'Esta persona'} tiene una respuesta sin atender: la lee followup (correo_revisar) antes de escribirle otra cosa.`, 409);
       }
       if (CERRADOS[p.estado]) {
         throw new GatewayError('prospecto_respondio',
           `${p.email ?? 'Esta persona'} ${CERRADOS[p.estado]} (estado ${p.estado}): no va otro mail de la secuencia. ` +
-          'Lo que sigue lo decide seguimiento, y se contesta con responder en el hilo.', 409);
+          'Lo que sigue lo decide followup, y se contesta con responder en el hilo.', 409);
       }
     }
   });
@@ -460,7 +460,7 @@ export async function configurarDespertador(clientId, bot, d) {
 export const aadDespertador = (clientId, bot) => `despertador:${clientId}:${bot}`;
 
 // Lo que el panel muestra de un despertador: nunca la clave.
-export async function verDespertador(c, clientId, bot = 'seguimiento') {
+export async function verDespertador(c, clientId, bot = 'followup') {
   const { rows } = await c.query(
     `select bot, url, activo, hora_desde, hora_hasta, dias, espera_min, ultimo_aviso_at, ultimo_estado, ultimo_error, fallas, actualizado_at
        from sdr.despertador where client_id = $1 and bot = $2`, [clientId, bot]);
@@ -488,7 +488,7 @@ function enHorario(d, tz, ahora = new Date()) {
 // pendientes al orquestador. Cada parte es una tabla con su marca de aviso.
 // $1 cliente, $2 tope de avisos por ítem, $3 minutos antes de volver a avisar lo mismo.
 const FUENTES = {
-  seguimiento: {
+  followup: {
     partes: [
       {
         nombre: 'correos', tabla: 'correo', columna: 'avisado_at',
@@ -542,7 +542,7 @@ export const BOTS_CON_AVISO = Object.keys(FUENTES);
 // sigue redirecciones.
 const postDespertador = (url, init) => postWebhook(url, { headers: init.headers, body: init.body, signal: init.signal, timeoutMs: 10_000 });
 
-export async function despertar(clientId, bot = 'seguimiento', { fetchImpl = postDespertador, ahora = new Date() } = {}) {
+export async function despertar(clientId, bot = 'followup', { fetchImpl = postDespertador, ahora = new Date() } = {}) {
   const { rows } = await asOwner((c) => c.query(
     `select d.*, coalesce(k.zona_horaria, 'America/Argentina/Buenos_Aires') as zona_horaria
        from sdr.despertador d left join sdr.cliente_config k on k.client_id = d.client_id
@@ -566,7 +566,12 @@ export async function despertar(clientId, bot = 'seguimiento', { fetchImpl = pos
   let estado = null;
   let error = null;
   try {
-    const clave = decryptSecret(d.clave_enc, aadDespertador(clientId, bot));
+    // La migración 028 renombró seguimiento a followup: una clave guardada antes se cifró con el nombre viejo.
+    let clave;
+    try { clave = decryptSecret(d.clave_enc, aadDespertador(clientId, bot)); } catch (e) {
+      if (bot !== 'followup') throw e;
+      clave = decryptSecret(d.clave_enc, aadDespertador(clientId, 'seguimiento'));
+    }
     const res = await fetchImpl(d.url, {
       method: 'POST',
       headers: { authorization: `Bearer ${clave}`, 'content-type': 'application/json' },
@@ -628,7 +633,7 @@ export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } 
   }
   const { rows } = await asOwner((c) => c.query(
     `select a.client_id, a.email from mailgw.account a
-       join sdr.cliente_config k on k.client_id = a.client_id and 'seguimiento' = any(k.bots_activos)
+       join sdr.cliente_config k on k.client_id = a.client_id and 'followup' = any(k.bots_activos)
        left join sdr.buzon_cursor b on b.account_id = a.id
       where a.status = 'active'
       order by b.revisado_at nulls first`));

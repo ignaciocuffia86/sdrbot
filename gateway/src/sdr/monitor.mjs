@@ -67,7 +67,7 @@ export function canales({ cfg, calibracion, buzones, dripify, wa }) {
   const activos = buzones.filter((b) => b.status === 'active').length;
   const out = [
     { clave: 'prospeccion', titulo: 'Prospección', ruta: 'fuentes → registro',
-      modo: bots.includes('contactos_asci') && bots.includes('redactor') ? 'autonomo' : 'apagado',
+      modo: bots.includes('enrichment') && bots.includes('copywriter') ? 'autonomo' : 'apagado',
       detalle: cfg?.ajustes?.cuentas_por_dia ? `${cfg.ajustes.cuentas_por_dia} cuentas nuevas por día` : 'cuentas nuevas con aviso reciente' },
     { clave: 'correo', titulo: 'Correo', ruta: 'buzones → prospectos', modo: activos ? modoEnvio : 'apagado',
       detalle: activos ? `${activos} ${activos === 1 ? 'buzón' : 'buzones'} · ${calTexto}` : 'sin buzones activos' },
@@ -79,8 +79,8 @@ export function canales({ cfg, calibracion, buzones, dripify, wa }) {
       pausado: Boolean(wa?.pausado),
       detalle: !wa?.activo ? 'no activado' : wa.pausado ? `en pausa: ${wa.pausa_motivo ?? 'bloqueo'}`
         : `${wa.hoy.enviados} de ${wa.hoy.tope_dia} hoy · ${wa.aprobar_primero ? 'primer mensaje con OK' : 'sin OK previo'}` },
-    { clave: 'respuestas', titulo: 'Respuesta a interesados', ruta: 'seguimiento → canal del prospecto',
-      modo: bots.includes('seguimiento') ? 'supervisado' : 'apagado', detalle: 'siempre con el OK del operador' },
+    { clave: 'respuestas', titulo: 'Respuesta a interesados', ruta: 'followup → canal del prospecto',
+      modo: bots.includes('followup') ? 'supervisado' : 'apagado', detalle: 'siempre con el OK del operador' },
   ];
   return out;
 }
