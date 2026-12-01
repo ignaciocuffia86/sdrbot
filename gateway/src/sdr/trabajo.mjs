@@ -254,9 +254,12 @@ async function controlarPaso(c, clientId, k, a) {
       `select count(*)::int as n from sdr.prospecto p where p.client_id = $1 and p.cuenta_id = $2
           and (p.estado not in ('investigado', 'descartado')
                or exists (select 1 from sdr.aprobacion a where a.client_id = p.client_id and a.prospecto_id = p.id
-                            and a.estado in ('pendiente', 'aprobada', 'usada')))`, [clientId, k.id]);
+                            and a.estado in ('pendiente', 'aprobada', 'usada'))
+               -- Un mail programado (migración 029) que todavía no salió también cuenta.
+               or exists (select 1 from mailgw.envio_programado e where e.client_id = p.client_id
+                            and e.args->>'prospecto_id' = p.id::text and e.estado in ('pendiente', 'enviando', 'enviado')))`, [clientId, k.id]);
     if (!rows[0].n) {
-      throw err('sin_primer_contacto', `A nadie de ${k.nombre} se le escribió todavía (ni hay una aprobación pedida): mandá el primer contacto o pedí la aprobación antes de dejarla en contacto.`, 422);
+      throw err('sin_primer_contacto', `A nadie de ${k.nombre} se le escribió todavía (ni hay un mail programado o una aprobación pedida): programá el primer contacto o pedí la aprobación antes de dejarla en contacto.`, 422);
     }
   }
 }

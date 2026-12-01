@@ -10,7 +10,7 @@
      prospecto con `proximo_paso: "aviso cerrado: buscar otra señal"` y contalo en el cierre;
    - el contenido a mandar es `decision_contenido` (la versión que aprobó el operador, quizás
      corregida). Mandá **eso**, sin cambiar una coma;
-   - `enviar` con `mailbox` = `buzon`, `to` = `destinatario`, `subject` = `asunto`,
+   - `programar_envio` con `mailbox` = `buzon`, `to` = `destinatario`, `subject` = `asunto`,
      `text` = `texto`, `aprobacion_id`, `prospecto_id`, `bot`, `tarea`, `corrida` e
      `idempotency_key` = `<id del prospecto>:mail-1` (o el paso que corresponda);
    - si el gateway responde `aprobacion_no_coincide`, revisá qué cambió y volvé a mandar lo

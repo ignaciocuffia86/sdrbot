@@ -21,6 +21,7 @@ import { insertarEvento, aplicarEvento, versionActual, SQL_BIGUA_DECIDE, esDelRe
 import * as dripify from './dripify.mjs';
 import * as crm from './crm.mjs';
 import * as noContactar from './no_contactar.mjs';
+import * as envios from '../envios.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -616,6 +617,15 @@ export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } 
   } catch (e) {
     cargasCrm = [{ error: e.message }];
   }
+  // Los envíos programados que llegaron a su hora (migración 029), antes de leer los buzones.
+  let programados;
+  try {
+    const { opByName, runOp } = await import('../ops.mjs');
+    const send = opByName('send');
+    programados = await envios.procesar({ hasta: Math.min(hasta, Date.now() + 15_000), enviar: (ctx, args) => runOp(ctx, send, args) });
+  } catch (e) {
+    programados = [{ error: e.message }];
+  }
   const { rows } = await asOwner((c) => c.query(
     `select a.client_id, a.email from mailgw.account a
        join sdr.cliente_config k on k.client_id = a.client_id and 'seguimiento' = any(k.bots_activos)
@@ -650,7 +660,7 @@ export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } 
       despertados.push({ cliente: clientId, bot, despertado: false, error: e.message });
     }
   }
-  const resultado = { ms: Date.now() - inicio, crm: cargasCrm, buzones, linkedin, despertados };
+  const resultado = { ms: Date.now() - inicio, crm: cargasCrm, envios: programados, buzones, linkedin, despertados };
   await asOwner((c) => c.query(`update sdr.reloj set ultimo_tick_at = now(), ultimo_resultado = $1 where id`, [JSON.stringify(resultado)]));
   return resultado;
 }

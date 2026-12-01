@@ -86,8 +86,10 @@ campaña con CAN-SPAM no tiene la dirección postal, el gateway rechaza el mail 
 
 **Si la calibración terminó:**
 
-1. `enviar` con `mailbox`, `to`, `subject`, `text`, `prospecto_id`, `bot`, `tarea`, `corrida` e
-   `idempotency_key` = `<id del prospecto>:mail-1`.
+1. `programar_envio` (no `enviar`) con `mailbox`, `to`, `subject`, `text`, `prospecto_id`, `bot`,
+   `tarea`, `corrida` e `idempotency_key` = `<id del prospecto>:mail-1`. El gateway le da una hora en
+   la ventana del buzón, repartida en el día, y lo manda a esa hora: los filtros de spam miran las
+   tandas que salen de golpe. Si la persona responde antes, el envío se cancela solo.
 2. Dejá el próximo paso: `proximo_paso: "seguimiento mail 2"`, `proximo_canal: "mail"`,
    `proximo_fecha` a 4 días hábiles.
 3. **LinkedIn, una carga por corrida y por campaña:** al final, todas las personas con LinkedIn de
@@ -101,8 +103,8 @@ campaña con CAN-SPAM no tiene la dirección postal, el gateway rechaza el mail 
 
 > Cuando a alguien de la cuenta se le escribió o se pidió su aprobación.
 
-`trabajo_dejar` con las cuentas de la corrida: `en_contacto` las que tienen un mail enviado, una
-carga en LinkedIn o una aprobación pedida; `descartada` (con motivo) la que no tenía con qué
+`trabajo_dejar` con las cuentas de la corrida: `en_contacto` las que tienen un mail programado o
+enviado, una carga en LinkedIn o una aprobación pedida; `descartada` (con motivo) la que no tenía con qué
 escribir; `liberar` la que no llegaste a terminar.
 
 ## Seguimientos por mail
@@ -117,7 +119,8 @@ escribir; `liberar` la que no llegaste a terminar.
    insistas.
 3. Si no respondió: un mail corto en el mismo hilo (`in_reply_to` y `references` con el
    `Message-ID` del mail anterior, que está en el `ref` del evento `mail.enviado`), con un ángulo
-   nuevo. Misma regla de calibración que el primero. Clave `<id>:mail-2` o `<id>:mail-3`.
+   nuevo, con `programar_envio`. Misma regla de calibración que el primero. Clave `<id>:mail-2` o
+   `<id>:mail-3`.
 4. Después del mail 3 sin respuesta: estado `sin_respuesta`, `proximo_fecha` a 90 días.
 
 ## Cerrar

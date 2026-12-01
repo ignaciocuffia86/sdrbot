@@ -20,6 +20,9 @@ script del box ─── REST (HTTPS, Bearer) ─┼─► gateway (Vercel) ─�
 | `search` | `buscar` | read | Búsqueda por fecha, remitente, asunto, texto, no leídos, no respondidos, palabra clave |
 | `read` | `leer_mensaje` | read | Un mensaje completo; `mark_seen` opcional |
 | `send` | `enviar` | send | Envío nuevo por el SMTP del buzón, con copia en Enviados |
+| `schedule` | `programar_envio` | send | Como `enviar`, repartido en el día: el gateway le da una hora en la ventana del buzón (9 a 17, lunes a viernes, en su zona horaria), espaciada según su tope diario y con variación al azar, y el reloj lo manda a esa hora con los controles de `enviar` (si la persona respondió, se cancela). Migración `029`, `src/envios.mjs` |
+| `schedule_list` | `envios_programados` | send | Los envíos programados y en qué quedó cada uno |
+| `schedule_cancel` | `cancelar_envio` | send | Cancela un envío programado pendiente |
 | `reply` | `responder` | send | Respuesta en el mismo hilo (Re:, In-Reply-To, References), con cita y marca `\Answered`; con `cc`, deriva a un interesado a quien lo toma ([`docs/26`](../docs/26-derivacion-al-cliente.md)) |
 | `draft` | `crear_borrador` | draft | Borrador en la carpeta Borradores, para que una persona lo revise y lo mande |
 | `flags` | `marcar` | manage | `\Seen`, `\Answered`, `\Flagged` y palabras clave propias (por ejemplo `SDR_procesado`) |
