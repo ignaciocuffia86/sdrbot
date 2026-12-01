@@ -18,7 +18,7 @@ const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
 export const INTERNOS = new Set(['pedido', 'decision']);
 const SALIENTES = new Set(['mail.enviado', 'linkedin.cargado', 'linkedin.invitacion', 'linkedin.mensaje']);
-const FINALES = ['descartado', 'baja', 'negativo', 'en_crm'];
+const FINALES = ['descartado', 'baja', 'negativo'];
 
 export const errorsSdr = {
   sinReglas: () => new GatewayError('sin_reglas', 'No hay reglas publicadas para este cliente. Avisar a Biguá.', 503),
@@ -337,7 +337,7 @@ export async function aplicarEvento(c, clientId, e) {
     await c.query(`update sdr.prospecto set canal_activo = null, canal_desde = now() where client_id = $1 and id = $2 and canal_activo is not null`,
       [clientId, e.prospecto_id]);
   }
-  const estado = { positivo: 'positivo', baja: 'baja', 'crm.cargado': 'en_crm' }[e.tipo];
+  const estado = { positivo: 'positivo', baja: 'baja' }[e.tipo];
   if (estado) {
     await c.query(`update sdr.prospecto set estado = $3, actualizado_at = now() where client_id = $1 and id = $2`,
       [clientId, e.prospecto_id, estado]);
@@ -379,9 +379,6 @@ export async function aplicarEvento(c, clientId, e) {
           where client_id = $1 and id = $2 and dripify->>'estado' = 'cargado' and not (dripify ? 'freno')`,
         [clientId, e.prospecto_id]);
     }
-  }
-  if (e.tipo === 'crm.cargado' && e.ref) {
-    await c.query(`update sdr.prospecto set crm_id = $3 where client_id = $1 and id = $2`, [clientId, e.prospecto_id, e.ref]);
   }
 }
 
@@ -1050,7 +1047,7 @@ export const TIPOS_MENSAJE = ['calibracion_mail', 'respuesta_positivo'];
 // Una persona que respondió positivo sigue siéndolo cuando el CRM la carga (en_crm): la carga corre
 // sola apenas se aprueba la respuesta, antes de que la respuesta salga. Contestarle pide aprobación
 // en los dos estados, por mail, LinkedIn o WhatsApp (hallazgo de Vercel 01M71WRPJYF9Q1GZATMBZR9R5X).
-export const ESTADOS_POSITIVO = ['positivo', 'en_crm'];
+export const ESTADOS_POSITIVO = ['positivo'];
 // Una persona derivada al cliente también: lo que se le conteste pasa por una aprobación, cualquiera
 // sea su estado (docs/16 §7).
 export const pideAprobacionComoPositivo = (p) => ESTADOS_POSITIVO.includes(p?.estado) || Boolean(p?.derivado_at);
@@ -1186,23 +1183,7 @@ export async function aprobar(clientId, a, meta, { quien = null, simular = false
     }
     // El mensaje guardado que esperaba esta aprobación queda listo (con la corrección) o descartado.
     await mensajes.alDecidir(c, clientId, a.id, a.decision, final, a.nota);
-    // Un positivo aprobado entra a la cola del CRM en esta misma transacción (docs/23 §3.1): si la
-    // decisión se guarda, la carga existe. Sólo si el cliente tiene el CRM conectado.
-    let crm = null;
-    if (a.decision === 'aprobada' && prev[0].tipo === 'respuesta_positivo' && prev[0].prospecto_id) {
-      const { rows: k } = await c.query(
-        `insert into sdr.crm_carga (client_id, prospecto_id, motivo, aprobacion_id, pedida_por)
-         select $1, $2, 'positivo', $3, $4 where exists (select 1 from sdr.crm_conexion where client_id = $1)
-         on conflict (client_id, prospecto_id) do nothing returning id`,
-        [clientId, prev[0].prospecto_id, a.id, q.email ?? a.operador]);
-      if (k.length) crm = { carga: Number(k[0].id), estado: 'pendiente' };
-    }
-    return {
-      aprobacion: rows[0],
-      aviso: `Avisale a ${prev[0].pedida_por} que la aprobación está decidida.` +
-        (crm ? ' El positivo entra solo al CRM del cliente en el próximo minuto.' : ''),
-      ...(crm ? { crm } : {}),
-    };
+    return { aprobacion: rows[0], aviso: `Avisale a ${prev[0].pedida_por} que la aprobación está decidida.` };
   });
 }
 

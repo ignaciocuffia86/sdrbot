@@ -171,7 +171,7 @@ test('con aprueba = cliente, Biguá sólo rechaza y el orquestador no las presen
 
 test('lo que no es un mensaje es siempre de Biguá', async () => {
   await aprueba('cliente');
-  const m = await pedir('crm_mapeo');
+  const m = await pedir('otro');
   const lista = await S.aprobacionesListar({ user: u.cli, params: { client: C } });
   assert.equal(lista.aprobaciones.find((y) => y.id === m.id).puede.aprobar, false);
   await assert.rejects(decidir(u.cli, m.id, { decision: 'aprobada', confirmar: true }), (e) => e.code === 'no_permitido');

@@ -9,7 +9,6 @@ import { normalizeLinkedin } from './linkedin.mjs';
 import * as sdr from './store.mjs';
 import * as correo from './correo.mjs';
 import * as dripify from './dripify.mjs';
-import * as crm from './crm.mjs';
 import * as trabajo from './trabajo.mjs';
 import * as mensajes from './mensajes.mjs';
 import * as secuencia from './secuencia.mjs';
@@ -40,8 +39,8 @@ const campana = { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,40}$',
 
 const TIPOS_EVENTO = ['cuenta.investigada', 'cuenta.excluida', 'prospecto.revelado', 'mail.enviado', 'mail.rebotado',
   'linkedin.cargado', 'linkedin.invitacion', 'linkedin.conexion', 'linkedin.mensaje', 'linkedin.pausado', 'linkedin.bloqueado',
-  'respuesta', 'positivo', 'crm.cargado', 'baja', 'pedido', 'decision', 'aviso.cliente', 'nota'];
-const ESTADOS_PROSPECTO = ['investigado', 'descartado', 'en_contacto', 'respondio', 'positivo', 'en_crm', 'en_pausa',
+  'respuesta', 'positivo', 'baja', 'pedido', 'decision', 'aviso.cliente', 'nota'];
+const ESTADOS_PROSPECTO = ['investigado', 'descartado', 'en_contacto', 'respondio', 'positivo', 'en_pausa',
   'derivo', 'negativo', 'sin_respuesta', 'baja'];
 const ESTADOS_CUENTA = ['en_investigacion', 'en_contacto', 'en_pausa', 'excluida', 'descartada'];
 
@@ -256,7 +255,7 @@ export const SDR_OPS = [
     op: 'registro_evento', mcp: 'registro_evento', scope: 'sdr',
     description: 'Agrega un evento a la línea de tiempo de un prospecto o cuenta. Los tipos son fijos porque el ' +
       'dashboard del cliente los cuenta. Algunos actualizan solos al prospecto: un toque saliente lo pasa a en_contacto, ' +
-      '«respuesta» a respondio, «positivo», «baja» y «crm.cargado» a ese estado. Los mails enviados por el gateway con ' +
+      '«respuesta» a respondio, y «positivo» y «baja» a ese estado. Los mails enviados por el gateway con ' +
       'prospecto_id ya quedan registrados: no los repitas. «pedido» y «decision» son internos (el cliente no los ve).',
     schema: obj({
       tipo: { enum: TIPOS_EVENTO }, prospecto_id: uuid, cuenta_id: uuid,
@@ -336,7 +335,7 @@ export const SDR_OPS = [
       'lleva contenido.canal "linkedin" y el texto. Para derivar a un interesado al ' +
       'cliente, la respuesta por mail lleva en contenido.cc a quien toma a los interesados (su mail de los ajustes).',
     schema: obj({
-      tipo: { enum: ['calibracion_mail', 'respuesta_positivo', 'crm_mapeo', 'crm_cambio', 'otro'] },
+      tipo: { enum: ['calibracion_mail', 'respuesta_positivo', 'otro'] },
       prospecto_id: uuid, campana,
       contenido: obj({
         canal: { enum: ['mail', 'linkedin'], description: 'Para respuesta_positivo: por dónde sale (por defecto mail).' },
@@ -393,29 +392,7 @@ export const SDR_OPS = [
       nota: texto(2000), ...META,
     }, ['id', 'decision', 'operador']),
     handler: (ctx, a) => sdr.aprobar(ctx.clientId, a, meta(a)),
-    summary: (r) => ({ decision: r.aprobacion.estado, crm: r.crm?.carga ?? null }),
-  },
-  // ------------------------------------------------------------ CRM (docs/23, capa 1)
-  {
-    op: 'crm_cargar', mcp: 'crm_cargar', scope: 'sdr',
-    description: 'Pone a un prospecto en la cola del CRM del cliente: el gateway lo carga solo en el próximo minuto (en ' +
-      'HubSpot: contacto, empresa, nota con la respuesta y tarea al dueño; si el cliente no tiene CRM, una fila en su ' +
-      'planilla de Google Sheets). Los positivos aprobados ya entran solos al aprobar la ' +
-      'respuesta: usala sólo cuando el operador pide en el chat cargar a alguien («cargá a X como lead»). Si ya estaba ' +
-      'cargado no hace nada; si había fallado, lo reintenta.',
-    schema: obj({ prospecto_id: uuid, por_que: texto(500), ...META }, ['prospecto_id']),
-    handler: (ctx, a) => crm.encolar(ctx.clientId, a.prospecto_id, { motivo: 'pedido', pedida_por: a.bot ?? null }),
-    summary: (r) => ({ carga: r.carga.id, estado: r.carga.estado }),
-  },
-  {
-    op: 'crm_cargas', mcp: 'crm_cargas', scope: 'sdr',
-    description: 'Las cargas en el CRM del cliente (HubSpot o su planilla, según proveedor): en cola, hechas (con el ' +
-      'enlace al contacto o a la fila), con error o bloqueadas ' +
-      '(con el motivo), y los positivos que todavía no tienen carga. Para el resumen del orquestador.',
-    schema: obj({ estado: { enum: ['pendiente', 'en_curso', 'hecha', 'error', 'bloqueada'] },
-      limite: { type: 'integer', minimum: 1, maximum: 100, default: 30 }, ...META }),
-    handler: (ctx, a) => crm.cargas(ctx.clientId, { estado: a.estado, limite: a.limite }),
-    summary: (r) => ({ cargas: r.cargas.length, sin_cargar: r.positivos_sin_cargar.length }),
+    summary: (r) => ({ decision: r.aprobacion.estado }),
   },
   // ------------------------------------------------------------ memoria del correo (etapa 2)
   {
@@ -530,7 +507,7 @@ export const SDR_OPS = [
     op: 'dripify_reanudar', mcp: 'dripify_reanudar', scope: 'sdr',
     description: 'Vuelve a poner en marcha la secuencia de LinkedIn de una persona frenada o pausada (la saca de la ' +
       'lista negra y la reanuda). Sólo si seguimiento decidió seguir por LinkedIn. El gateway no reanuda a quien pidió ' +
-      'la baja, dijo que no, quedó descartado o en el CRM, ni a quien está en la supresión o en no contactar (prospecto_cerrado).',
+      'la baja, dijo que no o quedó descartado, ni a quien está en la supresión o en no contactar (prospecto_cerrado).',
     schema: obj({ prospecto_id: uuid, ...META }, ['prospecto_id']),
     handler: delCanal('envia', 'linkedin', 'Reanudar a alguien en LinkedIn', (ctx, a) => dripify.reanudar(ctx.clientId, a.prospecto_id, meta(a))),
     summary: (r) => ({ reanudado: r.reanudado }),

@@ -594,7 +594,7 @@ Qué se va del código:
 | Qué | Estado |
 |---|---|
 | WhatsApp: el turno, el bot, su panel, su herramienta del MCP y sus reglas. El teléfono de una persona queda como dato de contacto | **Hecho** (migración `032`) |
-| La carga propia del gateway al CRM (HubSpot y Google Sheets): escribe el Guardián por el conector | Pendiente |
+| La carga propia del gateway al CRM (HubSpot y Google Sheets), su cola, su panel, las herramientas `crm_cargar` y `crm_cargas`, las aprobaciones `crm_mapeo` y `crm_cambio`, el evento `crm.cargado` y el estado `en_crm`. Escribe el Guardián por el conector; queda la cola `crm` que lo alimenta | **Hecho** (migración `033`) |
 | El equipo por etapa (`prospector`, `buscador_avisos`, `scraper_apify`, `segmentador_hubspot`, `contactos_asci`, `seguimiento`, `documentador_crm`) y los caminos dobles que lo sostenían | Pendiente |
 | Tipos de campaña que el piloto no usa (evento, reactivación) y las cuentas desde avisos de ASCI | Pendiente |
 

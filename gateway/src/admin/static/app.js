@@ -305,7 +305,7 @@ async function renderClient(clientId, tab, sub, resto = []) {
 
 const TIPO_APROBACION = {
   calibracion_mail: 'Primer contacto', respuesta_positivo: 'Respuesta a un positivo',
-  crm_mapeo: 'Mapeo del CRM', crm_cambio: 'Cambio en el CRM', otro: 'Otra',
+  otro: 'Otra',
 };
 const QUIEN_APRUEBA = {
   bigua: 'Los mensajes los aprueba Biguá en el chat del orquestador. Acá los ves.',
@@ -436,10 +436,6 @@ async function resumenView({ clientId, bigua, base }) {
     const sinAtender = r.correo_sin_atender + r.linkedin_sin_atender;
     if (sinAtender) aviso('warn', `${plural(sinAtender, 'respuesta de un prospecto espera', 'respuestas de prospectos esperan')} al bot de seguimiento.`);
     if (r.dripify?.ultimo_error) aviso('err', `LinkedIn · Dripify: ${r.dripify.ultimo_error}`, bigua ? `${base}/admin/integraciones` : `${base}/canales`, 'Ver');
-    if (r.crm?.estado === 'credencial_vencida') {
-      aviso('err', `CRM: ${r.crm.proveedor === 'sheets' ? 'el gateway no puede escribir en la planilla' : 'HubSpot rechazó el token'}. Las cargas esperan en cola.${r.crm.ultimo_error ? ` ${r.crm.ultimo_error}` : ''}`, `${base}/canales`, 'Reconectar');
-    }
-    if (r.crm?.con_problema) aviso('err', `${plural(r.crm.con_problema, 'positivo no se pudo', 'positivos no se pudieron')} cargar en el CRM.`, `${base}/canales`, 'Ver');
     for (const s of r.no_contactar_sync ?? []) {
       if (s.estado === 'sospechosa') aviso('err', `La sincronización de «No contactar» desde ${s.origen} habría quitado demasiadas entradas de una vez y no quitó ninguna.`, `${base}/empresa#no-contactar`, 'Revisar');
       else aviso('err', `«No contactar» no se sincroniza desde ${s.origen} hace más de 48 horas${s.ultima_at ? ` (última: ${fmtDate(s.ultima_at)})` : ''}: los bots no cargan personas nuevas.`, `${base}/empresa#no-contactar`, 'Ver');
@@ -483,8 +479,6 @@ async function resumenView({ clientId, bigua, base }) {
     canal('Correo', activos.length ? (activos.length < r.buzones.length ? ['b-warn', 'revisar'] : ['b-ok', 'activo']) : ['b-err', 'sin buzones'],
       `${plural(activos.length, 'buzón activo', 'buzones activos')} · ${envios} de ${tope} envíos hoy`, dom),
     canal('LinkedIn · Dripify', li, d?.ultimo_ok_at ? `Última respuesta buena: ${fmtDate(d.ultimo_ok_at)}` : 'Va con la campaña de Dripify del cliente'),
-    canal(`CRM · ${CRM_NOMBRE[r.crm?.proveedor] ?? 'HubSpot o planilla'}`, !r.crm?.conectado ? ['b-mute', 'sin conectar'] : r.crm.con_problema ? ['b-err', 'con problemas'] : crmEstado(r.crm),
-      r.crm?.conectado ? `${plural(r.crm.semana, 'cargado', 'cargados')} en 7 días${r.crm.en_cola ? ` · ${r.crm.en_cola} en cola` : ''}` : 'Los positivos aprobados se cargan solos'),
     h('a', { class: 'card canal-card', href: `${base}/empresa#no-contactar` },
       h('div', { class: 'row spread' }, h('strong', {}, 'No contactar'), h('span', { class: 'badge b-mute' }, String(r.no_contactar.dominios + r.no_contactar.emails + (r.no_contactar.empresas ?? 0)))),
       h('div', { class: 'small muted' }, `${plural(r.no_contactar.dominios, 'dominio', 'dominios')} y ${plural(r.no_contactar.emails, 'mail', 'mails')} a los que el SDR no les escribe`)));
@@ -1298,7 +1292,7 @@ async function noContactarCard(clientId) {
 
 // ----- canales
 
-// Canales (docs/29 §Pestañas): lo que el cliente conecta y ve. El correo y el CRM se cargan acá; de
+// Canales (docs/29 §Pestañas): lo que el cliente conecta y ve. El correo se carga acá; de
 // LinkedIn se ve el estado, y su configuración técnica es de Biguá (Administración).
 async function canalesView({ clientId, data, bigua, base, reload }) {
   const resumen = await api('GET', `/clients/${enc(clientId)}/resumen`);
@@ -1319,288 +1313,7 @@ async function canalesView({ clientId, data, bigua, base, reload }) {
   return h('div', { class: 'stack' },
     h('section', { class: 'stack' }, h('h2', { class: 'first' }, 'Correo'), mailboxesView(data, reload),
       h('h3', {}, 'Dominios'), await domainsView(clientId, reload)),
-    h('section', { class: 'stack' }, h('h2', {}, 'CRM'), resumen.sdr_activo
-      ? await crmView(clientId, bigua, reload)
-      : pronto('CRM · HubSpot o planilla', 'Se conecta cuando el SDR esté activado: los positivos aprobados se cargan solos en HubSpot o en una planilla de Google Sheets.')),
     h('section', { class: 'stack' }, h('h2', {}, 'LinkedIn'), linkedin));
-}
-
-// ----- CRM (docs/23): la conexión con HubSpot o con una planilla de Google Sheets (§14), la cola
-// de cargas y la vista previa.
-
-const CRM_ESTADO = {
-  activa: ['b-ok', 'conectado'], pausada: ['b-mute', 'en pausa'], credencial_vencida: ['b-err', 'token rechazado'],
-};
-const CRM_NOMBRE = { hubspot: 'HubSpot', sheets: 'Google Sheets' };
-const crmEstado = (cx) => (cx.proveedor === 'sheets' && cx.estado === 'credencial_vencida'
-  ? ['b-err', 'sin acceso'] : CRM_ESTADO[cx.estado] ?? ['b-mute', cx.estado]);
-const CARGA_ESTADO = {
-  pendiente: ['b-mute', 'en cola'], en_curso: ['b-mute', 'cargando'], hecha: ['b-ok', 'cargado'],
-  error: ['b-err', 'falló'], bloqueada: ['b-warn', 'bloqueada'],
-};
-const badge = ([cls, texto]) => h('span', { class: `badge ${cls}` }, texto);
-
-async function crmView(clientId, bigua, reload) {
-  const datos = await api('GET', `/clients/${enc(clientId)}/crm`);
-  const wrap = h('div', { class: 'stack' });
-  const pintar = (d) => wrap.replaceChildren(crmConexionCard(clientId, bigua, d.conexion, reload), ...(d.conexion ? crmCargasCards(clientId, d, pintar).filter(Boolean) : []));
-  pintar(datos);
-  return wrap;
-}
-
-// Dónde van los positivos: HubSpot o, si el cliente no tiene CRM, una planilla. Cambiar la opción
-// sólo cambia el formulario; se guarda al conectar.
-function crmConexionCard(clientId, bigua, cx, reload) {
-  const caja = h('div', { class: 'stack' });
-  const pintar = (proveedor) => {
-    const selector = h('select', { name: 'proveedor', onchange: (ev) => pintar(ev.currentTarget.value) },
-      h('option', { value: 'hubspot', selected: proveedor === 'hubspot' }, 'HubSpot'),
-      h('option', { value: 'sheets', selected: proveedor === 'sheets' }, 'Una planilla de Google Sheets (sin CRM)'));
-    const elegir = field('Dónde se cargan los positivos', selector,
-      cx && proveedor !== cx.proveedor ? `Hoy se cargan en ${CRM_NOMBRE[cx.proveedor]}. Cambia al conectar; las cargas hechas quedan donde están.` : null);
-    caja.replaceChildren(proveedor === 'sheets'
-      ? crmPlanillaCard(clientId, bigua, cx?.proveedor === 'sheets' ? cx : null, cx, elegir, reload)
-      : crmHubspotCard(clientId, bigua, cx?.proveedor === 'sheets' ? null : cx, cx, elegir, reload));
-  };
-  pintar(cx?.proveedor ?? 'hubspot');
-  return caja;
-}
-
-// La planilla: la URL y el mail de la cuenta de servicio con el que el cliente la comparte.
-function crmPlanillaCard(clientId, bigua, cx, guardado, elegir, reload) {
-  // Guardada: tiene la URL. Verificada: el cliente demostró que es suya (la pestaña con el código).
-  const conectada = Boolean(cx?.planilla_url);
-  const verificada = Boolean(cx?.planilla_verificada);
-  const estado = badge(!conectada ? ['b-mute', 'sin conectar'] : !verificada ? ['b-warn', 'falta verificar'] : crmEstado(cx));
-  const copiable = (valor) => {
-    const input = h('input', { readonly: true, value: valor, class: 'mono' });
-    return h('div', { class: 'secret' }, input, h('button', { type: 'button', onclick: async () => {
-      try { await navigator.clipboard.writeText(valor); toast('Copiado.'); } catch { input.select(); }
-    } }, 'Copiar'));
-  };
-  const err = h('p', { class: 'err', role: 'alert' });
-  const salida = h('div', {});
-  const cuenta = guardado?.cuenta_google ?? null;
-  const form = h('form', { class: 'card' },
-    h('div', { class: 'row spread' }, h('h2', { class: 'first' }, 'Google Sheets'), estado),
-    elegir,
-    h('p', { class: 'muted small' }, 'Para el cliente que no tiene CRM y lleva su gestión en una planilla. Cuando el operador de ' +
-      'Biguá aprueba la respuesta a un positivo, el gateway agrega una fila con la persona, la empresa, el canal, qué pide, lo que ' +
-      'respondió y la respuesta aprobada. Nunca borra ni cambia una fila que ya estaba. Si la planilla ya tiene encabezados, usa ' +
-      'los suyos (Nombre, Email, Empresa…) y agrega al final las columnas que falten.'),
-    cuenta
-      ? field('1. Compartí la planilla como Editor con este mail', copiable(cuenta),
-        'En Google Sheets: Compartir → pegar el mail → Editor. Sin esto, el gateway no puede escribir.')
-      : h('p', { class: 'small err' }, 'El gateway todavía no tiene la cuenta de servicio de Google. La carga Biguá en Vercel ' +
-        '(MAILGW_GOOGLE_SA); hasta entonces la planilla se puede guardar pero no probar.'),
-    cx?.ultimo_error ? h('p', { class: 'small err' }, cx.ultimo_error) : null,
-    cx?.ultimo_ok_at ? h('p', { class: 'small' }, `Última escritura buena en la planilla: ${fmtDate(cx.ultimo_ok_at)}`) : null,
-    field('2. URL de la planilla', h('input', { name: 'planilla_url', type: 'url', required: true, value: cx?.planilla_url ?? '',
-      placeholder: 'https://docs.google.com/spreadsheets/d/…/edit#gid=0' }),
-    'Copiala del navegador con la pestaña donde van los positivos abierta: el #gid= del final dice cuál es.' +
-      (cx?.planilla_hoja ? ` Hoy: pestaña «${cx.planilla_hoja}».` : '')),
-    conectada && !verificada && cx.planilla_codigo
-      ? field('3. Agregale a la planilla una pestaña con este nombre', copiable(cx.planilla_codigo),
-        'Puede quedar vacía. Demuestra que la planilla es de este cliente: hasta que «Probar conexión» la encuentre, el gateway ' +
-        'no escribe ni lee nada de la planilla. Después se puede borrar.')
-      : null,
-    conectada && bigua ? field('Tope de cargas por día', h('input', { name: 'tope_dia', type: 'number', min: 1, max: 1000, value: cx.tope_dia }), 'Sólo Biguá.') : null);
-
-  const btn = h('button', { type: 'submit', class: 'primary' }, conectada ? 'Guardar' : 'Conectar planilla');
-  const probar = conectada ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('POST', `/clients/${enc(clientId)}/crm/probar`), err);
-    if (!r) return;
-    const e = r.prueba;
-    salida.replaceChildren(h('div', { class: 'small' },
-      h('p', {}, e.listo ? badge(['b-ok', 'listo']) : badge(['b-err', e.verificada === false ? 'falta verificar' : 'falta algo']),
-        e.planilla ? ` ${e.planilla}${e.hoja ? ` · pestaña «${e.hoja}»` : ''}.` : ''),
-      e.problemas?.length ? h('ul', {}, e.problemas.map((x) => h('li', { class: 'err' }, x))) : null,
-      e.avisos?.length ? h('ul', {}, e.avisos.map((x) => h('li', { class: 'muted' }, x))) : null,
-      e.columnas?.length ? h('p', { class: 'muted' }, `Columnas: ${e.columnas.join(' · ')}`) : null));
-    if (e.verificada && !verificada) { toast('Planilla verificada.'); reload(); }
-  } }, 'Probar conexión') : null;
-  const vista = conectada ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('POST', `/clients/${enc(clientId)}/crm/vista-previa`, {}), err);
-    if (r) salida.replaceChildren(crmVistaPrevia(r.vista));
-  } }, 'Vista previa') : null;
-  const pausa = conectada ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('PUT', `/clients/${enc(clientId)}/crm`, { estado: cx.estado === 'pausada' ? 'activa' : 'pausada' }), err);
-    if (r) { toast(cx.estado === 'pausada' ? 'Cargas reanudadas.' : 'Cargas en pausa: quedan en cola.'); reload(); }
-  } }, cx.estado === 'pausada' ? 'Reanudar' : 'Pausar') : null;
-  form.append(err, h('div', { class: 'row' }, btn, probar, vista, pausa), salida);
-  form.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(form);
-    const body = { proveedor: 'sheets', planilla_url: String(fd.get('planilla_url') ?? '').trim() };
-    if (conectada && bigua) body.tope_dia = Number(fd.get('tope_dia'));
-    const r = await busy(btn, () => api('PUT', `/clients/${enc(clientId)}/crm`, body), err);
-    if (r) {
-      toast(r.conexion?.planilla_verificada ? 'Planilla guardada.'
-        : 'Planilla guardada. Compartila con el mail de la cuenta, agregale la pestaña de verificación y probá la conexión.');
-      reload();
-    }
-  });
-  return form;
-}
-
-function crmHubspotCard(clientId, bigua, cx, guardado, elegir, reload) {
-  const estado = !cx?.token ? badge(['b-mute', 'sin conectar']) : badge(CRM_ESTADO[cx.estado] ?? ['b-mute', cx.estado]);
-  const err = h('p', { class: 'err', role: 'alert' });
-  const salida = h('div', {});
-  const campoSel = h('select', { name: 'origen_campo' },
-    h('option', { value: '' }, '— sólo en la nota —'),
-    cx?.origen_campo ? h('option', { value: cx.origen_campo, selected: true }, cx.origen_campo) : null);
-  const valorSel = h('select', { name: 'origen_valor' },
-    h('option', { value: '' }, '—'),
-    cx?.origen_valor ? h('option', { value: cx.origen_valor, selected: true }, cx.origen_valor) : null);
-  const duenoSel = h('select', { name: 'dueno_defecto' },
-    h('option', { value: '' }, '— sin asignar —'),
-    cx?.dueno_defecto ? h('option', { value: cx.dueno_defecto, selected: true }, `Dueño ${cx.dueno_defecto}`) : null);
-  let propiedades = [];
-  const llenarValores = () => {
-    const p = propiedades.find((x) => x.name === campoSel.value);
-    const actual = valorSel.value;
-    if (p?.options?.length) {
-      valorSel.replaceChildren(h('option', { value: '' }, '— elegí un valor —'),
-        ...p.options.map((o) => h('option', { value: o.value, selected: o.value === actual }, `${o.label} (${o.value})`)));
-    } else if (p) {
-      valorSel.replaceChildren(h('option', { value: 'SDR Bot Biguá', selected: true }, 'SDR Bot Biguá'));
-    }
-  };
-  campoSel.addEventListener('change', llenarValores);
-  const fijos = h('textarea', { name: 'campos_fijos', rows: 3, class: 'mono', placeholder: 'propiedad=valor, una por renglón' });
-  fijos.value = Object.entries(cx?.campos_fijos ?? {}).map(([k, v]) => `${k}=${v}`).join('\n');
-
-  const form = h('form', { class: 'card' },
-    h('div', { class: 'row spread' }, h('h2', { class: 'first' }, 'HubSpot'), estado),
-    elegir,
-    h('p', { class: 'muted small' }, 'Cuando el operador de Biguá aprueba la respuesta a un positivo, el gateway lo carga solo en el ' +
-      'HubSpot del cliente: el contacto (si ya existe, sólo completa lo vacío y no cambia el dueño), la empresa por dominio, una nota ' +
-      'con lo que respondió y una tarea para el dueño. Nunca borra nada.'),
-    cx?.ultimo_error ? h('p', { class: 'small err' }, cx.ultimo_error) : null,
-    cx?.ultimo_ok_at ? h('p', { class: 'small' }, `Última respuesta buena de HubSpot: ${fmtDate(cx.ultimo_ok_at)}`) : null,
-    field('Token de la app privada', h('input', { name: 'token', type: 'password', autocomplete: 'off', required: !guardado?.token, minlength: 20 }),
-      guardado?.token ? 'Dejalo vacío para conservar el guardado. Se guarda cifrado y no se vuelve a mostrar.'
-        : 'En HubSpot: Settings → Integrations → Private Apps → Create a private app. Scopes: crm.objects.contacts (read y write), ' +
-          'crm.objects.companies (read y write), crm.objects.owners.read y crm.schemas.contacts.read. Se guarda cifrado y no se vuelve a mostrar.'),
-    cx?.token ? h('div', { class: 'cols2' },
-      field('Propiedad que dice que vino del SDR', campoSel, 'Apretá «Probar conexión» para elegir entre las del cliente.'),
-      field('Con el valor', valorSel)) : null,
-    cx?.token ? field('Dueño por defecto', duenoSel, 'A quién le llega la tarea si el contacto es nuevo. Si ya existía, la tarea va a su dueño.') : null,
-    cx?.token && bigua ? h('div', { class: 'cols2' },
-      field('Campos fijos', fijos, 'Propiedades que el CRM del cliente exige, con un valor fijo. Sólo Biguá.'),
-      field('Tope de cargas por día', h('input', { name: 'tope_dia', type: 'number', min: 1, max: 1000, value: cx.tope_dia }), 'Sólo Biguá.')) : null);
-
-  const btn = h('button', { type: 'submit', class: 'primary' }, cx?.token ? 'Guardar' : 'Conectar HubSpot');
-  const probar = cx?.token ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('POST', `/clients/${enc(clientId)}/crm/probar`), err);
-    if (!r) return;
-    const e = r.prueba;
-    propiedades = e.propiedades ?? [];
-    if (propiedades.length) {
-      const actual = campoSel.value;
-      campoSel.replaceChildren(h('option', { value: '' }, '— sólo en la nota —'),
-        ...propiedades.map((p) => h('option', { value: p.name, selected: p.name === actual }, `${p.label} (${p.name})`)));
-      llenarValores();
-    }
-    if (e.duenos?.length) {
-      const actual = duenoSel.value;
-      duenoSel.replaceChildren(h('option', { value: '' }, '— sin asignar —'),
-        ...e.duenos.map((o) => h('option', { value: o.id, selected: o.id === actual }, `${o.nombre}${o.email ? ` · ${o.email}` : ''}`)));
-    }
-    salida.replaceChildren(h('div', { class: 'small' },
-      h('p', {}, e.listo ? badge(['b-ok', 'listo']) : badge(['b-err', 'falta algo']), e.portal_id ? ` Portal ${e.portal_id}.` : ''),
-      e.problemas?.length ? h('ul', {}, e.problemas.map((x) => h('li', { class: 'err' }, x))) : null,
-      e.avisos?.length ? h('ul', {}, e.avisos.map((x) => h('li', { class: 'muted' }, x))) : null));
-  } }, 'Probar conexión') : null;
-  const vista = cx?.token ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('POST', `/clients/${enc(clientId)}/crm/vista-previa`, {}), err);
-    if (r) salida.replaceChildren(crmVistaPrevia(r.vista));
-  } }, 'Vista previa') : null;
-  const pausa = cx?.token ? h('button', { type: 'button', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('PUT', `/clients/${enc(clientId)}/crm`, { estado: cx.estado === 'pausada' ? 'activa' : 'pausada' }), err);
-    if (r) { toast(cx.estado === 'pausada' ? 'Cargas reanudadas.' : 'Cargas en pausa: quedan en cola.'); reload(); }
-  } }, cx.estado === 'pausada' ? 'Reanudar' : 'Pausar') : null;
-  form.append(err, h('div', { class: 'row' }, btn, probar, vista, pausa), salida);
-  form.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(form);
-    const body = { proveedor: 'hubspot' };
-    if (fd.get('token')) body.token = String(fd.get('token')).trim();
-    if (cx?.token) {
-      body.origen_campo = String(fd.get('origen_campo') ?? '') || null;
-      body.origen_valor = body.origen_campo ? String(fd.get('origen_valor') ?? '') || null : null;
-      body.dueno_defecto = String(fd.get('dueno_defecto') ?? '') || null;
-      if (bigua) {
-        body.tope_dia = Number(fd.get('tope_dia'));
-        const pares = String(fd.get('campos_fijos') ?? '').split('\n').map((x) => x.trim()).filter(Boolean);
-        const mal = pares.filter((x) => !/^[a-z0-9_]+=.+$/.test(x));
-        if (mal.length) { err.textContent = `Campos fijos: «${mal[0]}» no es propiedad=valor.`; return; }
-        body.campos_fijos = Object.fromEntries(pares.map((x) => [x.slice(0, x.indexOf('=')).trim(), x.slice(x.indexOf('=') + 1).trim()]));
-      }
-    }
-    const r = await busy(btn, () => api('PUT', `/clients/${enc(clientId)}/crm`, body), err);
-    if (r) { toast(cx?.token ? 'CRM guardado.' : 'HubSpot conectado. Probá la conexión y elegí el dueño por defecto.'); reload(); }
-  });
-  return form;
-}
-
-function crmVistaPrevia(v) {
-  if (v.proveedor === 'sheets') {
-    return h('div', { class: 'stack small' },
-      h('p', {}, v.ejemplo ? 'Con un positivo de ejemplo (todavía no hay uno real):' : `Con el último positivo: ${v.nombre}.`,
-        ' Nada de esto se escribió en la planilla.'),
-      h('p', {}, `Va una fila nueva al final${v.hoja ? ` de la pestaña «${v.hoja}»` : ''}. Si ya hay una con el mismo ID registro, no se repite.`),
-      h('table', {}, h('tbody', {}, v.fila.map((c) => h('tr', {}, h('td', { class: 'small' }, c.columna), h('td', { class: 'celda' }, c.valor))))));
-  }
-  const filas = (o) => h('table', {}, h('tbody', {}, Object.entries(o).map(([k, x]) => h('tr', {}, h('td', { class: 'mono small' }, k), h('td', {}, String(x))))));
-  // La nota y la tarea van a HubSpot como HTML; acá se muestran como texto, sin interpretarlas.
-  const comoTexto = (html) => html.replace(/<br>/g, '\n').replace(/<\/(p|blockquote)>/g, '\n').replace(/<[^>]+>/g, '')
-    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim();
-  const nota = h('pre', { class: 'nota' });
-  nota.textContent = comoTexto(v.nota.hs_note_body);
-  return h('div', { class: 'stack small' },
-    h('p', {}, v.ejemplo ? 'Con un positivo de ejemplo (todavía no hay uno real):' : `Con el último positivo: ${v.nombre}.`,
-      ' Nada de esto se escribió en HubSpot.'),
-    h('p', {}, `Se busca el contacto por email (${v.buscar_por ?? 'sin email: la carga se bloquearía'}). Si existe, sólo se completan las propiedades vacías.`),
-    h('strong', {}, 'Contacto'), filas(v.contacto),
-    v.empresa ? [h('strong', {}, 'Empresa (por dominio)'), filas(v.empresa)] : h('p', { class: 'muted' }, 'Sin dominio: no se asocia empresa.'),
-    h('strong', {}, 'Nota'), nota,
-    h('strong', {}, 'Tarea'), filas({ asunto: v.tarea.hs_task_subject, vence: fmtDate(v.tarea.hs_timestamp), detalle: comoTexto(v.tarea.hs_task_body) }));
-}
-
-function crmCargasCards(clientId, d, pintar) {
-  const err = h('p', { class: 'err', role: 'alert' });
-  const accion = (texto, path, body) => h('button', { type: 'button', class: 'small', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('POST', path, body), err);
-    if (r) { toast(r.aviso ?? 'Listo.'); pintar(r); }
-  } }, texto);
-  const sinCargar = d.positivos_sin_cargar.length ? h('section', { class: 'card' },
-    h('h3', { class: 'first' }, 'Positivos sin cargar'),
-    h('p', { class: 'small muted' }, 'Positivos que no tienen carga (por ejemplo, de antes de conectar el CRM).'),
-    h('table', {}, h('tbody', {}, d.positivos_sin_cargar.map((p) => h('tr', {},
-      h('td', {}, p.nombre, h('div', { class: 'small muted' }, [p.email, p.empresa].filter(Boolean).join(' · '))),
-      h('td', { class: 'small' }, fmtDate(p.actualizado_at)),
-      h('td', {}, accion('Cargar en el CRM', `/clients/${enc(clientId)}/crm/cargar`, { prospecto_id: p.id }))))))) : null;
-  const detalle = (k) => {
-    if (k.estado === 'hecha') return k.url ? h('a', { href: k.url, target: '_blank', rel: 'noopener noreferrer' }, d.proveedor === 'sheets' ? 'Ver la fila' : 'Ver en HubSpot') : fmtDate(k.hecha_at);
-    if (k.error) return h('span', { class: k.estado === 'pendiente' ? 'muted' : 'err' }, k.error);
-    if (k.proximo_intento) return `Próximo intento: ${fmtDate(k.proximo_intento)}`;
-    return '—';
-  };
-  const cargas = h('section', { class: 'card' },
-    h('h3', { class: 'first' }, 'Cargas'),
-    d.cargas.length ? h('table', {},
-      h('thead', {}, h('tr', {}, ['Persona', 'Por', 'Estado', 'Detalle', ''].map((t) => h('th', {}, t)))),
-      h('tbody', {}, d.cargas.map((k) => h('tr', {},
-        h('td', {}, k.nombre, h('div', { class: 'small muted' }, [k.email, k.empresa].filter(Boolean).join(' · '))),
-        h('td', { class: 'small' }, k.motivo === 'positivo' ? 'positivo aprobado' : `pedido${k.pedida_por ? ` · ${k.pedida_por}` : ''}`),
-        h('td', {}, badge(CARGA_ESTADO[k.estado] ?? ['b-mute', k.estado]), k.intentos > 1 ? h('div', { class: 'small muted' }, `${k.intentos} intentos`) : null),
-        h('td', { class: 'small' }, detalle(k)),
-        h('td', {}, ['error', 'bloqueada'].includes(k.estado) ? accion('Reintentar', `/clients/${enc(clientId)}/crm/cargas/${k.id}/reintentar`) : null)))))
-      : h('p', { class: 'muted small' }, 'Todavía no hay cargas. Entran solas cuando se aprueba la respuesta a un positivo.'),
-    err);
-  return [sinCargar, cargas];
 }
 
 // ----- administración (sólo Biguá)
@@ -1633,7 +1346,7 @@ function sdrTecnico(clientId, sdr, reload) {
       [['bigua', 'Biguá, en el chat del orquestador'], ['cliente_y_bigua', 'El cliente o Biguá: vale la primera decisión'],
         ['cliente', 'Sólo el cliente: Biguá puede rechazar, no aprobar']].map(([x, label]) => h('label', { class: 'check' },
         h('input', { type: 'radio', name: 'aprueba', value: x, checked: (t?.aprueba ?? 'cliente_y_bigua') === x }), label)),
-      h('p', { class: 'small muted' }, 'Vale para los mails de primer contacto, y las respuestas a positivos. Lo del CRM lo aprueba siempre Biguá.')),
+      h('p', { class: 'small muted' }, 'Vale para los mails de primer contacto, y las respuestas a positivos. Lo demás lo aprueba siempre Biguá.')),
     t?.version_fija ? h('p', { class: 'note' }, `Este cliente está fijado a la versión ${t.version_fija} de las reglas (se cambia por la CLI).`) : null);
   const err = h('p', { class: 'err', role: 'alert' });
   const btn = h('button', { type: 'submit', class: 'primary' }, t ? 'Guardar configuración' : 'Activar el SDR');
@@ -2296,8 +2009,6 @@ const OPS = {
   'admin.sdr.despertador.apagar': 'despertador apagado',
   'admin.sdr.dripify': 'cuenta de Dripify', 'admin.sdr.dripify.webhook': 'URL del webhook de Dripify',
   'admin.sdr.no_contactar': 'alta en no contactar', 'admin.sdr.no_contactar.quitar': 'baja de no contactar',
-  'admin.sdr.crm': 'conexión con el CRM', 'admin.sdr.crm.cargar': 'carga en el CRM pedida',
-  'admin.sdr.crm.reintentar': 'carga en el CRM reintentada',
 };
 
 async function activityView(clientId) {
@@ -2461,7 +2172,6 @@ const GUIA_ALTA = {
   buzones: 'Las casillas de los dominios secundarios, cada una a nombre de una persona real del equipo del cliente, con su firma. Se cargan de a una o todas juntas con «Importar archivo» (la exportación de Infraforge, Instantly o Mailivery), y se prueban acá mismo.',
   dominios: 'SPF, DKIM y DMARC de cada dominio de envío: deciden si los mails llegan a la bandeja. Si algo está mal, la ayuda dice qué registro cargar.',
   linkedin: 'Si se suma LinkedIn: por cada perfil (una cuenta de Dripify), su API key, si invita sin nota, la prueba de conexión y la URL del webhook para su campaña.',
-  crm: 'Dónde entran solos los positivos: en HubSpot (el token de la app privada, la propiedad de origen y el dueño) o, si no tiene CRM, en una planilla de Google Sheets (la URL, compartida como Editor con el mail de la cuenta de servicio y verificada con una pestaña que lleva el código del panel). Después, «Probar conexión» y la vista previa.',
   asci: 'El usuario de ASCI con el que el prospector busca cuentas y decisores.',
   token: 'Cómo llega la cuenta de Grok del cliente al gateway: «Conectar» en Grok con tu usuario de Biguá, eligiendo este cliente, o un token.',
   grok: 'La cuenta de Grok Bot del cliente: los bots, los conectores y la revisión automática. Se comprueba sola.',
@@ -2485,7 +2195,7 @@ const LISTA_ALTA = {
   ],
 };
 // Los pasos que un cliente puede no usar.
-const PUEDE_NO_APLICAR = new Set(['usuario', 'exclusiones', 'linkedin', 'crm']);
+const PUEDE_NO_APLICAR = new Set(['usuario', 'exclusiones', 'linkedin']);
 
 function navAlta(alta, base, actual) {
   const nav = h('nav', { class: 'sidenav pasos', 'aria-label': 'Pasos del alta' },
@@ -2605,7 +2315,6 @@ async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
         'tu usuario de Biguá → este cliente. Si no, un token «GrokBot <Cliente>» con read, draft, send y sdr (sin manage), 120 días, ',
         'que se pega en la cabecera del conector.'), tokensView(data, reload));
     case 'linkedin': return sdr.activo ? dripifyPerfiles(clientId, sdr, reload) : faltaSdr(base);
-    case 'crm': return sdr.activo ? crmView(clientId, true, reload) : faltaSdr(base);
     case 'despertadores': {
       if (!sdr.activo) return faltaSdr(base);
       return h('div', { class: 'stack' }, despertadoresDe(clientId, sdr, reload));

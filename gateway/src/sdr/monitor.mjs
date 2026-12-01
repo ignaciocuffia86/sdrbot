@@ -12,10 +12,8 @@ const MAX = 300;
 
 const quien = (r) => (r.prospecto ? `${r.prospecto}${r.cuenta ? ` (${r.cuenta})` : ''}` : r.cuenta ?? 'sin nombre');
 const CANAL_RESPUESTA = { mail: 'correo', linkedin: 'linkedin' };
-const CANAL_APROBACION = { calibracion_mail: 'correo', respuesta_positivo: 'respuestas',
-  crm_mapeo: 'crm', crm_cambio: 'crm' };
-const QUE_APROBACION = { calibracion_mail: 'primer contacto', respuesta_positivo: 'respuesta a un interesado',
-  crm_mapeo: 'mapeo del CRM', crm_cambio: 'cambio en el CRM', otro: 'consulta' };
+const CANAL_APROBACION = { calibracion_mail: 'correo', respuesta_positivo: 'respuestas' };
+const QUE_APROBACION = { calibracion_mail: 'primer contacto', respuesta_positivo: 'respuesta a un interesado', otro: 'consulta' };
 
 // Una fila de sdr.evento (con el nombre del prospecto y de la cuenta) → una línea del monitor.
 // pendientes: ids de aprobaciones que siguen esperando.
@@ -37,7 +35,6 @@ export function linea(r, pendientes = new Set()) {
     case 'linkedin.bloqueado': return mal('linkedin', `LinkedIn bloqueó a ${quien(r)}`);
     case 'respuesta': return ok(CANAL_RESPUESTA[r.canal] ?? 'respuestas', `respondió ${quien(r)}`);
     case 'positivo': return ok('respuestas', `interesado: ${quien(r)}`);
-    case 'crm.cargado': return ok('crm', `${quien(r)} cargado en el CRM`);
     case 'baja': return ok('respuestas', `pidió la baja: ${quien(r)}`);
     case 'derivado': return ok('respuestas', `${quien(r)} derivado a ${[].concat(d.a ?? []).join(', ') || 'el cliente'}`);
     case 'aprobacion.pedida': {

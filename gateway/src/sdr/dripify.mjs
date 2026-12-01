@@ -657,7 +657,7 @@ async function frenarEn(cx, p, motivo, meta) {
 }
 
 // Quién puede volver a la secuencia: los que se cargan y quien respondió (seguimiento decidió seguir
-// por LinkedIn). Nunca quien pidió la baja, dijo que no, quedó descartado o pasó al CRM.
+// por LinkedIn). Nunca quien pidió la baja, dijo que no o quedó descartado.
 const ESTADOS_REANUDABLES = [...ESTADOS_CARGABLES, 'respondio'];
 
 export async function reanudar(clientId, prospectoId, meta) {

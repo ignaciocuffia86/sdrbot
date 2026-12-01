@@ -241,7 +241,7 @@ const TOOLS = [
       const { cliente: _c, id, ...body } = a;
       const ctx = await ctxDe(user, a);
       const r = await S.aprobacionDecidir({ ...ctx, params: { ...ctx.params, id }, body, via: 'mcp_panel' });
-      return r.simulada ? r : { decidida: r.aprobacion.estado, aviso: r.aviso, ...(r.crm ? { crm: r.crm } : {}) };
+      return r.simulada ? r : { decidida: r.aprobacion.estado, aviso: r.aviso };
     },
   },
   {
@@ -633,12 +633,6 @@ export const SIN_MCP = {
   dripifyGuardar: `La conexión con Dripify ${SECRETO} (la API key): Administración → LinkedIn.`,
   dripifyProbar: 'Se prueba en Administración → LinkedIn, junto con la API key.',
   dripifyWebhook: 'El webhook de Dripify se genera en Administración → LinkedIn y se pega en Dripify.',
-  crmGuardar: `La conexión con el CRM ${SECRETO} (el token de HubSpot) o una verificación de la planilla en el panel: Canales → CRM.`,
-  crmVer: 'Todavía no está en el MCP (docs/24 §9, después de M3): Canales → CRM.',
-  crmProbar: 'Todavía no está en el MCP (docs/24 §9, después de M3): Canales → CRM.',
-  crmVistaPrevia: 'Todavía no está en el MCP (docs/24 §9, después de M3): Canales → CRM.',
-  crmCargar: 'Todavía no está en el MCP (docs/24 §9, después de M3): Canales → CRM. Aprobar un positivo ya lo encola.',
-  crmReintentar: 'Todavía no está en el MCP (docs/24 §9, después de M3): Canales → CRM.',
   noContactarCargaPrevia: 'Un archivo se sube en el panel; desde Claude, no_contactar_agregar suma hasta 500 valores con vista previa.',
   noContactarCargaAplicar: 'Un archivo se sube en el panel; desde Claude, no_contactar_agregar suma hasta 500 valores con vista previa.',
   cargaInforme: 'Es un CSV para bajar: se baja del panel (Cargas). cargas_listar da el resumen de cada carga.',

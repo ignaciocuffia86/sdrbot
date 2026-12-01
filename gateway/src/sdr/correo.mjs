@@ -20,7 +20,6 @@ import { withImap, syncFolder } from '../mail/imap.mjs';
 import { checkWebhookHost, postWebhook } from '../mail/net.mjs';
 import { insertarEvento, aplicarEvento, versionActual, SQL_BIGUA_DECIDE, esDelResponsable } from './store.mjs';
 import * as dripify from './dripify.mjs';
-import * as crm from './crm.mjs';
 import * as noContactar from './no_contactar.mjs';
 import { CATALOGO, BOTS_CON_AVISO, fuentesDe, losQueAtienden } from './bots.mjs';
 import * as secuencia from './secuencia.mjs';
@@ -363,7 +362,7 @@ export async function sinRespuesta(clientId, { dias, limite }) {
 // ---------------------------------------------------------------- reglas al enviar
 
 const CERRADOS = { respondio: 'ya respondió', positivo: 'es un positivo', derivo: 'derivó a otra persona',
-  negativo: 'dijo que no', baja: 'pidió la baja', en_crm: 'ya está en el CRM', descartado: 'está descartado' };
+  negativo: 'dijo que no', baja: 'pidió la baja', descartado: 'está descartado' };
 
 // Antes de que salga un mail: nadie de la supresión; y un mail nuevo (no una respuesta en el
 // hilo) no va a quien ya respondió o tiene una respuesta sin leer: eso lo decide `seguimiento`.
@@ -660,15 +659,8 @@ export async function hashReloj() {
 // Una vuelta del reloj: lee los buzones de los clientes con un bot que atiende el correo
 // (`seguimiento` o `correo`, según su equipo), del que hace
 // más tiempo que no se lee al más reciente, hasta el tiempo disponible; después despierta.
-export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } = {}) {
+export async function tick({ hasta = Date.now() + 40_000, fetchImpl } = {}) {
   const inicio = Date.now();
-  // Primero el CRM (docs/23): un positivo aprobado no espera a que se lean todos los buzones.
-  let cargasCrm;
-  try {
-    cargasCrm = await crm.procesarCola({ hasta: Math.min(hasta, Date.now() + 15_000), fetchImpl: crmFetch });
-  } catch (e) {
-    cargasCrm = [{ error: e.message }];
-  }
   const { rows } = await asOwner((c) => c.query(
     `select a.client_id, a.email from mailgw.account a
        join sdr.cliente_config k on k.client_id = a.client_id and k.bots_activos && $1::text[]
@@ -714,7 +706,7 @@ export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } 
       despertados.push({ cliente: clientId, bot, despertado: false, error: e.message });
     }
   }
-  const resultado = { ms: Date.now() - inicio, crm: cargasCrm, buzones, linkedin, ...(pases.length ? { secuencia: pases } : {}), despertados };
+  const resultado = { ms: Date.now() - inicio, buzones, linkedin, ...(pases.length ? { secuencia: pases } : {}), despertados };
   await asOwner((c) => c.query(`update sdr.reloj set ultimo_tick_at = now(), ultimo_resultado = $1 where id`, [JSON.stringify(resultado)]));
   return resultado;
 }

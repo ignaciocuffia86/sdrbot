@@ -741,7 +741,7 @@ test('asistente de alta: el estado sale de los datos, se pausa por paso y por ca
   };
   const paso = (d, k) => d.pasos.find((p) => p.clave === k);
   let d = await ver();
-  assert.equal(d.total, 13);
+  assert.equal(d.total, 12);
   assert.equal(d.listos, 0);
   assert.equal(paso(d, 'sdr').estado, 'por_hacer');
   assert.match(paso(d, 'empresa').falta, /activar el SDR/);
@@ -773,7 +773,7 @@ test('asistente de alta: el estado sale de los datos, se pausa por paso y por ca
   // Pausa por paso, no aplica y hecho a mano (sólo los que no se comprueban con datos).
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/linkedin', { estado: 'esperando' })).status, 400, 'hay que decir qué falta');
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/linkedin', { estado: 'esperando', que: 'Si contratan Dripify' })).status, 200);
-  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/crm', { estado: 'no_aplica' })).status, 200);
+  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/usuario', { estado: 'no_aplica' })).status, 200);
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/asci', { estado: 'listo' })).status, 200);
   // La cuenta de Grok y las routines se comprueban con lo que hacen los bots en el gateway.
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/grok', { estado: 'listo' })).status, 400);
@@ -782,10 +782,10 @@ test('asistente de alta: el estado sale de los datos, se pausa por paso y por ca
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/inventado', { estado: 'no_aplica' })).status, 404);
   d = await ver();
   assert.deepEqual([paso(d, 'linkedin').estado, paso(d, 'linkedin').que], ['esperando', 'Si contratan Dripify']);
-  assert.equal(paso(d, 'crm').estado, 'no_aplica');
+  assert.equal(paso(d, 'usuario').estado, 'no_aplica');
   assert.equal(paso(d, 'asci').estado, 'listo');
   assert.notEqual(paso(d, 'grok').estado, 'listo');
-  assert.equal(d.listos, 3, 'sdr, crm (no aplica) y asci; empresa espera la firma');
+  assert.equal(d.listos, 3, 'sdr, usuario (no aplica) y asci; empresa espera la firma');
   assert.equal(d.esperando, 2);
 
   // Volver a «por hacer».

@@ -26,7 +26,6 @@ import * as noContactar from '../sdr/no_contactar.mjs';
 import * as monitor from '../sdr/monitor.mjs';
 import { configurarDespertador, verDespertador, BOTS_CON_AVISO } from '../sdr/correo.mjs';
 import * as dripify from '../sdr/dripify.mjs';
-import * as crm from '../sdr/crm.mjs';
 import * as campanas from '../sdr/campanas.mjs';
 import * as carga from '../sdr/carga.mjs';
 import { leerBuzones } from './buzones_csv.mjs';
@@ -181,22 +180,6 @@ const V = {
       nota_max: { type: 'integer', minimum: 100, maximum: 300 },
       activo: { type: 'boolean' },
     } }),
-  crm: validator({ type: 'object', additionalProperties: false, minProperties: 1,
-    properties: {
-      // hubspot, o sheets para el cliente sin CRM que lleva una planilla de Google (docs/23 §14).
-      proveedor: { enum: ['hubspot', 'sheets'] },
-      planilla_url: { type: 'string', minLength: 40, maxLength: 500, pattern: '^https://docs\\.google\\.com/spreadsheets/d/[A-Za-z0-9_-]{20,}' },
-      token: { type: 'string', minLength: 20, maxLength: 500, pattern: '^\\S+$' },
-      origen_campo: { type: ['string', 'null'], maxLength: 100, pattern: '^$|^[a-z0-9_]+$' },
-      origen_valor: { type: ['string', 'null'], maxLength: 200 },
-      dueno_defecto: { type: ['string', 'null'], maxLength: 30, pattern: '^$|^[0-9]+$' },
-      campos_fijos: { type: 'object', maxProperties: 20, propertyNames: { pattern: '^[a-z0-9_]{1,100}$' },
-        additionalProperties: { type: 'string', minLength: 1, maxLength: 200 } },
-      estado: { enum: ['activa', 'pausada'] },
-      tope_dia: { type: 'integer', minimum: 1, maximum: 1000 },
-    } }),
-  crmProspecto: validator({ type: 'object', additionalProperties: false,
-    properties: { prospecto_id: { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' } } }),
   token: validator({ type: 'object', required: ['name', 'scopes'], additionalProperties: false,
     properties: { name: { type: 'string', minLength: 1, maxLength: 120 },
       scopes: { type: 'array', items: { enum: SCOPES }, minItems: 1, uniqueItems: true },
@@ -800,84 +783,6 @@ export const dripifyWebhook = async ({ user, params, body }) => {
   return r;
 };
 
-// ----- CRM (docs/23, capa 1): la conexión con HubSpot o con una planilla de Google Sheets
-// (§14), la cola de cargas y la vista previa. La conecta el cliente o Biguá; los campos fijos y el
-// tope por día, sólo Biguá.
-
-async function sdrActivo(user, clientId) {
-  await scoped(user, clientId, (c) => clienteExiste(c, clientId));
-  const { rowCount } = await asOwner((c) => c.query(`select 1 from sdr.cliente_config where client_id = $1`, [clientId]));
-  if (!rowCount) throw notFound('El SDR no está activado para este cliente.');
-}
-
-async function verCrm(clientId) {
-  const conexion = await asOwner((c) => crm.ver(c, clientId));
-  return { conexion, ...(conexion ? await crm.cargas(clientId) : { cargas: [], positivos_sin_cargar: [], conteo: {} }) };
-}
-
-export const crmVer = async ({ user, params }) => {
-  await scoped(user, params.client, (c) => clienteExiste(c, params.client));
-  return verCrm(params.client);
-};
-
-export const crmGuardar = async ({ user, params, body }) => {
-  const b = V.crm(body);
-  if (!isBigua(user) && (b.campos_fijos !== undefined || b.tope_dia !== undefined)) throw forbidden();
-  await sdrActivo(user, params.client);
-  const actual = await asOwner((c) => crm.ver(c, params.client));
-  const proveedor = b.proveedor ?? actual?.proveedor ?? 'hubspot';
-  if (proveedor === 'hubspot' && !actual?.token && !b.token) throw errors.invalid('Falta el token de la app privada de HubSpot.');
-  if (proveedor === 'sheets' && !(actual?.proveedor === 'sheets' && actual.planilla_url) && !b.planilla_url) {
-    throw errors.invalid('Falta la URL de la planilla de Google Sheets.');
-  }
-  if (proveedor === 'sheets' && ['token', 'origen_campo', 'dueno_defecto', 'campos_fijos'].some((k) => b[k] !== undefined && b[k] !== null)) {
-    throw errors.invalid('Con una planilla no hay token, propiedad de origen, dueño ni campos fijos: eso es de HubSpot.');
-  }
-  try {
-    await crm.configurar(params.client, b);
-  } catch (e) {
-    if (e.code === 'crm_error') throw errors.invalid(e.message);
-    throw e;
-  }
-  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.crm', {
-    proveedor: b.proveedor, planilla_url: b.planilla_url, token_nuevo: Boolean(b.token), origen_campo: b.origen_campo, dueno_defecto: b.dueno_defecto, estado: b.estado,
-    tope_dia: b.tope_dia, campos_fijos: b.campos_fijos ? Object.keys(b.campos_fijos) : undefined }));
-  return verCrm(params.client);
-};
-
-export const crmProbar = async ({ user, params }) => {
-  await sdrActivo(user, params.client);
-  try {
-    return { prueba: await crm.probar(params.client) };
-  } catch (e) {
-    if (e instanceof GatewayError) return { prueba: { listo: false, problemas: [e.message], avisos: [], duenos: [], propiedades: [] } };
-    throw e;
-  }
-};
-
-export const crmVistaPrevia = async ({ user, params, body }) => {
-  const b = V.crmProspecto(body);
-  await sdrActivo(user, params.client);
-  return { vista: await crm.vistaPrevia(params.client, b.prospecto_id) };
-};
-
-export const crmCargar = async ({ user, params, body }) => {
-  const b = V.crmProspecto(body);
-  if (!b.prospecto_id) throw errors.invalid('Falta prospecto_id.');
-  await sdrActivo(user, params.client);
-  const r = await crm.encolar(params.client, b.prospecto_id, { motivo: 'pedido', pedida_por: user.email });
-  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.crm.cargar', { prospecto_id: b.prospecto_id, carga: r.carga.id }));
-  return { ...r, ...(await verCrm(params.client)) };
-};
-
-export const crmReintentar = async ({ user, params }) => {
-  if (!/^\d{1,15}$/.test(params.id)) throw notFound('No existe esa carga.');
-  await sdrActivo(user, params.client);
-  const carga = await crm.reintentar(params.client, Number(params.id), user.email);
-  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.crm.reintentar', { carga: carga.id }));
-  return { carga, ...(await verCrm(params.client)) };
-};
-
 // ----- campañas (docs/21 §3.2 y §6.2; etapa C1)
 //
 // Las dos clases de usuario usan las mismas rutas: qué campo puede tocar cada uno según el modo del
@@ -1034,7 +939,7 @@ const OPS_PANEL = {
   'admin.domain.check': 'dominio verificado',
   'admin.sdr.dripify': 'cuenta de Dripify', 'admin.sdr.despertador': 'despertador', 'admin.user.create': 'alta de usuario', 'admin.user.bot': 'alta del usuario bot',
   'admin.sdr.aprobacion': 'aprobación decidida en el panel',
-  'admin.sdr.crm': 'conexión con el CRM', 'admin.sdr.crm.cargar': 'carga en el CRM pedida', 'admin.sdr.crm.reintentar': 'carga en el CRM reintentada',
+  
   'admin.token.create': 'token generado', 'admin.token.revoke': 'token revocado',
   'admin.sdr.campana.crear': 'campaña creada', 'admin.sdr.campana.guardar': 'campaña cambiada',
   'admin.sdr.campana.duplicar': 'campaña duplicada', 'admin.sdr.carga': 'carga de un archivo', 'admin.sdr.carga.deshacer': 'carga deshecha', 'admin.conexion.revocar': 'conexión de Claude desconectada',
@@ -1575,7 +1480,6 @@ export const resumenVer = async ({ user, params }) => {
             order by inicio desc limit 5`, [params.client])).rows : undefined,
       };
     }));
-    out.crm = await crm.estado(params.client);
     // «No contactar» desde el CRM (docs/35 §8.1): atrasada o con bajas esperando, necesita atención.
     out.no_contactar_sync = (await ncSync.estado(params.client)).filter((s) => s.atrasada || s.estado === 'sospechosa')
       .map((s) => ({ origen: s.origen, estado: s.estado, ultima_at: s.ultima_at, atrasada: s.atrasada }));
@@ -1803,7 +1707,6 @@ export const PASOS_ALTA = [
   { etapa: 'Correo', clave: 'buzones', titulo: 'Buzones' },
   { etapa: 'Correo', clave: 'dominios', titulo: 'Dominios: SPF, DKIM y DMARC' },
   { etapa: 'Canales', clave: 'linkedin', titulo: 'LinkedIn · Dripify' },
-  { etapa: 'Canales', clave: 'crm', titulo: 'CRM · HubSpot o planilla' },
   { etapa: 'Bots', clave: 'asci', titulo: 'Usuario de ASCI', manual: true },
   { etapa: 'Bots', clave: 'token', titulo: 'Acceso de los bots al gateway' },
   { etapa: 'Bots', clave: 'grok', titulo: 'Cuenta de Grok Bot' },
@@ -1843,7 +1746,6 @@ async function datosDelAlta(c, user, clientId) {
           + (select count(distinct t.familia) from mailgw.oauth_token t join mailgw.admin_user u on u.id = t.user_id
               where u.client_id = $1 and u.role = 'bot' and u.active and t.tipo = 'renovacion'
                 and t.revoked_at is null and t.used_at is null and t.expires_at > now()) as n`, [clientId])).rows[0].n;
-  const crmCx = (await c.query(`select proveedor, estado, token_enc, planilla_id, planilla_verificada_at from sdr.crm_conexion where client_id = $1`, [clientId])).rows[0];
   const titulos = Object.fromEntries(sdr.campos.map((x) => [x.clave, x.titulo]));
   const faltanCampos = (claves) => claves.filter((k) => titulos[k] && vacio(cfg[k])).map((k) => titulos[k]);
   const dominiosBuzones = [...new Set(buzones.map((b) => b.email.split('@')[1]))];
@@ -1866,10 +1768,6 @@ async function datosDelAlta(c, user, clientId) {
   const d = sdr.dripify;
   out.linkedin = d?.api_key && d?.ultimo_ok_at && !d?.ultimo_error ? { hecho: true }
     : { hecho: false, falta: !d?.api_key ? 'Sin la API key de Dripify.' : d.ultimo_error ? `Error: ${d.ultimo_error}` : 'Falta probar la conexión.' };
-  out.crm = crm.conectada(crmCx) && crmCx.estado === 'activa' ? { hecho: true }
-    : { hecho: false, falta: crm.conectada(crmCx) ? `La conexión está ${crmCx.estado}.`
-      : crmCx?.proveedor === 'sheets' && crmCx.planilla_id ? 'Falta verificar la planilla: la pestaña con el código que muestra el panel.'
-        : 'Ni HubSpot ni una planilla de Google Sheets están conectados.' };
   out.token = Number(tokens) ? { hecho: true }
     : { hecho: false, falta: 'Los bots no están conectados: en Grok, «Conectar» en el conector SDRBOT con tu usuario de Biguá, eligiendo este cliente (o un token vigente con el permiso sdr).' };
   // La cuenta de Grok y sus routines no se ven desde acá: se comprueban con lo que los bots hacen en
@@ -2006,7 +1904,6 @@ export const ALTA_DESDE_CLAUDE = {
   buzones: { como: 'fuera', motivo: 'La contraseña de cada buzón es un secreto: se carga en el panel (Canales → Correo, de a uno o con «Importar archivo»), nunca por el chat.' },
   dominios: { como: 'fuera', motivo: 'Se verifican después de cargar los buzones; dominios_ver dice qué publicar en el DNS.' },
   linkedin: { como: 'fuera', motivo: 'La API key de Dripify es un secreto: se carga en Administración → LinkedIn.' },
-  crm: { como: 'fuera', motivo: 'El token de HubSpot es un secreto, y la planilla se verifica en el panel: Canales → CRM.' },
   asci: { como: 'marcar' },
   token: { como: 'fuera', motivo: 'Se hace en Grok: «Conectar» en el conector SDRBOT, entrando con un usuario de Biguá y eligiendo ' +
     'el cliente (o con un token mgw_, que se ve una sola vez).' },
