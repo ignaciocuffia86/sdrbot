@@ -797,6 +797,33 @@ function textoConversacion(cuerpo) {
   return t || null;
 }
 
+// ¿Ya se recibió este evento? Dripify no manda un id de evento, así que se decide por lo que es:
+//   - a una persona se la invita y acepta una sola vez por perfil (se carga una sola vez);
+//   - la respuesta se avisa una sola vez por persona: es repetida si llega con el mismo cuerpo que
+//     una anterior, o mientras la anterior espera a que alguien la atienda;
+//   - un mensaje nuestro (mensaje 1, mensaje 2) puede llegar dos veces con el mismo cuerpo siendo
+//     dos mensajes: no se filtra (registra el evento y no despierta a nadie).
+// Devuelve el motivo, o null.
+async function webhookRepetido(c, clientId, { id, tipo, perfil, prospectoId, cuerpo }) {
+  if (tipo === 'invitacion' || tipo === 'conexion') {
+    const { rowCount } = await c.query(
+      `select 1 from sdr.dripify_evento where client_id = $1 and prospecto_id = $2 and tipo = $3 and perfil = $4 and procesado and id <> $5 limit 1`,
+      [clientId, prospectoId, tipo, perfil, id]);
+    return rowCount ? `ya se había registrado la ${tipo === 'invitacion' ? 'invitación' : 'conexión'} de esta persona` : null;
+  }
+  if (tipo === 'respuesta') {
+    const { rowCount: igual } = await c.query(
+      `select 1 from sdr.dripify_evento where client_id = $1 and prospecto_id = $2 and tipo = 'respuesta' and perfil = $3 and procesado
+          and id <> $4 and cuerpo = $5::jsonb limit 1`, [clientId, prospectoId, perfil, id, JSON.stringify(cuerpo ?? {})]);
+    if (igual) return 'esta respuesta ya se había recibido';
+    const { rowCount: esperando } = await c.query(
+      `select 1 from sdr.linkedin_respuesta where client_id = $1 and prospecto_id = $2 and origen = 'webhook' and estado = 'nuevo' limit 1`,
+      [clientId, prospectoId]);
+    if (esperando) return 'la respuesta anterior de esta persona todavía espera a que la atiendan';
+  }
+  return null;
+}
+
 export async function webhook(clientId, secreto, e, cuerpo) {
   const { rows } = await asOwner((c) => c.query(
     `select perfil, webhook_hash from sdr.dripify_cuenta where client_id = $1 and webhook_hash is not null`, [clientId]));
@@ -828,6 +855,10 @@ export async function webhook(clientId, secreto, e, cuerpo) {
       return { evento: id, atado: false };
     }
     if (tipo === 'desconocido') { await marcar(false, 'no se sabe qué evento es: agregar ?e=… a la URL del webhook'); return { evento: id, atado: true, tipo }; }
+    // Un webhook repetido (un reintento de Dripify) no duplica nada ni vuelve a despertar a nadie
+    // (docs/35 §7). El evento queda guardado, sin efecto.
+    const repetido = await webhookRepetido(c, clientId, { id, tipo, perfil, prospectoId: p.id, cuerpo });
+    if (repetido) { await marcar(false, `repetido: ${repetido}`); return { evento: id, atado: true, tipo, repetido: true }; }
     const meta = { bot: 'gateway', tarea: 'dripify', version: await versionActual(c, clientId) };
     const ev = { tipo: TIPOS_WEBHOOK[tipo], canal: 'linkedin', prospecto_id: p.id, ref: `dripify:webhook:${id}`, datos: { dripify_evento: id, perfil } };
     await insertarEvento(c, clientId, ev, meta);

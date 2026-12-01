@@ -32,7 +32,7 @@ import * as campanas from '../sdr/campanas.mjs';
 import * as carga from '../sdr/carga.mjs';
 import { leerBuzones } from './buzones_csv.mjs';
 import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.mjs';
-import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena } from '../sdr/bots.mjs';
+import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena, rosterIncoherente, sinReglas } from '../sdr/bots.mjs';
 
 const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false });
 const forbidden = () => new GatewayError('forbidden', 'No tenés permiso para esto.', 403);
@@ -183,7 +183,7 @@ const V = {
       dias: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'integer', minimum: 1, maximum: 7 } },
       espera_min: { type: 'integer', minimum: 1, maximum: 240 },
       apagar: { type: 'boolean' },
-      bot: { enum: ['seguimiento', 'orquestador'], default: 'seguimiento' },
+      bot: { enum: BOTS_CON_AVISO, default: 'seguimiento' },
     } }),
   dripify: validator({ type: 'object', additionalProperties: false, minProperties: 1,
     properties: {
@@ -634,7 +634,8 @@ async function leerSdr(c, user, clientId) {
     } : null;
     out.bots = BOTS;
     // Qué hace cada bot (docs/34), para el panel.
-    out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { etapa: CATALOGO_BOTS[b].etapa, descripcion: CATALOGO_BOTS[b].descripcion, legado: Boolean(CATALOGO_BOTS[b].legado) }]));
+    out.bots_con_aviso = BOTS_CON_AVISO;
+    out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { etapa: CATALOGO_BOTS[b].etapa, equipo: CATALOGO_BOTS[b].equipo ?? null, sin_reglas: Boolean(CATALOGO_BOTS[b].sinReglas), descripcion: CATALOGO_BOTS[b].descripcion, legado: Boolean(CATALOGO_BOTS[b].legado) }]));
     out.despertador = await verDespertador(c, clientId, 'seguimiento');
     out.despertadores = {};
     for (const b of BOTS_CON_AVISO) out.despertadores[b] = await verDespertador(c, clientId, b);
@@ -723,9 +724,21 @@ export const ajustesRestaurar = async ({ user, params, simular = false }) => {
 };
 
 // Sacar un bot que una campaña activa necesita la dejaría sin trabajar (docs/34 §5): no se puede.
+// Y dos bots con el mismo papel se pisan (docs/35 §4): un equipo es por etapa o por canal.
 async function controlarCadenas(clientId, bots) {
+  const verdes = sinReglas(bots);
+  if (verdes.length) {
+    throw errors.invalid(`Todavía no se ${verdes.length > 1 ? 'pueden' : 'puede'} activar ${verdes.join(', ')}: sus reglas no están publicadas (docs/35, entrega 4).`);
+  }
+  const choques = rosterIncoherente(bots);
+  if (choques.length) {
+    throw errors.invalid(`Esos bots no van juntos: ${choques.map((x) => `${x.bot} con ${x.con.join(' o ')} (${x.motivo})`).join('; ')}. ` +
+      'Un cliente usa el equipo por etapa o el equipo por canal.');
+  }
   const activas = (await asOwner((c) => c.query(
-    `select nombre, tipo, ajustes from sdr.campana where client_id = $1 and estado = 'activa' order by creado_at`, [clientId]))).rows;
+    `select k.nombre, k.tipo, k.ajustes, k.dripify_perfil,
+            (select coalesce(array_agg(b.account_id), '{}') from sdr.campana_buzon b where b.client_id = k.client_id and b.campana_id = k.id) as buzones
+       from sdr.campana k where k.client_id = $1 and k.estado = 'activa' order by k.creado_at`, [clientId]))).rows;
   const problemas = activas.map((k) => ({ k, faltan: faltanEnLaCadena(bots, k, TIPOS[k.tipo] ?? TIPOS.prospeccion) }))
     .filter((x) => x.faltan.length);
   if (problemas.length) {

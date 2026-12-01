@@ -34,7 +34,7 @@ esté completa, el Resumen muestra «Alta: N de 14 pasos listos».
 | | Acceso de los bots al gateway | Los bots están conectados por OAuth con el usuario bot del cliente (`31` §3.1), o hay un token vigente con el permiso `sdr` | |
 | | Cuenta de Grok Bot | Se comprueba solo: cada bot activo leyó sus reglas en el gateway (`reglas_manual` o una corrida) | |
 | | Routines | Se comprueba solo: cada routine de las reglas publicadas corrió una vez (su corrida con su bot y su tarea) | |
-| | Despertadores | Están los de los bots activos que los usan | |
+| | Despertadores | Están los de los bots activos que los usan: `orquestador` y `seguimiento`, o `orquestador`, `linkedin` y `correo` con el equipo por canal (`35`) | |
 
 Cada paso muestra qué preguntarle al cliente, qué le falta y, debajo, el mismo formulario o la misma
 tarjeta que en el resto del panel. Los pasos que se comprueban con datos no se pueden marcar listos
@@ -101,7 +101,7 @@ Cada dato vive en un solo lugar, según quién lo carga y para qué:
 | Canales | Lo que el cliente conecta y ve: buzones con su firma, dominios, CRM y el estado de LinkedIn y WhatsApp | Los dos |
 | Actividad | El monitor y la auditoría | Los dos |
 | Alta | El asistente de alta | Biguá |
-| ⚙ Administración | Operación (los bots activos del catálogo de `34`, cada uno con qué hace; no se puede sacar uno que una campaña activa necesita), bots y despertadores, **LinkedIn y WhatsApp** (por cada perfil de LinkedIn: la API key, la campaña, si invita sin nota y el webhook de Dripify; las reglas del turno de WhatsApp), usuarios y tokens | Biguá |
+| ⚙ Administración | Operación (los bots activos del catálogo de `34` y `35`, cada uno con qué hace; no se puede sacar uno que una campaña activa necesita, ni mezclar el equipo por etapa con el equipo por canal, ni activar un bot que todavía no tiene reglas), bots y despertadores, **LinkedIn y WhatsApp** (por cada perfil de LinkedIn: la API key, la campaña, si invita sin nota y el webhook de Dripify; las reglas del turno de WhatsApp), usuarios y tokens | Biguá |
 
 ## Desde Claude
 

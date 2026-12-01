@@ -1601,10 +1601,11 @@ function sdrTecnico(clientId, sdr, reload) {
     field('Calibración: mails nuevos que se aprueban en el chat', h('input', { name: 'calibracion_mails', type: 'number', min: 0, max: 500, value: t?.calibracion_mails ?? 20 }),
       t ? `Van ${t.calibracion_usadas} aprobados y enviados. En 0, los mails salen sin aprobación previa.` : 'Por defecto, 20.'),
     h('label', {}, 'Bots activos'),
-    h('p', { class: 'small muted' }, 'Un bot por tarea (docs/34): cada campaña activa necesita su productor (según sus Fuentes), el de contactos y el redactor, o el prospector de antes, que hace todo.'),
+    h('p', { class: 'small muted' }, 'Un cliente usa un equipo: por etapa (docs/34: un productor según las Fuentes de cada campaña, el de contactos, el redactor y seguimiento; o el prospector de antes, que hace todo) o por canal (docs/35: senales, guardian_crm, redactor, linkedin y correo). No se mezclan.'),
     h('div', { class: 'stack' }, sdr.bots.map((b) => h('label', { class: 'check', title: sdr.bots_catalogo?.[b]?.descripcion ?? '' },
-      h('input', { type: 'checkbox', name: 'bot', value: b, checked: t ? t.bots_activos.includes(b) : ['orquestador', 'prospector'].includes(b) }),
-      h('span', {}, h('b', {}, b), sdr.bots_catalogo?.[b] ? h('span', { class: 'small muted' }, ` · ${sdr.bots_catalogo[b].descripcion}`) : null)))),
+      h('input', { type: 'checkbox', name: 'bot', value: b, checked: t ? t.bots_activos.includes(b) : ['orquestador', 'prospector'].includes(b),
+        disabled: Boolean(sdr.bots_catalogo?.[b]?.sin_reglas) && !t?.bots_activos.includes(b) }),
+      h('span', {}, h('b', {}, b), sdr.bots_catalogo?.[b] ? h('span', { class: 'small muted' }, ` · ${sdr.bots_catalogo[b].equipo === 'canal' ? 'equipo por canal · ' : ''}${sdr.bots_catalogo[b].sin_reglas ? 'todavía sin reglas publicadas · ' : ''}${sdr.bots_catalogo[b].descripcion}`) : null)))),
     h('fieldset', {}, h('legend', {}, 'Modo de operación'),
       h('label', { class: 'check' }, h('input', { type: 'radio', name: 'modo', value: 'operado', checked: modo === 'operado' }),
         'Operado por Biguá: el volumen, los buzones y los mails extrapolados los decide Biguá'),
@@ -1637,9 +1638,18 @@ function sdrTecnico(clientId, sdr, reload) {
   return form;
 }
 
+// Las tarjetas de los despertadores de los bots activos que tienen uno.
+const despertadoresDe = (clientId, sdr, reload) => (sdr.bots_con_aviso ?? ['orquestador', 'seguimiento'])
+  .filter((b) => sdr.tecnico.bots_activos.includes(b) && AVISOS[b]).map((b) => despertadorCard(clientId, sdr, reload, b));
+
 const DIAS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
 
+// Un despertador por bot que atiende algo (sdr.bots_con_aviso): cuál es depende del equipo del cliente.
 const AVISOS = {
+  linkedin: { titulo: 'Despertador de linkedin', rutina: 'SDR · respuestas LinkedIn', bot: 'linkedin',
+    que: 'Cuando alguien responde por LinkedIn, el gateway despierta la routine «SDR · respuestas LinkedIn» del bot linkedin por su webhook. El aviso lleva sólo identificadores y cantidades.' },
+  correo: { titulo: 'Despertador de correo', rutina: 'SDR · respuestas correo', bot: 'correo',
+    que: 'Cuando llega correo, el gateway despierta la routine «SDR · respuestas correo» del bot correo por su webhook. El aviso lleva sólo identificadores y cantidades.' },
   seguimiento: { titulo: 'Despertador de seguimiento', rutina: 'SDR · respuestas', bot: 'seguimiento',
     que: 'Cuando llega correo, el gateway despierta la routine «SDR · respuestas» del bot seguimiento por su webhook.' },
   orquestador: { titulo: 'Despertador del orquestador', rutina: 'SDR · aprobaciones', bot: 'orquestador',
@@ -1805,8 +1815,7 @@ async function adminView({ clientId, data, base, reload }, sub) {
       const activos = sdr.tecnico.bots_activos;
       contenido = h('div', { class: 'stack' },
         h('p', { class: 'small muted' }, `Bots activos: ${activos.join(', ')}. Se cambian en Operación. Sin despertador, un bot corre sólo en su horario.`),
-        activos.includes('orquestador') ? despertadorCard(clientId, sdr, reload, 'orquestador') : null,
-        activos.includes('seguimiento') ? despertadorCard(clientId, sdr, reload, 'seguimiento') : null);
+        despertadoresDe(clientId, sdr, reload));
     }
   }
   return h('div', { class: 'side' }, nav, h('div', { class: 'stack' }, contenido));
@@ -2267,7 +2276,7 @@ const OPS = {
   'admin.domain.check': 'verificación de dominio', 'admin.domain.selectors': 'selectores DKIM',
   'admin.sdr.ajustes': 'cambio de ajustes del SDR', 'admin.sdr.campana.crear': 'campaña creada',
   'admin.sdr.campana.guardar': 'campaña cambiada', 'admin.sdr.campana.duplicar': 'campaña duplicada', 'admin.sdr.restaurar': 'ajustes vueltos a una versión anterior',
-  'admin.sdr.config': 'configuración técnica del SDR', 'admin.sdr.despertador': 'despertador de seguimiento',
+  'admin.sdr.config': 'configuración técnica del SDR', 'admin.sdr.despertador': 'despertador',
   'admin.sdr.despertador.apagar': 'despertador apagado',
   'admin.sdr.dripify': 'cuenta de Dripify', 'admin.sdr.dripify.webhook': 'URL del webhook de Dripify',
   'admin.sdr.no_contactar': 'alta en no contactar', 'admin.sdr.no_contactar.quitar': 'baja de no contactar',
@@ -2590,10 +2599,7 @@ async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
     case 'crm': return sdr.activo ? crmView(clientId, true, reload) : faltaSdr(base);
     case 'despertadores': {
       if (!sdr.activo) return faltaSdr(base);
-      const activos = sdr.tecnico.bots_activos;
-      return h('div', { class: 'stack' },
-        activos.includes('orquestador') ? despertadorCard(clientId, sdr, reload, 'orquestador') : null,
-        activos.includes('seguimiento') ? despertadorCard(clientId, sdr, reload, 'seguimiento') : null);
+      return h('div', { class: 'stack' }, despertadoresDe(clientId, sdr, reload));
     }
     default: return h('div');
   }

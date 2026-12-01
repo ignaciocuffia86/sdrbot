@@ -13,7 +13,7 @@ import { asRole } from '../store.mjs';
 import { GatewayError } from '../errors.mjs';
 import { cuentaParaBot, pasoDeEtapa, versionActual } from './store.mjs';
 import * as enCampana from './en_campana.mjs';
-import { CATALOGO, PASOS } from './bots.mjs';
+import { PASOS, tomaDe } from './bots.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -66,9 +66,9 @@ async function cupos(c, clientId, etapa, campanaId) {
 
 export async function tomar(clientId, { etapa, campana, cantidad }, meta) {
   if (!meta.bot) throw err('invalid_request', 'Pasar el bot que toma el trabajo.', 400);
-  const deEsteBot = CATALOGO[meta.bot]?.toma;
-  if (deEsteBot && deEsteBot !== etapa) {
-    throw err('etapa_de_otro_bot', `${meta.bot} toma trabajo de la etapa «${deEsteBot}», no de «${etapa}».`);
+  const deEsteBot = tomaDe(meta.bot);
+  if (deEsteBot.length && !deEsteBot.includes(etapa)) {
+    throw err('etapa_de_otro_bot', `${meta.bot} toma trabajo de la etapa «${deEsteBot.join('» o «')}», no de «${etapa}».`);
   }
   const n = Math.min(Math.max(1, cantidad ?? 10), MAX_TOMAR);
   return asClient(clientId, async (c) => {

@@ -322,3 +322,42 @@ test('despertador del orquestador: avisa las aprobaciones pendientes, primero la
   assert.ok(t.despertados.some((x) => x.cliente === C && x.bot === 'orquestador'));
   await correo.configurarDespertador(C, 'orquestador', { apagar: true });
 });
+
+test('equipo por canal: el reloj lee los buzones aunque no haya seguimiento, y el aviso al bot correo lleva sólo identificadores', async () => {
+  // El equipo de docs/35: correo atiende el mail en lugar de seguimiento.
+  await sdr.setConfig(C, { bots_activos: ['orquestador', 'redactor', 'linkedin', 'correo'] });
+  try {
+    await correo.configurarDespertador(C, 'correo', {
+      url: 'https://grok.test/hook/correo', clave: 'clave-del-bot-correo', hora_desde: 0, hora_hasta: 24, dias: [1, 2, 3, 4, 5, 6, 7], espera_min: 10,
+    });
+    // Lo que ya se le había avisado a seguimiento vuelve a estar por avisar.
+    const { rowCount } = await store.asOwner((c) => c.query(
+      `update sdr.correo set avisado_at = null, avisos = 0 where client_id = $1 and estado = 'nuevo'`, [C]));
+    assert.ok(rowCount > 0, 'hay correo sin atender');
+    const llamadas = [];
+    const fetchImpl = async (url, init) => { llamadas.push({ url, init }); return { ok: true, status: 200 }; };
+
+    // A seguimiento ya no le toca nada en este equipo; a linkedin, sólo LinkedIn.
+    await correo.configurarDespertador(C, 'seguimiento', { url: 'https://grok.test/hook/1', clave: 'clave-del-webhook', hora_desde: 0, hora_hasta: 24, dias: [1, 2, 3, 4, 5, 6, 7] });
+    await store.asOwner((c) => c.query(`update sdr.despertador set ultimo_aviso_at = null, fallas = 0 where client_id = $1`, [C]));
+    assert.match((await correo.despertar(C, 'seguimiento', { fetchImpl })).motivo, /no tiene aviso/);
+    await correo.configurarDespertador(C, 'seguimiento', { apagar: true });
+
+    const t = await correo.tick({ fetchImpl });
+    assert.ok(t.buzones.some((b) => b.cliente === C), 'el reloj lee los buzones del cliente sin seguimiento');
+    const aviso = t.despertados.find((x) => x.cliente === C && x.bot === 'correo');
+    assert.equal(aviso.despertado, true);
+    const llamada = llamadas.find((l) => l.url === 'https://grok.test/hook/correo');
+    assert.equal(llamada.init.headers.authorization, 'Bearer clave-del-bot-correo');
+    const cuerpo = JSON.parse(llamada.init.body);
+    assert.equal(cuerpo.motivo, 'correo');
+    assert.equal(cuerpo.correos_nuevos, rowCount);
+    for (const x of cuerpo.correos) assert.deepEqual(Object.keys(x).sort(), ['id', 'tipo'], 'ni remitente ni asunto');
+    assert.equal(cuerpo.linkedin, undefined);
+    assert.match(cuerpo.instruccion, /correo_revisar te da el detalle/);
+    assert.doesNotMatch(cuerpo.instruccion, /linkedin_revisar/);
+  } finally {
+    await correo.configurarDespertador(C, 'correo', { apagar: true });
+    await sdr.setConfig(C, { bots_activos: ['orquestador', 'prospector', 'seguimiento'] });
+  }
+});

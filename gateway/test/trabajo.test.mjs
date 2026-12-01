@@ -11,7 +11,7 @@ import { startServer } from '../src/server.mjs';
 import { gw } from './helpers.mjs';
 import { cargarPlaybooks } from '../src/sdr/playbooks.mjs';
 import path from 'node:path';
-import { faltanEnLaCadena, BOTS } from '../src/sdr/bots.mjs';
+import { faltanEnLaCadena, BOTS, CATALOGO, quienAtiende, quienEnvia, envioPorCanal, fuentesDe, rosterIncoherente, productoresDe, tomaDe, BOTS_CON_AVISO } from '../src/sdr/bots.mjs';
 import { faltantesParaActivar, TIPOS } from '../src/sdr/ajustes.mjs';
 import { sdrConfig } from '../src/admin/servicio.mjs';
 
@@ -234,9 +234,68 @@ test('catálogo: la cadena de cada campaña y lo que falta para activarla', asyn
     /«Campaña avisos» necesita buscador_avisos/);
 });
 
+test('catálogo por capacidades: quién produce, toma, envía y atiende en cada equipo (docs/35 §4)', async () => {
+  const porEtapa = ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'seguimiento'];
+  const porCanal = ['orquestador', 'senales', 'guardian_crm', 'redactor', 'linkedin', 'correo'];
+  // Con el equipo por etapa, seguimiento atiende los dos canales y nadie envía aparte.
+  assert.equal(quienAtiende(porEtapa, 'mail'), 'seguimiento');
+  assert.equal(quienAtiende(porEtapa, 'linkedin'), 'seguimiento');
+  assert.equal(quienEnvia(porEtapa, 'mail'), null);
+  assert.equal(envioPorCanal(porEtapa), false);
+  assert.deepEqual(fuentesDe('seguimiento', porEtapa), ['correo', 'linkedin']);
+  assert.deepEqual(fuentesDe('orquestador', porEtapa), ['aprobaciones']);
+  // Con el equipo por canal, cada canal tiene su bot.
+  assert.equal(quienAtiende(porCanal, 'mail'), 'correo');
+  assert.equal(quienAtiende(porCanal, 'linkedin'), 'linkedin');
+  assert.equal(quienEnvia(porCanal, 'linkedin'), 'linkedin');
+  assert.equal(envioPorCanal(porCanal), true);
+  assert.deepEqual(fuentesDe('correo', porCanal), ['correo']);
+  assert.deepEqual(fuentesDe('linkedin', porCanal), ['linkedin']);
+  assert.deepEqual(fuentesDe('redactor', porCanal), []);
+  assert.deepEqual(BOTS_CON_AVISO, ['orquestador', 'seguimiento', 'linkedin', 'correo']);
+  // Un bot puede tener más de un papel.
+  assert.deepEqual(productoresDe('apify'), ['scraper_apify', 'senales']);
+  assert.deepEqual(productoresDe('hubspot'), ['segmentador_hubspot', 'guardian_crm']);
+  assert.deepEqual(tomaDe('senales'), ['candidata']);
+  assert.deepEqual(tomaDe('guardian_crm'), ['crm']);
+
+  // La cadena de una campaña con el equipo por canal: quien trae las cuentas, quien busca contactos,
+  // el redactor y quien envía por cada canal que la campaña usa.
+  const apify = { tipo: 'prospeccion', ajustes: { origen_cuentas: 'apify' }, dripify_perfil: 'lara', buzones: ['b1'] };
+  assert.deepEqual(faltanEnLaCadena(porCanal, apify, TIPOS.prospeccion), []);
+  assert.deepEqual(faltanEnLaCadena(['orquestador', 'redactor', 'linkedin'], apify, TIPOS.prospeccion).map((f) => f.bot), ['senales', 'senales', 'correo']);
+  assert.deepEqual(faltanEnLaCadena(['orquestador', 'senales', 'redactor', 'correo'], apify, TIPOS.prospeccion).map((f) => f.bot), ['linkedin']);
+  assert.deepEqual(faltanEnLaCadena(['orquestador', 'senales', 'redactor', 'linkedin'], { ...apify, buzones: [] }, TIPOS.prospeccion), [], 'sólo LinkedIn: no hace falta correo');
+  // Con el equipo por etapa no se pide un bot de canal.
+  assert.deepEqual(faltanEnLaCadena(['scraper_apify', 'contactos_asci', 'redactor'], apify, TIPOS.prospeccion), []);
+
+  // Los dos equipos no se mezclan.
+  assert.deepEqual(rosterIncoherente(porEtapa), []);
+  assert.deepEqual(rosterIncoherente(porCanal), []);
+  assert.deepEqual(rosterIncoherente([...porEtapa, 'correo']).map((x) => [x.bot, x.con]), [['seguimiento', ['correo']]]);
+  assert.deepEqual(rosterIncoherente(['senales', 'contactos_asci', 'guardian_crm', 'documentador_crm']).map((x) => x.bot), ['senales', 'guardian_crm']);
+  assert.deepEqual(rosterIncoherente(['prospector', 'linkedin']).map((x) => x.bot), ['prospector']);
+
+  // senales toma candidatas, no cuentas con contactos; guardian_crm, la cola del CRM.
+  const deOtro = await call(tok.a, 'trabajo_tomar', { etapa: 'con_contactos', bot: 'senales', tarea: 'contactos' });
+  assert.equal(deOtro.error.code, 'etapa_de_otro_bot');
+  assert.equal((await call(tok.a, 'trabajo_tomar', { etapa: 'crm', bot: 'guardian_crm', tarea: 'crm' })).status, 200);
+
+  // Mientras no tengan reglas publicadas, los bots del equipo por canal no se activan.
+  const user = { role: 'bigua_admin', email: 'op@bigua.test', id: 1 };
+  await assert.rejects(sdrConfig({ user, params: { client: A }, body: { bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'correo'] } }),
+    /Todavía no se puede activar correo/);
+});
+
 test('catálogo: cada bot tiene sus reglas y sus routines, y cada uno toma de la etapa que dice', () => {
   const pb = cargarPlaybooks(path.resolve('../playbooks'));
   for (const bot of BOTS) {
+    // Los del equipo por canal entran al catálogo antes que sus reglas (docs/35, entrega 4): mientras
+    // tanto no se pueden activar. Cuando tengan su carpeta en playbooks/, se les saca la marca.
+    if (CATALOGO[bot].sinReglas) {
+      assert.ok(!pb.secciones.some((s) => s.bot === bot), `${bot} ya tiene reglas: sacarle sinReglas en bots.mjs`);
+      continue;
+    }
     assert.ok(pb.secciones.some((s) => s.bot === bot && s.tarea === '*'), `${bot} no tiene _bot.md`);
     assert.ok(pb.rutinas.some((r) => r.bot === bot), `${bot} no tiene routines`);
   }

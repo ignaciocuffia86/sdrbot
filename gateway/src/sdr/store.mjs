@@ -9,7 +9,7 @@ import { errors, GatewayError } from '../errors.mjs';
 import { CAMPOS, CAMPOS_CAMPANA, CAMPOS_EMPRESA, idiomaCorto, leerRegla, ordenar, pieDelMail, tieneLegado, tieneLegado024, tituloCampana, tituloDe } from './ajustes.mjs';
 import * as noContactar from './no_contactar.mjs';
 import * as enCampana from './en_campana.mjs';
-import { esProductor, productorDe } from './bots.mjs';
+import { esProductor, produce, productoresDe } from './bots.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -595,9 +595,9 @@ async function prepararCandidata(c, clientId, a, actual, destino, meta, aviso) {
   const k = destino ?? (actual?.campana_id ? await enCampana.porId(c, clientId, actual.campana_id) : null);
   if (k && esProductor(meta.bot)) {
     const origen = k.ajustes?.origen_cuentas || 'avisos_asci';
-    if (productorDe(origen) !== meta.bot) {
+    if (!produce(meta.bot, origen)) {
       throw new GatewayError('fuente_no_es_de_la_campana',
-        `La campaña ${enCampana.citaNombre(k.nombre)} toma sus cuentas de ${origen}: las trae ${productorDe(origen)}, no ${meta.bot}.`, 409);
+        `La campaña ${enCampana.citaNombre(k.nombre)} toma sus cuentas de ${origen}: las trae ${productoresDe(origen).join(' o ')}, no ${meta.bot}.`, 409);
     }
   }
   const estado = resto.estado ?? actual?.estado ?? 'en_investigacion';

@@ -6,6 +6,7 @@
 
 import { asRole } from '../store.mjs';
 import * as whatsapp from './whatsapp.mjs';
+import { esProductor, quienAtiende } from './bots.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 const MAX = 300;
@@ -65,8 +66,10 @@ export function canales({ cfg, calibracion, buzones, dripify, wa }) {
   const modoEnvio = calibrando ? 'supervisado' : 'autonomo';
   const calTexto = calibrando ? `calibración ${calibracion.usados} de ${calibracion.total}` : 'calibración terminada';
   const activos = buzones.filter((b) => b.status === 'active').length;
+  // Quién atiende las respuestas en este equipo: seguimiento, o los bots de cada canal.
+  const atiende = [...new Set(['mail', 'linkedin'].map((canal) => quienAtiende(bots, canal)).filter(Boolean))];
   const out = [
-    { clave: 'prospeccion', titulo: 'Prospección', ruta: 'ASCI → registro', modo: bots.includes('prospector') ? 'autonomo' : 'apagado',
+    { clave: 'prospeccion', titulo: 'Prospección', ruta: 'ASCI → registro', modo: bots.includes('prospector') || bots.some(esProductor) ? 'autonomo' : 'apagado',
       detalle: cfg?.ajustes?.cuentas_por_dia ? `${cfg.ajustes.cuentas_por_dia} cuentas nuevas por día` : 'cuentas nuevas con aviso reciente' },
     { clave: 'correo', titulo: 'Correo', ruta: 'buzones → prospectos', modo: activos ? modoEnvio : 'apagado',
       detalle: activos ? `${activos} ${activos === 1 ? 'buzón' : 'buzones'} · ${calTexto}` : 'sin buzones activos' },
@@ -78,8 +81,8 @@ export function canales({ cfg, calibracion, buzones, dripify, wa }) {
       pausado: Boolean(wa?.pausado),
       detalle: !wa?.activo ? 'no activado' : wa.pausado ? `en pausa: ${wa.pausa_motivo ?? 'bloqueo'}`
         : `${wa.hoy.enviados} de ${wa.hoy.tope_dia} hoy · ${wa.aprobar_primero ? 'primer mensaje con OK' : 'sin OK previo'}` },
-    { clave: 'respuestas', titulo: 'Respuesta a interesados', ruta: 'seguimiento → canal del prospecto',
-      modo: bots.includes('seguimiento') ? 'supervisado' : 'apagado', detalle: 'siempre con el OK del operador' },
+    { clave: 'respuestas', titulo: 'Respuesta a interesados', ruta: `${atiende.join(' y ') || 'seguimiento'} → canal del prospecto`,
+      modo: atiende.length ? 'supervisado' : 'apagado', detalle: 'siempre con el OK del operador' },
   ];
   return out;
 }

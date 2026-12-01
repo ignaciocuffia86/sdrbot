@@ -333,6 +333,22 @@ test('webhook de la campaña: secreto en la URL, eventos por tipo y la respuesta
   assert.equal(cuerpoAviso.motivo, 'linkedin');
   assert.equal(cuerpoAviso.linkedin_nuevos, 1);
   assert.match(cuerpoAviso.instruccion, /linkedin_revisar/);
+
+  // Un webhook repetido (un reintento de Dripify) no duplica eventos ni respuestas, ni vuelve a despertar.
+  const otraVez = await hook(ruta, null, { ...cuerpo, linkedinConversation: [{ from: 'Ana', text: 'Hola, sí, contame más. ¿El martes?' }] });
+  assert.equal(otraVez.body.data.repetido, true);
+  // Con otro cuerpo, mientras la primera espera a que la atiendan, tampoco suma otra.
+  const distinta = await hook(ruta, 'respuesta', { ...cuerpo, intento: 2 });
+  assert.equal(distinta.body.data.repetido, true);
+  assert.equal((await hook(ruta, 'conexion', cuerpo)).body.data.repetido, true);
+  assert.equal((await hook(ruta, 'invitacion', { ...cuerpo, intento: 2 })).body.data.repetido, true);
+  const h2 = await ok(tok.c, 'registro_historia', { prospecto_id: P.ana.id, ...META });
+  assert.deepEqual(h2.eventos.filter((x) => x.canal === 'linkedin').map((x) => x.tipo),
+    ['linkedin.cargado', 'linkedin.invitacion', 'linkedin.conexion', 'respuesta']);
+  assert.equal((await ok(tok.c, 'linkedin_revisar', { sincronizar: false, bot: 'seguimiento', tarea: 'respuestas' })).total, 1);
+  const repetidos = (await sql(`select error from sdr.dripify_evento where client_id = $1 and error like 'repetido:%'`, [C])).rows;
+  assert.equal(repetidos.length, 4, 'los repetidos quedan guardados, sin efecto');
+  assert.equal((await correo.despertar(C, 'seguimiento', { fetchImpl, ahora: new Date(Date.now() + 30 * 60_000) })).motivo, 'nada nuevo');
 });
 
 test('dripify_conversacion y dripify_responder: lee de Dripify, contesta y a un positivo sólo con aprobación', async () => {

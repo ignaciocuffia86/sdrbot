@@ -1,6 +1,7 @@
 # SDRBot v2: un canal activo por persona y un equipo de bots por canal
 
-Estado: **diseño, 01/12/2026. Nada construido.** Sale de dos documentos de Biguá del mismo día,
+Estado: **diseño del 01/12/2026, con las decisiones de §3 confirmadas por Biguá ese día. Entrega 1
+construida (§15); el resto, sin construir.** Sale de dos documentos de Biguá del mismo día,
 «Integraciones · Grok Bots, SDRBot y plataformas satélite» (a dónde hay que llegar) y «Requerimiento
 técnico para acomodar la plataforma al diseño del piloto Crombie» (el delta, cambios G1 a G10), y del
 tablero «Crombie · Equipo de Grok Bots». El requerimiento se escribió mirando la base y el playbook
@@ -48,14 +49,14 @@ Lo que el requerimiento pedía verificar, y lo que apareció y no estaba en él.
 | V10 | Una llamada sin permiso queda en `mailgw.audit_log` con su código de error | `ops.mjs`, `runOp()` | El criterio de G6 sobre la auditoría ya se cumple |
 | V11 | `trabajo_tomar` admite una sola etapa por bot y `faltanEnLaCadena` pide un productor, un bot de contactos y el `redactor` por su id | `bots.mjs`, `trabajo.mjs` | `senales` produce y busca contactos; `guardian_crm` produce, documenta y sincroniza. El catálogo tiene que admitir varios papeles por bot |
 | V12 | Pasar una cuenta a `en_contacto` exige que a alguien ya se le haya escrito o tenga una aprobación pedida | `trabajo.mjs`, `controlarPaso()` | Con `con_textos` en el medio cambia quién hace ese paso (§6.2) |
-| V13 | El monitor del panel y varios mensajes de error nombran a `prospector` y `seguimiento` | `monitor.mjs`, `correo.mjs`, `dripify.mjs` | Se corrigen junto con V1 |
+| V13 | El monitor del panel y varios mensajes de error nombran a `prospector` y `seguimiento` | `monitor.mjs`, `correo.mjs`, `dripify.mjs` | El monitor se corrige con V1. Los mensajes de error y el `proximo_paso` («seguimiento: leer la respuesta») quedan para la entrega 3, que toca las respuestas |
 
 ## 3. Decisiones
 
-Las del requerimiento (§9 de ese documento) y las que salen de leer el código. Todas son
-recomendaciones hasta que Biguá las confirme.
+Las del requerimiento (§9 de ese documento) y las que salen de leer el código. **Confirmadas por
+Biguá el 01/12/2026.**
 
-| # | Pregunta | Recomendación | Por qué |
+| # | Pregunta | Decisión | Por qué |
 |---|---|---|---|
 | D1 | ¿Equipo por canal (B) o por etapa (A)? | **B, directo.** Plan de respaldo: si el 8/12 la entrega 2 (§11) no está en canario, Crombie sale por LinkedIn con el equipo de hoy más la entrega 3 | Crombie no tiene datos: arrancar con A obliga a migrar el equipo y las reglas en pleno piloto |
 | D2 | ¿Dónde vive el Vocero? | En **otra cuenta de Grok Bot**, con una credencial que sólo tiene `reporte` | Lee correo de terceros. En la cuenta de los demás bots compartiría conector y permisos |
@@ -96,9 +97,12 @@ Lo que pasa a usarlas: el reloj (V1), los despertadores (V2), el monitor y los m
 (V13), `trabajo_tomar` (V11) y `faltanEnLaCadena`, que además pide `linkedin` si la campaña tiene
 perfil y `correo` si tiene buzones.
 
-Equipos que no se mezclan (`roster_incoherente`): `seguimiento` con `linkedin` o `correo`;
-`prospector` con los de tarea única; `senales` con `scraper_apify` o `contactos_asci`; `guardian_crm`
-con `segmentador_hubspot` o `documentador_crm`.
+Equipos que no se mezclan (`rosterIncoherente`): `seguimiento` con `linkedin` o `correo`;
+`prospector` con `senales`, `linkedin` o `correo`; `senales` con `scraper_apify` o `contactos_asci`;
+`guardian_crm` con `segmentador_hubspot` o `documentador_crm`.
+
+Un bot entra al catálogo antes que sus reglas: mientras no tenga su carpeta en `playbooks/` lleva la
+marca `sinReglas` y el panel no deja activarlo (entrega 4).
 
 Los ids de hoy no se renombran y `bairesqa` no cambia de equipo.
 
@@ -223,9 +227,12 @@ son el permiso de la credencial y los controles de cada herramienta.
 
 Lo que se construye, cualquiera sea el resultado:
 
-1. **Webhook idempotente (V4).** `sdr.dripify_evento.huella`: el hash de perfil, tipo, URL y el id
-   de evento del cuerpo si lo trae; si no, la ventana de tiempo. Única por cliente. Y una sola
-   `linkedin_respuesta` en `nuevo` y sin texto por persona.
+1. **Webhook idempotente (V4).** Dripify no manda un id de evento, así que un repetido se reconoce
+   por lo que es: la invitación y la conexión valen una vez por persona y perfil; una respuesta es
+   repetida si llega con el mismo cuerpo que una anterior o mientras la anterior espera a que la
+   atiendan. Un mensaje nuestro no se filtra: el mensaje 1 y el 2 pueden llegar con el mismo cuerpo.
+   El repetido queda guardado en `sdr.dripify_evento`, sin efecto. Si la fase 0 muestra que el cuerpo
+   trae un id de evento, se pasa a usarlo.
 2. **Aceptación:** actualiza el registro y no despierta a nadie.
 3. **Respuesta:** crea la fila en `nuevo` aunque no haya texto, deja a la persona en `respondio` con
    `canal_activo` nulo, y despierta a quien atiende `linkedin`.
@@ -393,3 +400,24 @@ cambios en ASCI o en el conector de Apify.
 2. Confirmar D1 a D10, o corregirlas.
 3. Una cuenta real de Dripify para la fase 0.
 4. De Crombie: criterios de HubSpot, base de remarketing, remitentes del Vocero y campañas iniciales.
+
+## 15. Lo construido en la entrega 1
+
+Sin migración y sin cambio de comportamiento para los equipos de hoy.
+
+| Qué | Dónde |
+|---|---|
+| El catálogo con papeles por bot (`origenes`, `toma`, `envia`, `atiende`, `avisos`) y los cinco bots del equipo por canal, con `sinReglas` | `gateway/src/sdr/bots.mjs` |
+| `quienAtiende`, `quienEnvia`, `envioPorCanal`, `fuentesDe`, `rosterIncoherente`; `faltanEnLaCadena` pide además quien envía por cada canal de la campaña | `bots.mjs` |
+| El reloj lee los buzones de los clientes con un bot que atiende el correo, sea `seguimiento` o `correo` (V1) | `correo.mjs`, `tick()` |
+| Despertadores por fuente: correo, LinkedIn y aprobaciones, cada una al bot que la atiende en el equipo del cliente. El aviso a `linkedin` y `correo` lleva sólo ids y cantidades; el de `seguimiento` y el del `orquestador` no cambian (V2, V3) | `correo.mjs`, `despertar()` |
+| Webhook de Dripify idempotente (V4) | `dripify.mjs`, `webhookRepetido()` |
+| `trabajo_tomar` admite bots que toman de más de una etapa; un productor se valida por sus orígenes (V11) | `trabajo.mjs`, `store.mjs` |
+| Panel: los bots nuevos en Operación (deshabilitados hasta tener reglas), el control de equipos que no se mezclan, una tarjeta de despertador por bot activo que tiene uno, y el monitor por capacidades (V13) | `servicio.mjs`, `monitor.mjs`, `static/app.js` |
+
+El paso «Despertadores» del alta ya salía de los bots con aviso: con el equipo por canal pide el del
+`orquestador`, el de `linkedin` y el de `correo`. Los despertadores siguen fuera del MCP del panel
+(la clave del webhook es un secreto).
+
+Pruebas: `trabajo.test.mjs` (capacidades, cadenas y equipos), `correo.test.mjs` (el reloj y el aviso
+con el equipo por canal) y `dripify.test.mjs` (webhook repetido).

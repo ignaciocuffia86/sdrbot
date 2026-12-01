@@ -1,13 +1,14 @@
 // Memoria del correo (etapa 2 de docs/09): leer los INBOX de los buzones del cliente, atar cada
 // respuesta, respuesta automática, rebote y baja a su envío y a su prospecto, documentarlo en el
-// registro y despertar al bot `seguimiento` por el webhook de su routine.
+// registro y despertar al bot que atiende el correo (`seguimiento`, o `correo` con el equipo por
+// canal de docs/35) por el webhook de su routine.
 //
 // Sin LLM: lo que se puede decidir con cabeceras (el hilo, el informe de entrega, Auto-Submitted)
 // lo decide el gateway; lo que hay que leer (qué quiso decir la persona) lo decide el bot.
 //
 // Dos caminos llegan acá:
-//   - el reloj (POST /cron/correo, pg_cron en Supabase): todos los clientes con `seguimiento`
-//     activo, cada pocos minutos, y después el despertador;
+//   - el reloj (POST /cron/correo, pg_cron en Supabase): todos los clientes con un bot que atiende
+//     el correo, cada pocos minutos, y después el despertador;
 //   - la herramienta correo_revisar: un bot lee en el momento los buzones de su cliente.
 // Los dos usan el mismo cursor por buzón y el mismo permiso de unos segundos (ocupado_hasta).
 
@@ -21,6 +22,7 @@ import { insertarEvento, aplicarEvento, versionActual, SQL_BIGUA_DECIDE, esDelRe
 import * as dripify from './dripify.mjs';
 import * as crm from './crm.mjs';
 import * as noContactar from './no_contactar.mjs';
+import { CATALOGO, BOTS_CON_AVISO, fuentesDe, losQueAtienden } from './bots.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -483,56 +485,68 @@ function enHorario(d, tz, ahora = new Date()) {
   return d.dias.includes(dia) && hora >= d.hora_desde && hora < d.hora_hasta;
 }
 
-// Qué despierta a cada bot: correo y respuestas de LinkedIn a seguimiento, aprobaciones
-// pendientes al orquestador. Cada parte es una tabla con su marca de aviso.
+// Qué despierta a un bot (docs/35 §8.5). Las fuentes son tres: el correo que llegó, las respuestas
+// de LinkedIn y las aprobaciones pendientes. Quién atiende cada una lo dice el equipo del cliente
+// (fuentesDe, bots.mjs): con el equipo por etapa, correo y LinkedIn van juntos a seguimiento; con el
+// equipo por canal, cada una a su bot. Cada fuente es una tabla con su marca de aviso.
 // $1 cliente, $2 tope de avisos por ítem, $3 minutos antes de volver a avisar lo mismo.
+// item: lo que lleva el aviso de siempre. minimo: sólo identificadores, para los bots del equipo por
+// canal (nada de lo que escribió o de cómo se llama un prospecto viaja a un webhook).
 const FUENTES = {
-  seguimiento: {
-    partes: [
-      {
-        nombre: 'correos', tabla: 'correo', columna: 'avisado_at',
-        sql: `select id, tipo, de, asunto from sdr.correo
-               where client_id = $1 and estado = 'nuevo' and avisos < $2
-                 and (avisado_at is null or avisado_at < now() - make_interval(mins => $3))
-               order by id limit 50`,
-        item: (x) => ({ id: Number(x.id), tipo: x.tipo, de: x.de, asunto: x.asunto }),
-      },
-      {
-        nombre: 'linkedin', tabla: 'linkedin_respuesta', columna: 'avisado_at',
-        sql: `select l.id, p.nombre from sdr.linkedin_respuesta l join sdr.prospecto p on p.id = l.prospecto_id
-               where l.client_id = $1 and l.estado = 'nuevo' and l.avisos < $2
-                 and (l.avisado_at is null or l.avisado_at < now() - make_interval(mins => $3))
-               order by l.id limit 50`,
-        item: (x) => ({ id: Number(x.id), de: x.nombre }),
-      },
-    ],
-    cuerpo: (p) => ({
-      motivo: p.linkedin.length && !p.correos.length ? 'linkedin' : p.linkedin.length ? 'correo y linkedin' : 'correo',
-      correos_nuevos: p.correos.length,
-      correos: p.correos.slice(0, 20),
-      ...(p.linkedin.length ? { linkedin_nuevos: p.linkedin.length, linkedin: p.linkedin.slice(0, 20) } : {}),
-      instruccion: 'Llegaron respuestas para atender. Seguí tus reglas de la tarea respuestas: correo_revisar y linkedin_revisar te dan el detalle.',
-    }),
+  correo: {
+    nombre: 'correos', tabla: 'correo', columna: 'avisado_at',
+    sql: `select id, tipo, de, asunto from sdr.correo
+           where client_id = $1 and estado = 'nuevo' and avisos < $2
+             and (avisado_at is null or avisado_at < now() - make_interval(mins => $3))
+           order by id limit 50`,
+    item: (x) => ({ id: Number(x.id), tipo: x.tipo, de: x.de, asunto: x.asunto }),
+    minimo: (x) => ({ id: Number(x.id), tipo: x.tipo }),
   },
-  orquestador: {
-    partes: [{
-      nombre: 'aprobaciones', tabla: 'aprobacion', columna: 'avisada_at',
-      sql: `select a.id, a.tipo, a.pedida_por, p.nombre as prospecto from sdr.aprobacion a
-              left join sdr.prospecto p on p.id = a.prospecto_id
-             where a.client_id = $1 and a.estado = 'pendiente' and a.avisos < $2 and ${SQL_BIGUA_DECIDE}
-               and (a.avisada_at is null or a.avisada_at < now() - make_interval(mins => $3))
-             order by (a.tipo = 'respuesta_positivo') desc, a.creado_at limit 50`,
-      item: (x) => ({ id: x.id, tipo: x.tipo, pedida_por: x.pedida_por, prospecto: x.prospecto }),
-    }],
-    cuerpo: (p) => ({
-      motivo: 'aprobaciones',
-      aprobaciones_nuevas: p.aprobaciones.length,
-      aprobaciones: p.aprobaciones.slice(0, 20),
-      instruccion: 'Hay aprobaciones para presentarle al operador. Seguí tus reglas de la tarea aprobaciones: registro_aprobaciones te da el detalle.',
-    }),
+  linkedin: {
+    nombre: 'linkedin', tabla: 'linkedin_respuesta', columna: 'avisado_at',
+    sql: `select l.id, p.nombre from sdr.linkedin_respuesta l join sdr.prospecto p on p.id = l.prospecto_id
+           where l.client_id = $1 and l.estado = 'nuevo' and l.avisos < $2
+             and (l.avisado_at is null or l.avisado_at < now() - make_interval(mins => $3))
+           order by l.id limit 50`,
+    item: (x) => ({ id: Number(x.id), de: x.nombre }),
+    minimo: (x) => ({ id: Number(x.id) }),
+  },
+  aprobaciones: {
+    nombre: 'aprobaciones', tabla: 'aprobacion', columna: 'avisada_at',
+    sql: `select a.id, a.tipo, a.pedida_por, p.nombre as prospecto from sdr.aprobacion a
+            left join sdr.prospecto p on p.id = a.prospecto_id
+           where a.client_id = $1 and a.estado = 'pendiente' and a.avisos < $2 and ${SQL_BIGUA_DECIDE}
+             and (a.avisada_at is null or a.avisada_at < now() - make_interval(mins => $3))
+           order by (a.tipo = 'respuesta_positivo') desc, a.creado_at limit 50`,
+    item: (x) => ({ id: x.id, tipo: x.tipo, pedida_por: x.pedida_por, prospecto: x.prospecto }),
   },
 };
-export const BOTS_CON_AVISO = Object.keys(FUENTES);
+
+// El cuerpo del aviso. p: { correos?, linkedin?, aprobaciones? } con los ítems de cada fuente del bot.
+function cuerpoDelAviso(p) {
+  const out = {};
+  if (p.correos || p.linkedin) {
+    const co = p.correos ?? [];
+    const li = p.linkedin ?? [];
+    const herramientas = [p.correos ? 'correo_revisar' : null, p.linkedin ? 'linkedin_revisar' : null].filter(Boolean);
+    Object.assign(out, {
+      motivo: li.length && !co.length ? 'linkedin' : li.length ? 'correo y linkedin' : 'correo',
+      ...(p.correos ? { correos_nuevos: co.length, correos: co.slice(0, 20) } : {}),
+      ...(li.length ? { linkedin_nuevos: li.length, linkedin: li.slice(0, 20) } : {}),
+      instruccion: `Llegaron respuestas para atender. Seguí tus reglas de la tarea respuestas: ${herramientas.join(' y ')} te ${herramientas.length > 1 ? 'dan' : 'da'} el detalle.`,
+    });
+  }
+  if (p.aprobaciones) {
+    Object.assign(out, {
+      motivo: out.motivo ? `${out.motivo} y aprobaciones` : 'aprobaciones',
+      aprobaciones_nuevas: p.aprobaciones.length,
+      aprobaciones: p.aprobaciones.slice(0, 20),
+      instruccion: out.instruccion ?? 'Hay aprobaciones para presentarle al operador. Seguí tus reglas de la tarea aprobaciones: registro_aprobaciones te da el detalle.',
+    });
+  }
+  return out;
+}
+export { BOTS_CON_AVISO };
 
 // Despierta al bot de un cliente si hay algo nuevo sin avisar. Agrupa: un aviso con la lista,
 // a lo sumo uno cada espera_min minutos; si el webhook falla, reintenta en el próximo tick con
@@ -543,7 +557,7 @@ const postDespertador = (url, init) => postWebhook(url, { headers: init.headers,
 
 export async function despertar(clientId, bot = 'seguimiento', { fetchImpl = postDespertador, ahora = new Date() } = {}) {
   const { rows } = await asOwner((c) => c.query(
-    `select d.*, coalesce(k.zona_horaria, 'America/Argentina/Buenos_Aires') as zona_horaria
+    `select d.*, coalesce(k.zona_horaria, 'America/Argentina/Buenos_Aires') as zona_horaria, k.bots_activos
        from sdr.despertador d left join sdr.cliente_config k on k.client_id = d.client_id
       where d.client_id = $1 and d.bot = $2 and d.activo`, [clientId, bot]));
   const d = rows[0];
@@ -552,16 +566,21 @@ export async function despertar(clientId, bot = 'seguimiento', { fetchImpl = pos
   const desde = d.ultimo_aviso_at ? (ahora - new Date(d.ultimo_aviso_at)) / 60_000 : Infinity;
   const espera = d.fallas > 0 ? Math.min(2 ** d.fallas, 60) : d.espera_min;
   if (desde < espera) return { despertado: false, motivo: 'esperando para agrupar' };
-  const fuente = FUENTES[bot];
-  if (!fuente) return { despertado: false, motivo: `el bot ${bot} no tiene aviso` };
+  // Lo que le toca a este bot en el equipo del cliente. Un despertador cargado para un bot que no
+  // está entre los activos se evalúa como si lo estuviera (el reloj sólo despierta a los activos).
+  const equipo = d.bots_activos ?? [];
+  const partes = fuentesDe(bot, equipo.includes(bot) ? equipo : [...equipo, bot]).map((f) => FUENTES[f]);
+  if (!partes.length) return { despertado: false, motivo: `el bot ${bot} no tiene aviso` };
   const filas = await asClient(clientId, async (c) => {
     const out = {};
-    for (const parte of fuente.partes) out[parte.nombre] = (await c.query(parte.sql, [clientId, AVISOS_MAX, REAVISO_MIN])).rows;
+    for (const parte of partes) out[parte.nombre] = (await c.query(parte.sql, [clientId, AVISOS_MAX, REAVISO_MIN])).rows;
     return out;
   });
-  const items = fuente.partes.reduce((n, parte) => n + filas[parte.nombre].length, 0);
+  const items = partes.reduce((n, parte) => n + filas[parte.nombre].length, 0);
   if (!items) return { despertado: false, motivo: 'nada nuevo' };
-  const cuerpo = { cliente: clientId, ...fuente.cuerpo(Object.fromEntries(fuente.partes.map((parte) => [parte.nombre, filas[parte.nombre].map(parte.item)]))) };
+  const minimo = CATALOGO[bot]?.equipo === 'canal';
+  const cuerpo = { cliente: clientId, ...cuerpoDelAviso(Object.fromEntries(
+    partes.map((parte) => [parte.nombre, filas[parte.nombre].map((minimo && parte.minimo) || parte.item)]))) };
   let estado = null;
   let error = null;
   try {
@@ -583,7 +602,7 @@ export async function despertar(clientId, bot = 'seguimiento', { fetchImpl = pos
               fallas = case when $4::text is null then 0 else fallas + 1 end
         where client_id = $1 and bot = $2`, [clientId, bot, estado, error]);
     if (!error) {
-      for (const parte of fuente.partes) {
+      for (const parte of partes) {
         if (!filas[parte.nombre].length) continue;
         await c.query(`update sdr.${parte.tabla} set ${parte.columna} = now(), avisos = avisos + 1 where client_id = $1 and id = any($2)`,
           [clientId, filas[parte.nombre].map((r) => r.id)]);
@@ -605,7 +624,8 @@ export async function hashReloj() {
   return rows[0]?.secreto_hash ?? null;
 }
 
-// Una vuelta del reloj: lee los buzones de los clientes con `seguimiento` activo, del que hace
+// Una vuelta del reloj: lee los buzones de los clientes con un bot que atiende el correo
+// (`seguimiento` o `correo`, según su equipo), del que hace
 // más tiempo que no se lee al más reciente, hasta el tiempo disponible; después despierta.
 export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } = {}) {
   const inicio = Date.now();
@@ -618,10 +638,10 @@ export async function tick({ hasta = Date.now() + 40_000, fetchImpl, crmFetch } 
   }
   const { rows } = await asOwner((c) => c.query(
     `select a.client_id, a.email from mailgw.account a
-       join sdr.cliente_config k on k.client_id = a.client_id and 'seguimiento' = any(k.bots_activos)
+       join sdr.cliente_config k on k.client_id = a.client_id and k.bots_activos && $1::text[]
        left join sdr.buzon_cursor b on b.account_id = a.id
       where a.status = 'active'
-      order by b.revisado_at nulls first`));
+      order by b.revisado_at nulls first`, [losQueAtienden('mail')]));
   const buzones = [];
   for (const r of rows) {
     if (Date.now() > hasta) { buzones.push({ cliente: r.client_id, buzon: r.email, salteado: 'sin tiempo' }); continue; }
