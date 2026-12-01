@@ -392,6 +392,11 @@ test('respuesta a un positivo: exige aprobación aunque la calibración haya ter
   assert.equal(ajeno.error.code, 'destinatario_no_coincide');
   const ap = await ok(tok.a, 'registro_pedir_aprobacion', { bot: 'seguimiento', tipo: 'respuesta_positivo', prospecto_id: ids.laura, contenido: { buzon: BUZON, texto } });
   await ok(tok.a, 'registro_aprobar', { id: ap.aprobacion.id, decision: 'aprobada', operador: 'Ignacio' });
+  // El estado «en_crm» ya no existe (docs/35 §20): la base no lo acepta, así que nadie queda fuera de
+  // la aprobación obligatoria por un estado viejo (Vercel Security Review, hallazgo 38).
+  await assert.rejects(store.asOwner((c) => c.query(`update sdr.prospecto set estado = 'en_crm' where id = $1`, [ids.laura])), /prospecto_estado_valido/);
+  const sinAprobacion = await call(tok.a, 'reply', { mailbox: BUZON, uid, text: 'Otro texto, sin aprobar.', prospecto_id: ids.laura, idempotency_key: `${ids.laura}:respuesta-sin-aprobar` });
+  assert.equal(sinAprobacion.error.code, 'aprobacion_requerida');
   const cambiado = await call(tok.a, 'reply', { mailbox: BUZON, uid, text: 'Otro texto, sin aprobar.', prospecto_id: ids.laura, aprobacion_id: ap.aprobacion.id, idempotency_key: `${ids.laura}:respuesta-cambiada` });
   assert.equal(cambiado.error.code, 'aprobacion_no_coincide');
   const r = await ok(tok.a, 'reply', { mailbox: BUZON, uid, text: texto, prospecto_id: ids.laura, aprobacion_id: ap.aprobacion.id, idempotency_key: `${ids.laura}:respuesta-1` });
