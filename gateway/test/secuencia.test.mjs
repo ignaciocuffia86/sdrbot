@@ -13,7 +13,7 @@ import * as dripify from '../src/sdr/dripify.mjs';
 import * as secuencia from '../src/sdr/secuencia.mjs';
 import { newToken, aadFor, encryptSecret } from '../src/crypto.mjs';
 import { startServer } from '../src/server.mjs';
-import { startSmtp, gw, HOST, PORTS, USERS } from './helpers.mjs';
+import { startSmtp, gw, EQUIPO, mandarMail, HOST, PORTS, USERS } from './helpers.mjs';
 
 const S = 'sec-s';
 const BUZON = 'beto@cliente.test';
@@ -22,8 +22,10 @@ const CAMPANA = 66;
 let server, api, base, smtp, mock, principal, ruta;
 const tok = {};
 const P = {};
-const PROSPECTOR = { bot: 'prospector', tarea: 'diaria' };
-const SEGUIMIENTO = { bot: 'seguimiento', tarea: 'respuestas' };
+const SENALES = { bot: 'senales', tarea: 'contactos' };
+const REDACTOR = { bot: 'redactor', tarea: 'diaria' };
+const LINKEDIN = { bot: 'linkedin', tarea: 'respuestas' };
+const CORREO = { bot: 'correo', tarea: 'respuestas' };
 const fetchImpl = async () => ({ ok: true, status: 200 });
 
 function dripifyFalso() {
@@ -80,7 +82,9 @@ const hook = async (e, slug) => {
 };
 const haceDias = (prospecto, tipo, dias) => sql(
   `update sdr.evento set at = now() - make_interval(days => $3) where prospecto_id = $1 and tipo = $2`, [prospecto, tipo, dias]);
-const mail = (p, n = 1) => ({ mailbox: BUZON, to: p.email, subject: 'Una idea', text: `Hola ${p.nombre}.`, idempotency_key: `${p.id}:mail-${n}`, prospecto_id: p.id, ...PROSPECTOR });
+// El texto del primer mail, como lo guarda el redactor; y el mail entero: el redactor guarda y correo envía.
+const texto = (p) => ({ prospecto_id: p.id, paso: 'mail-1', asunto: 'Una idea', texto: `Hola ${p.nombre}.`, ...REDACTOR });
+const mail = (p) => mandarMail(ok, tok.s, { mailbox: BUZON, prospecto_id: p.id, subject: 'Una idea', text: `Hola ${p.nombre}.` });
 const textos = (n) => ({ nota: `Hola ${n}, ¿conectamos?`, mensaje1: `Gracias por aceptar, ${n}.`, mensaje2: `${n}, retomo.` });
 
 before(async () => {
@@ -98,8 +102,7 @@ before(async () => {
     smtp_host: HOST, smtp_port: PORTS.smtps, smtp_security: 'tls',
     timezone: 'America/Chicago', daily_send_cap: 40, append_sent: false,
   });
-  // El equipo de hoy (por etapa): la secuencia de canales no depende del equipo.
-  await sdr.setConfig(S, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'seguimiento'], zona_horaria: 'America/Chicago' });
+  await sdr.setConfig(S, { calibracion_mails: 0, bots_activos: EQUIPO, zona_horaria: 'America/Chicago' });
   principal = (await sql(`select sdr.campana_principal($1) as id`, [S])).rows[0].id;
   await sql(`update sdr.campana set estado = 'activa', cuentas_por_dia = 5,
                     ajustes = ajustes || '{"secuencia_canales":"linkedin_primero","dias_sin_aceptar":7}'::jsonb where id = $1`, [principal]);
@@ -112,7 +115,7 @@ before(async () => {
   for (const [k, nombre, url, email] of [['ana', 'Ana', 'ana-sec', true], ['beto', 'Beto', 'beto-sec', false], ['caro', 'Caro', null, true],
     ['dani', 'Dani', 'dani-sec', true], ['eva', 'Eva', 'eva-sec', true], ['fer', 'Fer', 'fer-sec', true], ['gus', 'Gus', 'gus-sec', true]]) {
     P[k] = (await ok(tok.s, 'registro_guardar_prospecto', { nombre, ...(email ? { email: `${k}@lender.test` } : {}),
-      ...(url ? { linkedin_url: `https://www.linkedin.com/in/${url}` } : {}), ...PROSPECTOR })).prospecto;
+      ...(url ? { linkedin_url: `https://www.linkedin.com/in/${url}` } : {}), ...SENALES })).prospecto;
   }
 });
 
@@ -142,21 +145,28 @@ test('canalQueToca: una sola función decide por dónde se le escribe a cada per
 });
 
 test('con LinkedIn primero, el correo espera: canal_linkedin_activo', async () => {
-  // Ana tiene LinkedIn: arranca por ahí, y un mail no sale ni antes de cargarla.
-  await falla(tok.s, 'send', mail(P.ana), 'canal_linkedin_activo');
+  // Ana tiene LinkedIn: arranca por ahí, y un mail no se le escribe (ni sale suelto) ni antes de cargarla.
+  await falla(tok.s, 'mensaje_guardar', texto(P.ana), 'canal_linkedin_activo');
+  await falla(tok.s, 'send', { mailbox: BUZON, to: P.ana.email, subject: 'Una idea', text: 'Hola Ana.', prospecto_id: P.ana.id,
+    idempotency_key: `${P.ana.id}:suelto`, ...CORREO }, 'mensaje_requerido');
+  assert.equal(smtp.received.length, 0);
   // Caro no tiene LinkedIn: arranca por correo.
-  await ok(tok.s, 'send', mail(P.caro));
+  await mail(P.caro);
   assert.equal((await persona(P.caro.id)).canal_activo, 'mail');
 
-  await ok(tok.s, 'dripify_cargar', { prospectos: ['ana', 'beto', 'dani', 'eva', 'gus'].map((k) => ({ prospecto_id: P[k].id, ...textos(P[k].nombre) })),
-    idempotency_key: 'sec-carga-1', ...PROSPECTOR });
+  const carga = [];
+  for (const k of ['ana', 'beto', 'dani', 'eva', 'gus']) {
+    const g = await ok(tok.s, 'mensaje_guardar', { prospecto_id: P[k].id, paso: 'linkedin', linkedin: textos(P[k].nombre), ...REDACTOR });
+    carga.push({ prospecto_id: P[k].id, mensaje_id: g.mensaje.id });
+  }
+  await ok(tok.s, 'dripify_cargar', { prospectos: carga, idempotency_key: 'sec-carga-1', bot: 'linkedin', tarea: 'carga' });
   assert.equal((await persona(P.ana.id)).canal_activo, 'linkedin');
   for (const k of ['ana-sec', 'beto-sec', 'dani-sec', 'eva-sec', 'gus-sec']) await hook('invitacion', k);
 
   // A los 3 días de la invitación sigue en LinkedIn.
   await haceDias(P.ana.id, 'linkedin.invitacion', 3);
   assert.equal((await secuencia.avanzar(S)).pedidas, 0);
-  await falla(tok.s, 'send', mail(P.ana), 'canal_linkedin_activo');
+  await falla(tok.s, 'mensaje_guardar', texto(P.ana), 'canal_linkedin_activo');
   assert.equal(smtp.received.length, 1, 'sólo salió el mail de Caro');
 });
 
@@ -180,7 +190,7 @@ test('vencido el plazo, el reloj pausa en Dripify y recién ahí libera el corre
   assert.equal(ana.canal_activo, 'mail');
   assert.equal(ana.proximo_paso, 'mail 1 con contexto de LinkedIn');
   assert.ok(mock.s.blacklist.has(mock.s.leads.get('ana-sec').id), 'pausada en Dripify antes de liberar el correo');
-  const h = await ok(tok.s, 'registro_historia', { prospecto_id: P.ana.id, ...PROSPECTOR });
+  const h = await ok(tok.s, 'registro_historia', { prospecto_id: P.ana.id, ...REDACTOR });
   assert.ok(h.eventos.some((e) => e.tipo === 'linkedin.pausado'));
 
   // Sin mail y sin aceptar: «sin respuesta», a 90 días.
@@ -190,7 +200,7 @@ test('vencido el plazo, el reloj pausa en Dripify y recién ahí libera el corre
   assert.ok((new Date(beto.proximo_fecha) - Date.now()) / 86_400_000 > 85);
 
   // Quien escribe el mail 1 recibe lo que ya pasó por LinkedIn.
-  const agenda = await ok(tok.s, 'registro_agenda', { canal: 'mail', ...PROSPECTOR });
+  const agenda = await ok(tok.s, 'registro_agenda', { canal: 'mail', ...REDACTOR });
   const deAna = agenda.prospectos.find((x) => x.id === P.ana.id);
   assert.equal(deAna.toque_previo.perfil, 'principal');
   assert.equal(deAna.toque_previo.textos.mensaje1, 'Gracias por aceptar, Ana.');
@@ -198,36 +208,38 @@ test('vencido el plazo, el reloj pausa en Dripify y recién ahí libera el corre
   assert.ok(agenda.prospectos.some((x) => x.id === P.dani.id), 'aceptó y no respondió: también pasa a correo');
 
   // Ahora el mail sale; y a LinkedIn no vuelve.
-  await ok(tok.s, 'send', mail(P.ana));
+  await mail(P.ana);
   assert.equal(smtp.received.at(-1).to[0], 'ana@lender.test');
 
   // Eva sigue en LinkedIn: Dripify no la pausó y el correo no se libera.
   const eva = await persona(P.eva.id);
   assert.equal(eva.canal_activo, 'linkedin');
   assert.equal(eva.dripify.freno.pase, true);
-  await falla(tok.s, 'send', mail(P.eva), 'canal_linkedin_activo');
+  await falla(tok.s, 'mensaje_guardar', texto(P.eva), 'canal_linkedin_activo');
 });
 
 test('si la API no puede pausar, lo hace el bot por la web y lo confirma; sin buzones, la persona espera', async () => {
-  await falla(tok.s, 'linkedin_pausa_confirmar', { prospecto_id: P.caro.id, ...SEGUIMIENTO }, 'sin_pausa_pedida');
+  await falla(tok.s, 'linkedin_pausa_confirmar', { prospecto_id: P.caro.id, ...LINKEDIN }, 'sin_pausa_pedida');
+  // La pausa la confirma el bot de LinkedIn, nadie más.
+  await falla(tok.s, 'linkedin_pausa_confirmar', { prospecto_id: P.eva.id, ...CORREO }, 'no_es_tu_tarea');
   // Pasó más de un día sin que Dripify la pause: queda marcada y el gateway se lo pide al bot.
   await sql(`update sdr.prospecto set dripify = jsonb_set(dripify, '{freno,desde}', to_jsonb(now() - interval '25 hours')) where id = $1`, [P.eva.id]);
   await correo.tick({ fetchImpl });
   const t = await correo.tick({ fetchImpl });
   assert.equal(t.secuencia.find((x) => x.cliente === S).a_mano, 1);
-  const pend = await ok(tok.s, 'registro_pendientes', { bot: 'seguimiento', tarea: 'respuestas' });
+  const pend = await ok(tok.s, 'registro_pendientes', LINKEDIN);
   assert.ok(pend.pedidos.some((x) => x.prospecto_id === P.eva.id && /linkedin_pausa_confirmar/.test(x.que)));
   assert.equal((await correo.tick({ fetchImpl })).secuencia.find((x) => x.cliente === S).a_mano, 0, 'el pedido se crea una sola vez');
 
   // La campaña se queda sin buzones: Eva pasa a correo pero no llega al redactor.
   await sql(`delete from sdr.campana_buzon where client_id = $1`, [S]);
-  const r = await ok(tok.s, 'linkedin_pausa_confirmar', { prospecto_id: P.eva.id, ...SEGUIMIENTO });
+  const r = await ok(tok.s, 'linkedin_pausa_confirmar', { prospecto_id: P.eva.id, ...LINKEDIN });
   assert.equal(r.confirmada, true);
   assert.equal(r.esperan_buzones, 1);
   const eva = await persona(P.eva.id);
   assert.equal(eva.canal_activo, 'mail');
   assert.equal(eva.proximo_fecha, null);
-  assert.ok(!(await ok(tok.s, 'registro_agenda', { canal: 'mail', ...PROSPECTOR })).prospectos.some((x) => x.id === P.eva.id));
+  assert.ok(!(await ok(tok.s, 'registro_agenda', { canal: 'mail', ...REDACTOR })).prospectos.some((x) => x.id === P.eva.id));
   const colas = await ok(tok.s, 'trabajo_colas', { bot: 'orquestador', tarea: 'diaria' });
   assert.equal(colas.campanas[0].secuencia.esperan_buzones, 1);
   assert.equal(colas.campanas[0].secuencia.esperan_pausa, 0);
@@ -235,13 +247,13 @@ test('si la API no puede pausar, lo hace el bot por la web y lo confirma; sin bu
   // Cuando la campaña tiene buzones, el reloj la suelta.
   await sql(`insert into sdr.campana_buzon (client_id, campana_id, account_id) select $1, $2, id from mailgw.account where client_id = $1`, [S, principal]);
   assert.equal((await secuencia.liberar(S)).liberados, 1);
-  assert.ok((await ok(tok.s, 'registro_agenda', { canal: 'mail', ...PROSPECTOR })).prospectos.some((x) => x.id === P.eva.id));
+  assert.ok((await ok(tok.s, 'registro_agenda', { canal: 'mail', ...REDACTOR })).prospectos.some((x) => x.id === P.eva.id));
 });
 
 test('un freno por una baja no se abandona aunque Dripify lo rechace: sigue pendiente y sale cuando Dripify vuelve', async () => {
   const lead = mock.s.leads.get('gus-sec').id;
   mock.s.rechaza.add(lead);
-  await ok(tok.s, 'registro_evento', { tipo: 'baja', prospecto_id: P.gus.id, canal: 'mail', ...SEGUIMIENTO });
+  await ok(tok.s, 'registro_evento', { tipo: 'baja', prospecto_id: P.gus.id, canal: 'mail', ...CORREO });
   await sql(`update sdr.prospecto set dripify = jsonb_set(dripify, '{freno,desde}', to_jsonb(now() - interval '3 days')) where id = $1`, [P.gus.id]);
   await correo.tick({ fetchImpl });
   await correo.tick({ fetchImpl });
@@ -256,14 +268,12 @@ test('un freno por una baja no se abandona aunque Dripify lo rechace: sigue pend
   assert.equal((await persona(P.gus.id)).dripify.estado, 'frenado');
 });
 
-test('quien responde sale de la secuencia; y con un bot por canal el redactor escribe sólo para el canal que toca', async () => {
+test('quien responde sale de la secuencia; y el redactor escribe sólo para el canal que toca', async () => {
   // Una respuesta cierra el canal activo: lo que sigue ya no es la secuencia.
-  await ok(tok.s, 'registro_evento', { tipo: 'respuesta', prospecto_id: P.dani.id, canal: 'mail', ...SEGUIMIENTO });
+  await ok(tok.s, 'registro_evento', { tipo: 'respuesta', prospecto_id: P.dani.id, canal: 'mail', ...CORREO });
   assert.equal((await persona(P.dani.id)).canal_activo, null);
 
-  await sdr.setConfig(S, { bots_activos: ['orquestador', 'senales', 'redactor', 'linkedin', 'correo'] });
-  const REDACTOR = { bot: 'redactor', tarea: 'diaria' };
-  await falla(tok.s, 'mensaje_guardar', { prospecto_id: P.fer.id, paso: 'mail-1', asunto: 'Hola', texto: 'Hola Fer.', ...REDACTOR }, 'canal_linkedin_activo');
+  await falla(tok.s, 'mensaje_guardar', texto(P.fer), 'canal_linkedin_activo');
   const li = await ok(tok.s, 'mensaje_guardar', { prospecto_id: P.fer.id, paso: 'linkedin', linkedin: textos('Fer'), ...REDACTOR });
   assert.equal(li.mensaje.estado, 'listo');
   // Ana ya pasó a correo: no se le escriben textos de LinkedIn, y no se la vuelve a cargar.
@@ -276,7 +286,7 @@ test('los frenos que fallan no tapan a los nuevos: una baja en un perfil sano se
   // Veinticinco personas a las que Dripify no deja frenar, con su freno pendiente desde antes.
   for (let i = 0; i < 25; i++) {
     const slug = `trabado-${i}-sec`;
-    const p = (await ok(tok.s, 'registro_guardar_prospecto', { nombre: `Trabado ${i}`, linkedin_url: `https://www.linkedin.com/in/${slug}`, ...PROSPECTOR })).prospecto;
+    const p = (await ok(tok.s, 'registro_guardar_prospecto', { nombre: `Trabado ${i}`, linkedin_url: `https://www.linkedin.com/in/${slug}`, ...SENALES })).prospecto;
     const lead = { id: mock.s.proximo++, publicId: slug, linkedinProfileUrl: `https://www.linkedin.com/in/${slug}/` };
     mock.s.leads.set(slug, lead);
     mock.s.rechaza.add(lead.id);
@@ -285,11 +295,11 @@ test('los frenos que fallan no tapan a los nuevos: una baja en un perfil sano se
                 where id = $1`, [p.id]);
   }
   // Y una baja nueva, de alguien a quien Dripify sí deja frenar.
-  const sano = (await ok(tok.s, 'registro_guardar_prospecto', { nombre: 'Sano', email: 'sano@lender.test', linkedin_url: 'https://www.linkedin.com/in/sano-sec', ...PROSPECTOR })).prospecto;
+  const sano = (await ok(tok.s, 'registro_guardar_prospecto', { nombre: 'Sano', email: 'sano@lender.test', linkedin_url: 'https://www.linkedin.com/in/sano-sec', ...SENALES })).prospecto;
   const lead = { id: mock.s.proximo++, publicId: 'sano-sec', linkedinProfileUrl: 'https://www.linkedin.com/in/sano-sec/' };
   mock.s.leads.set('sano-sec', lead);
   await sql(`update sdr.prospecto set estado = 'en_contacto', dripify = '{"estado":"cargado","perfil":"principal"}'::jsonb where id = $1`, [sano.id]);
-  await ok(tok.s, 'registro_evento', { tipo: 'baja', prospecto_id: sano.id, canal: 'mail', ...SEGUIMIENTO });
+  await ok(tok.s, 'registro_evento', { tipo: 'baja', prospecto_id: sano.id, canal: 'mail', ...CORREO });
 
   // La primera vuelta se va en veinte de los trabados; la segunda ya llega a los que no se intentaron.
   // (El cupo de pedidos por minuto a Dripify se pone en cero entre vueltas: acá pasan en milisegundos.)
