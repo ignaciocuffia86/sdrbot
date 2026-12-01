@@ -1044,9 +1044,9 @@ export async function pedirAprobacion(clientId, a, meta) {
 // Biguá. Con aprueba = 'cliente', Biguá puede rechazar un mensaje pero no aprobarlo.
 export const TIPOS_MENSAJE = ['calibracion_mail', 'respuesta_positivo'];
 
-// Una persona que respondió positivo sigue siéndolo cuando el CRM la carga (en_crm): la carga corre
-// sola apenas se aprueba la respuesta, antes de que la respuesta salga. Contestarle pide aprobación
-// en los dos estados, por mail, LinkedIn o WhatsApp (hallazgo de Vercel 01M71WRPJYF9Q1GZATMBZR9R5X).
+// Contestarle a una persona que respondió positivo pide aprobación, por mail o por LinkedIn. Es el
+// único estado de «positivo»: la migración 033 pasó a «positivo» a quien estaba «en_crm» y la base ya
+// no acepta ese estado (prospecto_estado_valido), así que ninguna fila queda fuera de este control.
 export const ESTADOS_POSITIVO = ['positivo'];
 // Una persona derivada al cliente también: lo que se le conteste pasa por una aprobación, cualquiera
 // sea su estado (docs/16 §7).
