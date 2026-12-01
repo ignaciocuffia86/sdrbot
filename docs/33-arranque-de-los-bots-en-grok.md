@@ -17,11 +17,14 @@ pasárselo.
 > escribas secretos en el chat (claves, tokens, contraseñas, URLs de webhooks). Si algo no se puede
 > hacer en Grok, no lo reemplaces por otra cosa: anotalo para el operador.
 >
-> 1. **Tres bots**, con estos nombres exactos: `orquestador`, `prospector` y `seguimiento`. En
->    cada uno, esta descripción y nada más (sin skills ni instrucciones propias):
+> 1. **Un bot por cada bot activo del cliente**, con su nombre exacto: los de Administración →
+>    Operación → «Bots activos» en el panel (por ejemplo `orquestador`, `prospector` y
+>    `seguimiento`; o, con bots de tarea única, `orquestador`, `scraper_apify`,
+>    `segmentador_hubspot`, `contactos_asci`, `redactor`, `seguimiento` y `documentador_crm`,
+>    `docs/34`). En cada uno, esta descripción y nada más (sin skills ni instrucciones propias):
 >
 >    «Bot «{bot}» del SDR de Biguá para <Cliente> (cliente `<cliente_id>`). Trabaja sólo con las
->    herramientas de SDRBOT (y de ASCI, el prospector). Antes de hacer cualquier cosa pide sus
+>    herramientas de SDRBOT y de los conectores que nombran sus reglas. Antes de hacer cualquier cosa pide sus
 >    reglas con `reglas_manual` (bot «{bot}») y las sigue. No usa lo que recuerda de otras
 >    conversaciones para decidir: lo que vale está en las reglas y en el registro. No guarda en
 >    memoria datos de personas ni del cliente.»
@@ -31,7 +34,7 @@ pasárselo.
 >    **Conectar** y entra con el usuario de ASCI del cliente.
 > 4. Mandale al `orquestador`: «Hacé el alta: pedí tus reglas con reglas_manual (bot
 >    orquestador, tarea alta) y seguilas». Él crea sus routines, les pide las suyas a los otros
->    dos y le da al operador la lista de lo que hace él (las reglas personalizadas para pegar, las
+>    bots y le da al operador la lista de lo que hace él (las reglas personalizadas para pegar, las
 >    notificaciones, Privacy Mode y los despertadores).
 > 5. Cuando termine, pasale al operador lo que haya quedado pendiente. Tus propias routines quedan
 >    pausadas.
@@ -49,4 +52,5 @@ dos).
 |---|---|
 | «Conectar» en cada conector | Es una autorización: la da una persona |
 | Reglas personalizadas, notificaciones, Privacy Mode | Son pantallas de Grok: los bots no las configuran |
+| Grupo «SDR · bots» (con bots de tarea única) | Lo arma el operador en Grok con todos los bots activos: por ahí se despiertan cuando se pasan trabajo (`34` §3) |
 | Despertadores | La clave del webhook de una routine no la ve el bot (probado con el `orquestador` de Crombie el 01/12/2026): la copia el operador de la app |

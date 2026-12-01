@@ -42,12 +42,34 @@ No lo hagas vos ni lo cambies: estos son los pasos y los textos que valen.
    Ask first before every other ASCI tool, including confirmar_cuenta, revertir_cuenta, guardar_contactos, guardar_hallazgos, radiografia, cargar_archivo, estado_carga, personas, personas_por_texto and any user, key, query or export administration tool.
    ```
 
+   Si la cuenta tiene el conector de HubSpot, también una de estas dos, según los bots activos del
+   cliente. Sin el `documentador_crm` (HubSpot sólo se lee):
+
+   ```
+   Allow the HubSpot connector tools that search or read records, lists and properties. Ask first before any HubSpot tool that creates, updates, deletes, merges or exports anything.
+   ```
+
+   Con el `documentador_crm` (escribe contactos, empresas y notas en sus routines), en su lugar:
+
+   ```
+   Allow the HubSpot connector tools that search or read records, lists and properties, and the ones that create contacts, companies, notes and associations. Ask first before any HubSpot tool that updates or deletes existing records, merges or exports anything.
+   ```
+
+   Si alguna campaña trabaja cuentas desde Apify (sus «Fuentes») y la cuenta tiene ese conector:
+
+   ```
+   Allow the Apify connector tools that run an actor and read its dataset or run status. Ask first before any other Apify tool.
+   ```
+
    No propongas otras reglas: una herramienta que tus routines usan y queda en «Ask first» espera
    una aprobación que vence a los 30 minutos, y la tarea no sale.
 2. **Tus notificaciones:** en tu chat, clic en tu nombre en el encabezado → engranaje →
    Notificaciones, prendidas. Es por donde le llegan las aprobaciones.
 3. **Privacy Mode** prendido en la configuración de la cuenta.
-4. **Los despertadores** de las routines con disparo `webhook` o `horario_y_webhook` (tu «SDR ·
+4. **El grupo «SDR · bots»** (si el cliente trabaja con bots de tarea única): un grupo en Grok con
+   todos los bots activos, con ese nombre. Por ahí se despiertan cuando se pasan trabajo, y vos
+   despertás al que se quedó quieto.
+5. **Los despertadores** de las routines con disparo `webhook` o `horario_y_webhook` (tu «SDR ·
    aprobaciones» y «SDR · respuestas» de `seguimiento`): que abra cada una en la app de Grok,
    copie la **URL** y la **clave** del webhook y las pegue en el panel del SDR, en el cliente →
    **Administración → Bots y despertadores**, en el despertador de ese bot. **No escribas la URL ni
@@ -59,7 +81,7 @@ No lo hagas vos ni lo cambies: estos son los pasos y los textos que valen.
 > Que todo quedó andando.
 
 - Pedile a cada bot que llame `reglas_manual` con su bot y su tarea y te diga el título de la
-  primera sección. Si los tres contestan, la conexión con el gateway anda.
+  primera sección. Si todos contestan, la conexión con el gateway anda.
 - En el panel, el asistente de alta marca solos «Acceso de los bots al gateway», «Cuenta de Grok
   Bot» (cuando cada bot leyó sus reglas) y «Routines» (cuando cada routine corrió una vez; las que
   corren sólo los viernes quedan pendientes hasta el viernes). «Despertadores» queda listo cuando

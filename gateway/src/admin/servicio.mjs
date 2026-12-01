@@ -32,6 +32,7 @@ import * as campanas from '../sdr/campanas.mjs';
 import * as carga from '../sdr/carga.mjs';
 import { leerBuzones } from './buzones_csv.mjs';
 import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.mjs';
+import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena } from '../sdr/bots.mjs';
 
 const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false });
 const forbidden = () => new GatewayError('forbidden', 'No tenés permiso para esto.', 403);
@@ -128,7 +129,7 @@ const V = {
     properties: {
       canal: { enum: ['estable', 'canario'] },
       calibracion_mails: { type: 'integer', minimum: 0, maximum: 500 },
-      bots_activos: { type: 'array', uniqueItems: true, minItems: 1, items: { enum: ['orquestador', 'prospector', 'seguimiento', 'whatsapp'] } },
+      bots_activos: { type: 'array', uniqueItems: true, minItems: 1, items: { enum: BOTS_CATALOGO } },
       zona_horaria: { type: 'string', maxLength: 64 },
       modo: { enum: ['operado', 'autogestionado'] },
       tope_cuentas_dia: { type: ['integer', 'null'], minimum: 0, maximum: 100 },
@@ -600,7 +601,7 @@ export const tokenRevocar = async ({ user, params }) => {
 
 // ----- ajustes del SDR
 
-const BOTS = ['orquestador', 'prospector', 'seguimiento', 'whatsapp'];
+const BOTS = BOTS_CATALOGO;
 
 async function leerSdr(c, user, clientId) {
   const client = (await c.query(`select id, name from mailgw.client where id = $1`, [clientId])).rows[0];
@@ -632,6 +633,8 @@ async function leerSdr(c, user, clientId) {
       aprueba: cfg.aprueba ?? 'bigua',
     } : null;
     out.bots = BOTS;
+    // Qué hace cada bot (docs/34), para el panel.
+    out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { etapa: CATALOGO_BOTS[b].etapa, descripcion: CATALOGO_BOTS[b].descripcion, legado: Boolean(CATALOGO_BOTS[b].legado) }]));
     out.despertador = await verDespertador(c, clientId, 'seguimiento');
     out.despertadores = {};
     for (const b of BOTS_CON_AVISO) out.despertadores[b] = await verDespertador(c, clientId, b);
@@ -719,12 +722,25 @@ export const ajustesRestaurar = async ({ user, params, simular = false }) => {
   return { ...r, sdr: await scoped(user, params.client, (c) => leerSdr(c, user, params.client)) };
 };
 
+// Sacar un bot que una campaña activa necesita la dejaría sin trabajar (docs/34 §5): no se puede.
+async function controlarCadenas(clientId, bots) {
+  const activas = (await asOwner((c) => c.query(
+    `select nombre, tipo, ajustes from sdr.campana where client_id = $1 and estado = 'activa' order by creado_at`, [clientId]))).rows;
+  const problemas = activas.map((k) => ({ k, faltan: faltanEnLaCadena(bots, k, TIPOS[k.tipo] ?? TIPOS.prospeccion) }))
+    .filter((x) => x.faltan.length);
+  if (problemas.length) {
+    throw errors.invalid(`Con esos bots, estas campañas activas se quedan sin una etapa: ${problemas
+      .map((x) => `«${x.k.nombre}» necesita ${x.faltan.map((f) => f.bot).join(', ')}`).join('; ')}. Sumalos o pausá la campaña primero.`);
+  }
+}
+
 export const sdrConfig = async ({ user, params, body }) => {
   requireBigua(user);
   const b = V.sdrConfig(body);
   if (b.zona_horaria !== undefined) checkTimezone(b.zona_horaria);
   const exists = await asOwner((c) => c.query(`select 1 from mailgw.client where id = $1`, [params.client]));
   if (!exists.rowCount) throw notFound('No existe ese cliente.');
+  if (b.bots_activos) await controlarCadenas(params.client, b.bots_activos);
   await setConfig(params.client, b);
   await asOwner((c) => audit(c, user, params.client, 'admin.sdr.config', b));
   return { sdr: await asOwner((c) => leerSdr(c, user, params.client)) };
@@ -2037,7 +2053,7 @@ export function esquemaFichaAlta() {
 const V_SDR_PROPS = {
   canal: { enum: ['estable', 'canario'] },
   calibracion_mails: { type: 'integer', minimum: 0, maximum: 500 },
-  bots_activos: { type: 'array', uniqueItems: true, minItems: 1, items: { enum: ['orquestador', 'prospector', 'seguimiento', 'whatsapp'] } },
+  bots_activos: { type: 'array', uniqueItems: true, minItems: 1, items: { enum: BOTS_CATALOGO } },
   zona_horaria: { type: 'string', maxLength: 64 },
   modo: { enum: ['operado', 'autogestionado'] },
   tope_cuentas_dia: { type: ['integer', 'null'], minimum: 0, maximum: 100 },
@@ -2068,6 +2084,9 @@ async function planDelAlta(user, f) {
 
   if (f.sdr || !cfg) {
     const b = prueba('Activar el SDR', () => { const x = V.sdrConfig(f.sdr && Object.keys(f.sdr).length ? f.sdr : { canal: 'estable' }); if (x.zona_horaria) checkTimezone(x.zona_horaria); return x; });
+    if (b?.bots_activos) {
+      try { await controlarCadenas(id, b.bots_activos); } catch (e) { errores.push(`Activar el SDR: ${e.message}`); }
+    }
     if (b) plan.push({ paso: 'sdr', que: cfg ? `Cambiar la configuración del SDR: ${Object.keys(b).join(', ')}.` : `Activar el SDR${f.sdr ? ` (${Object.entries(b).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join('+') : v}`).join(', ')})` : ' con los valores por defecto'}.` });
   }
   if (f.empresa && Object.keys(f.empresa).length) {

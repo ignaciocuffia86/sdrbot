@@ -9,6 +9,7 @@ import { errors, GatewayError } from '../errors.mjs';
 import { CAMPOS, CAMPOS_CAMPANA, CAMPOS_EMPRESA, idiomaCorto, leerRegla, ordenar, pieDelMail, tieneLegado, tieneLegado024, tituloCampana, tituloDe } from './ajustes.mjs';
 import * as noContactar from './no_contactar.mjs';
 import * as enCampana from './en_campana.mjs';
+import { esProductor, productorDe } from './bots.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -185,6 +186,12 @@ export function seccionesCliente(clientId, nombreCliente, cfg, extra = {}, { por
       c.push('', '**Lista del cliente:** esta campaña no busca cuentas por avisos. Sus cuentas son las que cargó el cliente desde un ' +
         `archivo: salen con \`registro_cuentas_de_lista(campana: "${k.clave}")\`, en su orden. Para trabajarlas, seguí la tarea ` +
         '`lista` del prospector (`reglas_manual(prospector, lista)`).');
+    }
+    // Fuentes (docs/29): una prospección con cuentas que no salen de los avisos de ASCI.
+    if (k.tipo !== 'lista' && ['hubspot', 'apify'].includes(valores.origen_cuentas)) {
+      c.push('', `**Fuentes:** las cuentas de esta campaña salen de ${valores.origen_cuentas === 'hubspot' ? 'el HubSpot del cliente' : 'Apify'}, ` +
+        `no de los avisos de ASCI. Seguí la sección «Cuentas desde ${valores.origen_cuentas === 'hubspot' ? 'HubSpot' : 'Apify'}» de tus reglas ` +
+        '(`reglas_manual(prospector, diaria)`), con «Cómo se arman las cuentas en esa fuente» de abajo.');
     }
     if (Object.keys(propios).length) c.push('', AVISO_DATOS_CLIENTE, ...lineasDeAjustes(propios, tituloCampana));
     out.push({ seccion: `campana-${k.clave}`, titulo: `Campaña: ${enCampana.citaNombre(k.nombre)}`,
@@ -498,7 +505,7 @@ export function mismoWhatsapp(a, b, pais = null) {
 }
 
 const CAMPOS_CUENTA = ['asci_id', 'nombre', 'dominio', 'pais', 'vertical', 'tamano', 'senales', 'tesis', 'estado', 'estado_motivo', 'pausa_hasta',
-  'campana_id'];
+  'campana_id', 'etapa', 'etapa_at', 'fuente'];
 
 export async function guardarCuenta(clientId, a, meta) {
   return asClient(clientId, async (c) => {
@@ -527,13 +534,21 @@ export async function guardarCuenta(clientId, a, meta) {
       const nc = await noContactar.coincidencias(c, clientId, [dominio], { nombres: [nombre] });
       if (nc.length) {
         a = { ...a, estado: 'excluida', estado_motivo: `No contactar: ${noContactar.describir(nc)}` };
-        aviso = 'La empresa está en la lista de no contactar del cliente: quedó excluida. No busques ni reveles a nadie de ella.';
+        aviso = AVISO_NO_CONTACTAR;
       }
     }
-    const val = (k) => (k === 'senales' ? JSON.stringify(a[k]) : a[k]);
+    const val = (k) => (k === 'senales' || k === 'fuente' ? JSON.stringify(a[k]) : a[k]);
     // La campaña que toma la cuenta: la que mandó el bot o, para una cuenta nueva, la «principal».
     const destino = a.campana ? await enCampana.porClave(c, clientId, a.campana) : (actual ? null : await enCampana.principal(c, clientId));
     if (destino) a = { ...a, campana_id: destino.id };
+    // Un productor deja la cuenta como candidata para el bot de contactos (docs/34 §3).
+    let candidata = null;
+    if (a.etapa === 'candidata') {
+      ({ a, candidata, aviso } = await prepararCandidata(c, clientId, a, actual, destino, meta, aviso));
+    } else {
+      const { etapa: _e, fuente_detalle: _d, fuente_ref: _r, ...resto } = a;
+      a = resto;
+    }
     if (!actual) {
       if (!a.nombre) throw new GatewayError('invalid_request', 'Para crear una cuenta hace falta el nombre.', 400);
       enCampana.exigirActiva(destino, 'no toma cuentas nuevas');
@@ -545,7 +560,8 @@ export async function guardarCuenta(clientId, a, meta) {
       if (rows[0].estado === 'excluida') {
         await insertarEvento(c, clientId, { tipo: 'cuenta.excluida', cuenta_id: rows[0].id, datos: { motivo: rows[0].estado_motivo } }, { ...meta, version });
       }
-      return { creada: true, cuenta: cuentaParaBot(rows[0]), ...(aviso ? { no_contactar: true, aviso } : {}) };
+      if (candidata) await pasoDeEtapa(c, clientId, rows[0], null, 'candidata', { ...meta, version });
+      return { creada: true, cuenta: cuentaParaBot(rows[0]), ...conAviso(aviso) };
     }
     if (destino && destino.id !== actual.campana_id) {
       enCampana.exigirActiva(destino, 'no toma cuentas nuevas');
@@ -559,8 +575,50 @@ export async function guardarCuenta(clientId, a, meta) {
     if (a.estado === 'excluida' && actual.estado !== 'excluida') {
       await insertarEvento(c, clientId, { tipo: 'cuenta.excluida', cuenta_id: actual.id, datos: { motivo: a.estado_motivo ?? null } }, { ...meta, version });
     }
-    return { creada: false, cuenta: cuentaParaBot(rows[0]), ...(aviso ? { no_contactar: true, aviso } : {}) };
+    if (candidata) await pasoDeEtapa(c, clientId, rows[0], actual.etapa ?? null, 'candidata', { ...meta, version });
+    return { creada: false, cuenta: cuentaParaBot(rows[0]), ...conAviso(aviso) };
   });
+}
+
+const AVISO_NO_CONTACTAR = 'La empresa está en la lista de no contactar del cliente: quedó excluida. No busques ni reveles a nadie de ella.';
+const conAviso = (aviso) => (!aviso ? {} : aviso === AVISO_NO_CONTACTAR ? { no_contactar: true, aviso } : { aviso });
+
+// Una candidata (docs/34 §3): la deja un productor con su tesis, en una campaña cuyo origen es el
+// suyo, y sólo si la cuenta es nueva o nadie la trabajó todavía. Si no se puede, la cuenta se guarda
+// igual (sin etapa) y el aviso dice por qué.
+async function prepararCandidata(c, clientId, a, actual, destino, meta, aviso) {
+  const { etapa: _e, fuente_detalle: detalle, fuente_ref: ref, ...resto } = a;
+  if (!(resto.tesis ?? actual?.tesis)) {
+    throw new GatewayError('candidata_sin_tesis',
+      'Una candidata lleva su tesis: por qué esta cuenta, hoy, con la señal que la trajo. Sin tesis el que sigue no sabe qué escribir.', 422);
+  }
+  const k = destino ?? (actual?.campana_id ? await enCampana.porId(c, clientId, actual.campana_id) : null);
+  if (k && esProductor(meta.bot)) {
+    const origen = k.ajustes?.origen_cuentas || 'avisos_asci';
+    if (productorDe(origen) !== meta.bot) {
+      throw new GatewayError('fuente_no_es_de_la_campana',
+        `La campaña ${enCampana.citaNombre(k.nombre)} toma sus cuentas de ${origen}: las trae ${productorDe(origen)}, no ${meta.bot}.`, 409);
+    }
+  }
+  const estado = resto.estado ?? actual?.estado ?? 'en_investigacion';
+  if (estado !== 'en_investigacion') return { a: resto, candidata: null, aviso };
+  if (actual && (actual.etapa || actual.estado !== 'en_investigacion')) {
+    return { a: resto, candidata: null,
+      aviso: aviso ?? `La cuenta ya está en curso (${actual.etapa ?? actual.estado}): no vuelve a candidata. No la sigas trabajando.` };
+  }
+  return {
+    a: { ...resto, etapa: 'candidata', etapa_at: new Date(), fuente: { bot: meta.bot ?? null, ...(detalle ? { detalle } : {}), ...(ref ? { ref } : {}) } },
+    candidata: true, aviso,
+  };
+}
+
+// Anota un paso de etapa de una cuenta (lo que después mide a cada bot, docs/34 §4).
+export async function pasoDeEtapa(c, clientId, cuenta, de, a, meta = {}, motivo = null) {
+  await c.query(
+    `insert into sdr.etapa_paso (client_id, cuenta_id, campana_id, de, a, bot, corrida, version_reglas, productor, motivo)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [clientId, cuenta.id, cuenta.campana_id ?? null, de, a, meta.bot ?? null, meta.corrida ?? null, meta.version ?? null,
+      cuenta.fuente?.bot ?? null, motivo]);
 }
 
 // Lo que pasa en el registro cuando la lista de no contactar suma filas (docs/27 §4.3 y §4.4), por

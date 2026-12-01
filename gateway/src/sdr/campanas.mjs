@@ -42,7 +42,7 @@ const COLS = `id, client_id, clave, nombre, tipo, estado, ajustes, dripify_campa
 // Con bloquear, toma la fila para que dos guardados a la vez no pasen juntos el tope.
 async function contexto(c, clientId, { bloquear = false } = {}) {
   const cfg = (await c.query(
-    `select ajustes, modo, tope_cuentas_dia from sdr.cliente_config where client_id = $1${bloquear ? ' for update' : ''}`,
+    `select ajustes, modo, tope_cuentas_dia, bots_activos from sdr.cliente_config where client_id = $1${bloquear ? ' for update' : ''}`,
     [clientId])).rows[0];
   if (!cfg) throw noExiste('El SDR no está activado para este cliente.');
   return cfg;
@@ -103,7 +103,7 @@ export async function listar(c, clientId, { esBigua }) {
     [clientId]);
   const campanas = rows.map(({ ajustes, buzones, ...r }) => ({
     ...publica(r),
-    pendientes: r.estado === 'terminada' ? 0 : faltantesParaActivar({ ...r, ajustes, buzones: buzones ?? [] }, cfg.ajustes).length,
+    pendientes: r.estado === 'terminada' ? 0 : faltantesParaActivar({ ...r, ajustes, buzones: buzones ?? [] }, cfg.ajustes, cfg.bots_activos).length,
   }));
   return {
     campanas,
@@ -145,7 +145,7 @@ export async function ver(c, clientId, id, { esBigua }) {
     // Los mismos que leen los bots y hace cumplir el gateway (la «principal», con lo que todavía
     // está en Empresa).
     efectivos: conTitulos(enCampana.efectivos(cfg, k)),
-    faltantes: k.estado === 'terminada' ? [] : faltantesParaActivar(k, cfg.ajustes),
+    faltantes: k.estado === 'terminada' ? [] : faltantesParaActivar(k, cfg.ajustes, cfg.bots_activos),
     buzones_disponibles: await buzonesDelCliente(c, clientId),
     modo: cfg.modo,
     tope_cuentas_dia: cfg.tope_cuentas_dia,
@@ -255,8 +255,8 @@ export async function guardar(c, clientId, id, datos, { user, esBigua }) {
   // «principal» migrada, por ejemplo), pero un cambio no puede sumarle pendientes nuevos.
   const despues = { ...actual, ...cols, ajustes };
   if (despues.estado === 'activa') {
-    const antes = new Set(actual.estado === 'activa' ? faltantesParaActivar(actual, cfg.ajustes).map((f) => f.clave) : []);
-    const faltan = faltantesParaActivar(despues, cfg.ajustes).filter((f) => !antes.has(f.clave));
+    const antes = new Set(actual.estado === 'activa' ? faltantesParaActivar(actual, cfg.ajustes, cfg.bots_activos).map((f) => f.clave) : []);
+    const faltan = faltantesParaActivar(despues, cfg.ajustes, cfg.bots_activos).filter((f) => !antes.has(f.clave));
     const texto = () => faltan.map((f) => f.mensaje).join(' ');
     if (faltan.length && cols.estado === 'activa') throw invalido(`No se puede activar la campaña. ${texto()}`);
     if (faltan.length) throw invalido(`No se guardó: la campaña está activa. ${texto()}`);

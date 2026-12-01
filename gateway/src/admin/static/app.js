@@ -498,6 +498,11 @@ function campoInput(c, valor) {
   }
   if (c.tipo === 'url') return h('input', { name: c.clave, type: 'url', maxlength: c.max, value: valor ?? '', disabled: dis, placeholder: 'https://…' });
   if (c.tipo === 'email') return h('input', { name: c.clave, type: 'email', maxlength: c.max, value: valor ?? '', disabled: dis, placeholder: 'ana@empresa.com' });
+  if (c.tipo === 'opcion') {
+    return h('select', { name: c.clave, disabled: dis },
+      h('option', { value: '', selected: !valor }, '(sin elegir)'),
+      c.opciones.map((o) => h('option', { value: o, selected: o === valor }, c.etiquetas?.[o] ?? o)));
+  }
   return h('input', { name: c.clave, maxlength: c.max, value: valor ?? '', disabled: dis });
 }
 
@@ -510,6 +515,7 @@ function leerCampos(form, campos) {
     if (c.tipo === 'si_no') out[c.clave] = el.checked;
     else if (c.tipo === 'lista') out[c.clave] = el.value.split('\n').map((x) => x.trim()).filter(Boolean);
     else if (c.tipo === 'numero') out[c.clave] = el.value === '' ? null : Number(el.value);
+    else if (c.tipo === 'opcion') out[c.clave] = el.value || null;
     else out[c.clave] = el.value;
   }
   return out;
@@ -1595,8 +1601,10 @@ function sdrTecnico(clientId, sdr, reload) {
     field('Calibración: mails nuevos que se aprueban en el chat', h('input', { name: 'calibracion_mails', type: 'number', min: 0, max: 500, value: t?.calibracion_mails ?? 20 }),
       t ? `Van ${t.calibracion_usadas} aprobados y enviados. En 0, los mails salen sin aprobación previa.` : 'Por defecto, 20.'),
     h('label', {}, 'Bots activos'),
-    h('div', { class: 'row' }, sdr.bots.map((b) => h('label', { class: 'check' },
-      h('input', { type: 'checkbox', name: 'bot', value: b, checked: t ? t.bots_activos.includes(b) : ['orquestador', 'prospector'].includes(b) }), b))),
+    h('p', { class: 'small muted' }, 'Un bot por tarea (docs/34): cada campaña activa necesita su productor (según sus Fuentes), el de contactos y el redactor, o el prospector de antes, que hace todo.'),
+    h('div', { class: 'stack' }, sdr.bots.map((b) => h('label', { class: 'check', title: sdr.bots_catalogo?.[b]?.descripcion ?? '' },
+      h('input', { type: 'checkbox', name: 'bot', value: b, checked: t ? t.bots_activos.includes(b) : ['orquestador', 'prospector'].includes(b) }),
+      h('span', {}, h('b', {}, b), sdr.bots_catalogo?.[b] ? h('span', { class: 'small muted' }, ` · ${sdr.bots_catalogo[b].descripcion}`) : null)))),
     h('fieldset', {}, h('legend', {}, 'Modo de operación'),
       h('label', { class: 'check' }, h('input', { type: 'radio', name: 'modo', value: 'operado', checked: modo === 'operado' }),
         'Operado por Biguá: el volumen, los buzones y los mails extrapolados los decide Biguá'),
@@ -2632,6 +2640,8 @@ const PASOS_CAMPANA = [
     guia: 'Qué se busca con esta campaña: prospectar por una señal, invitar a un evento o reactivar contactos viejos. El nombre y, si tiene, las fechas.' },
   { clave: 'audiencia', titulo: 'Para quién', bloques: ['audiencia'],
     guia: 'A quién se le escribe: país, industrias, tamaño, los cargos y la señal que dispara el primer contacto. Qué tipos de empresa y cargos se evitan en esta campaña (las empresas puntuales van en «No contactar», en Empresa, y valen para todas).' },
+  { clave: 'fuentes', titulo: 'Fuentes', bloques: ['fuentes'],
+    guia: 'De dónde salen las cuentas (los avisos de empleo de ASCI, el HubSpot del cliente o un actor de Apify) y los contactos. El detalle va con los nombres del cliente: su lista, propiedad o valor en HubSpot, o el actor y la búsqueda de Apify. Lo carga Biguá.' },
   // Las cuentas que vienen de un archivo (docs/27): en una «Lista del cliente», las que se prospectan
   // (obligatorio); en las demás, las cuentas modelo del ICP (opcional).
   { clave: 'cuentas', titulo: 'Cuentas', bloques: ['lista'], archivo: true,

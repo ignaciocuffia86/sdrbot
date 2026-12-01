@@ -57,6 +57,7 @@ campaña.
 |---|---|
 | Objetivo | Tipo, nombre y fechas |
 | Para quién | A quién se le escribe, cargos, tipos de empresa y cargos a evitar, y señal |
+| Fuentes | De dónde salen las cuentas («Origen de las cuentas»: los avisos de ASCI, el HubSpot del cliente o un actor de Apify), cómo se arman en esa fuente con los nombres del cliente (obligatorio si no es ASCI), las corridas de Apify por día y de dónde salen los contactos. Lo carga Biguá; el `prospector` lo sigue con sus secciones «Cuentas desde HubSpot» y «Cuentas desde Apify». Con bots modulares (`34`), el origen dice qué productor la alimenta: para activarla tienen que estar activos su productor, `contactos_asci` y el `redactor` (o el `prospector` de antes); si falta uno, «Revisar y activar» lo dice y se suma en Administración → Operación |
 | Cuentas | En una «Lista del cliente», la lista de cuentas a prospectar (obligatoria); en las demás, las cuentas modelo del ICP (opcional). Se cargan por Excel o CSV (`27`) |
 | Qué ofrecemos | Propuesta y los casos y datos que se pueden citar, con su fuente |
 | Mensaje y llamado a la acción | Idioma (obligatorio para activarla) y tono, qué se le pide al prospecto, links y, si va a EE.UU., «Envíos a EE.UU. (CAN-SPAM)» (lo marca Biguá; pide la dirección postal de Empresa) |
@@ -100,7 +101,7 @@ Cada dato vive en un solo lugar, según quién lo carga y para qué:
 | Canales | Lo que el cliente conecta y ve: buzones con su firma, dominios, CRM y el estado de LinkedIn y WhatsApp | Los dos |
 | Actividad | El monitor y la auditoría | Los dos |
 | Alta | El asistente de alta | Biguá |
-| ⚙ Administración | Operación, bots y despertadores, **LinkedIn y WhatsApp** (por cada perfil de LinkedIn: la API key, la campaña, si invita sin nota y el webhook de Dripify; las reglas del turno de WhatsApp), usuarios y tokens | Biguá |
+| ⚙ Administración | Operación (los bots activos del catálogo de `34`, cada uno con qué hace; no se puede sacar uno que una campaña activa necesita), bots y despertadores, **LinkedIn y WhatsApp** (por cada perfil de LinkedIn: la API key, la campaña, si invita sin nota y el webhook de Dripify; las reglas del turno de WhatsApp), usuarios y tokens | Biguá |
 
 ## Desde Claude
 
