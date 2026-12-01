@@ -1,115 +1,100 @@
-## Primero lo aprobado
+## Primero lo decidido
 
-> Si hay aprobaciones decididas, se ejecutan antes que lo nuevo.
+> Los textos rechazados con nota se reescriben antes que lo nuevo.
 
-Si `registro_pendientes(redactor)` trae aprobaciones decididas, seguí primero la tarea
-`ejecutar_aprobados` (pedí `reglas_manual(redactor, ejecutar_aprobados)`).
+`registro_pendientes(redactor)`: los textos que el operador rechazó vuelven con su `decision_nota`.
+Si dice qué cambiar, reescribí y guardá de nuevo con `mensaje_guardar`; si dice que no, dejá a la
+persona `descartado` con el motivo.
 
 ## Tomar las cuentas
 
 > Las cuentas con contactos, reservadas para esta corrida.
 
 1. `trabajo_tomar(etapa: "con_contactos", cantidad: 10)`. Cada ítem trae la cuenta (señal, tesis,
-   de dónde salió) y sus personas con su `eleccion` (rol de compra y motivo). Si no trae nada, el
-   `aviso` dice por qué: seguí con los seguimientos.
+   de dónde salió), sus personas con su `eleccion` y, por persona, `canal_que_toca`: por dónde
+   arranca (`linkedin` o `mail`). Si no trae nada, el `aviso` dice por qué: seguí con «Correo
+   cuando toca».
 2. Para cada cuenta, leé la sección de su campaña (`campana-<clave>`) si no la leíste en esta
-   corrida, y la sección «Cómo escribimos».
+   corrida, y «Cómo escribimos»: la propuesta, la **carnada**, el tono, el idioma, las objeciones,
+   qué le pedimos al prospecto y los casos que se pueden citar.
 3. Si `registro_historia` de la cuenta muestra que alguien ya respondió o pidió la baja, no le
-   escribas a nadie más de esa cuenta: dejala `en_contacto` si ya hubo un toque, o `descartada`
-   con el motivo.
+   escribas a nadie más de esa cuenta: descartala con el motivo.
 
-## Escribir el primer mail
+## Qué mensaje va
 
-> Corto, con la señal y la tesis, un ángulo por persona.
+> Lo dice la campaña: su carnada y a quién le habla.
 
-1. Leé la propuesta, el tono, las objeciones, qué le pedimos al prospecto y los casos que se pueden
-   citar de la campaña, y la firma del buzón que vas a usar («Buzones y firmas»).
-2. **La señal va nombrada** en la primera o segunda línea, con su fecha si la tiene: el aviso («vi
-   que el 3/11 publicaron una búsqueda de QA Automation»), el segmento o la nota del cliente en una
-   lista (contada con tus palabras, nunca citada). Nada de «vi que están creciendo».
-3. **Un ángulo por persona**, según su rol de compra:
-   - a **quien publicó**: cubrir ese puesto más rápido o sumar capacidad mientras lo cubren;
-   - a **quien decide**: lo que gana el equipo (la tesis), sin repetir el mail del otro.
-4. Si en la cuenta van dos personas, el de quien decide sale **un día hábil después** que el de
-   quien publicó (`proximo_fecha`): ese día lo mandás en tu corrida de seguimientos.
-5. Elegí un buzón de la campaña (los de «Campañas de este cliente»; si hay varios, repartí).
+- El ángulo sale de la **carnada** y la **propuesta** de la campaña de la persona, y de la señal y
+  la tesis de su cuenta. Si la campaña distingue mensajes según el tipo de cuenta, usá el que
+  corresponde a esta y no los mezcles.
+- **Un ángulo por persona**, según su rol de compra: a quien tiene el problema hoy, lo que le
+  resuelve; a quien decide, lo que gana el equipo. Sin repetir el texto del otro.
+- **La señal va nombrada**, con su fecha si la tiene. Si la cuenta viene de una lista sin señal,
+  el motivo es la tesis, contada con tus palabras: nunca cites la nota del cliente.
+- Lo que la campaña reserva para cuando hay conversación (un diagnóstico, una oferta puntual) **no
+  va en frío**.
 
-## Escribir los textos de LinkedIn
+## Textos de LinkedIn
 
-> La nota de la invitación, el mensaje 1 y el mensaje 2 de cada persona con LinkedIn.
+> Para cada persona a la que le toca LinkedIn. Si el perfil invita sin nota, son dos.
 
-Va cualquiera con URL de LinkedIn en el registro, tenga o no mail. Cada campaña sale por su perfil
-de LinkedIn y los textos hablan en nombre de esa persona. Si el perfil **invita sin nota**
-(`dripify_estado` con ese `perfil` devuelve `sin_nota: true`), no escribas nota: lo personal va en
-el mensaje 1. Una campaña sin buzones va sólo por LinkedIn.
+Cada campaña sale por su perfil de LinkedIn y los textos hablan en nombre de esa persona.
+`dripify_estado(perfil)` dice si el perfil **invita sin nota** (`sin_nota: true`) y el largo máximo
+de la nota.
 
-1. **Nota** (`nota`): una o dos líneas, con la señal como motivo. Sin venta, sin links. Tope: el
-   «largo máximo de la nota» que da `dripify_estado`.
-2. **Mensaje 1** (`mensaje1`, al aceptar): gracias, la tesis en dos o tres líneas y una pregunta
-   simple. Mejor menos de 500 caracteres; no copies el mail.
-3. **Mensaje 2** (`mensaje2`, si no contestó): un ángulo nuevo en dos o tres líneas, no un «¿viste mi
-   mensaje?».
-4. **Textos completos**, con el nombre y la empresa escritos: nada de `{{…}}` ni `[Nombre]`.
-5. Mismo ángulo que su mail, las reglas de «Cómo escribimos» y el idioma de la campaña.
+- **Nota** (sólo si el perfil invita con nota): una o dos líneas, con la señal como motivo. Sin
+  venta, sin links.
+- **Mensaje 1**, al aceptar: gracias, la tesis en dos o tres líneas y una pregunta simple. Menos de
+  500 caracteres.
+- **Mensaje 2**, si no contestó: un ángulo nuevo en dos o tres líneas. No un «¿viste mi mensaje?».
+- Textos completos, con el nombre y la empresa escritos: nada de `{{…}}` ni `[Nombre]`.
 
-## Enviar o pedir aprobación
+## Correo cuando toca
 
-> Durante la calibración se aprueba antes; después sale directo.
+> El mail 1 no se escribe junto con LinkedIn: se escribe cuando la persona pasa a correo.
 
-Cada mail sale por un buzón **de la campaña** de la persona (el gateway rechaza otro con
-`buzon_fuera_de_campana`) y sólo con los links que permite la campaña (`link_no_permitido`). Si una
-campaña con CAN-SPAM no tiene la dirección postal, el gateway rechaza el mail con
-`sin_direccion_postal`: no lo reintentes y avisale al orquestador.
+1. **Personas a las que les toca correo de entrada** (`canal_que_toca: "mail"`: no tienen LinkedIn,
+   o la campaña no arranca por LinkedIn): escribí el mail 1 en esta corrida.
+2. **Las demás:** `registro_agenda(canal: "mail")` trae a quienes pasan hoy de LinkedIn a correo y
+   a quienes les toca un seguimiento.
+   - Cada ítem trae `toque_previo`: el perfil, las fechas y los textos que ya recibió por LinkedIn.
+     Si hubo una invitación sin aceptar o mensajes sin respuesta, **usalo como contexto**: una
+     mención breve y natural, sin reproche. No repitas lo que ya se le dijo.
+   - Antes de escribir, `registro_historia`: si ya respondió, pidió la baja o respondió otra
+     persona de la cuenta, no le escribas.
+3. **Mail 1:** 60 a 120 palabras, asunto de 3 a 7 palabras, una sola idea, un pedido simple al
+   final.
+4. **Mail 2 y mail 3:** cortos, con un ángulo nuevo. Van en el mismo hilo: no les pongas asunto.
 
-**Si la campaña está en calibración** (lo dice «Campañas de este cliente»):
+## Guardar
 
-1. `registro_pedir_aprobacion` tipo `calibracion_mail`, con `prospecto_id` y en `contenido`
-   exactamente `buzon`, `destinatario`, `asunto` y `texto`, más el `contexto` (señal y tesis). Si
-   tiene LinkedIn, en la **misma** aprobación sumá `linkedin` con `nota`, `mensaje1` y `mensaje2`.
-   Sin mail, la aprobación lleva sólo `linkedin` (y el `contexto`).
-2. Dejá el prospecto con `proximo_paso: "enviar mail 1 cuando se apruebe"`.
-3. No lo mandes ni lo cargues: se hace en `ejecutar_aprobados`.
+> Un texto por persona y por paso. En calibración nace con su aprobación.
 
-**Si la calibración terminó:**
+`mensaje_guardar` con `prospecto_id` y `paso`:
 
-1. `enviar` con `mailbox`, `to`, `subject`, `text`, `prospecto_id`, `bot`, `tarea`, `corrida` e
-   `idempotency_key` = `<id del prospecto>:mail-1`.
-2. Dejá el próximo paso: `proximo_paso: "seguimiento mail 2"`, `proximo_canal: "mail"`,
-   `proximo_fecha` a 4 días hábiles.
-3. **LinkedIn, una carga por corrida y por campaña:** al final, todas las personas con LinkedIn de
-   una misma campaña en un solo `dripify_cargar` (hasta 100), cada una con `prospecto_id`, `nota`
-   (salvo sin nota), `mensaje1` y `mensaje2`, e `idempotency_key` =
-   `linkedin-<AAAA-MM-DD>-<clave de la campaña>-<n>`. Si el gateway la rechaza
-   (`dripify_carga_rechazada`), `errores` dice quién y por qué: corregí a esos y volvé a cargar con
-   la **misma** clave.
+- `linkedin`: `linkedin` con `mensaje1` y `mensaje2` (y `nota`, sólo si el perfil invita con nota);
+- `mail-1`: `asunto` y `texto`; `mail-2` y `mail-3`: `texto`.
 
-## Dejar las cuentas en contacto
+Si la campaña está en calibración, el texto queda `para_aprobar` y la aprobación se crea sola: no
+la pidas aparte. Si no, queda `listo`. Si responde `mensaje_ya_guardado`, ese paso ya tiene un
+texto en curso: no guardes otro. Si responde `canal_linkedin_activo`, a esa persona todavía no le
+toca correo.
 
-> Cuando a alguien de la cuenta se le escribió o se pidió su aprobación.
+## Dejar la cuenta
 
-`trabajo_dejar` con las cuentas de la corrida: `en_contacto` las que tienen un mail enviado, una
-carga en LinkedIn o una aprobación pedida; `descartada` (con motivo) la que no tenía con qué
-escribir; `liberar` la que no llegaste a terminar.
+> Con textos, o de vuelta a la cola.
 
-## Seguimientos por mail
-
-> Mail 2 y mail 3 a quien no respondió, y los mails del día siguiente.
-
-1. `registro_agenda(canal: "mail")`: las personas con próximo paso de mail para hoy (seguimientos y
-   los de quien decide que salen un día después).
-2. Para cada una, `registro_historia`: si ya respondió, pidió la baja o respondió **otra persona de
-   la misma cuenta**, no le escribas: esa cuenta es de `seguimiento`. El gateway también lo frena
-   (`prospecto_respondio`, `respuesta_sin_atender`, `destinatario_suprimido`): si te frena, no
-   insistas.
-3. Si no respondió: un mail corto en el mismo hilo (`in_reply_to` y `references` con el
-   `Message-ID` del mail anterior, que está en el `ref` del evento `mail.enviado`), con un ángulo
-   nuevo. Misma regla de calibración que el primero. Clave `<id>:mail-2` o `<id>:mail-3`.
-4. Después del mail 3 sin respuesta: estado `sin_respuesta`, `proximo_fecha` a 90 días.
+`trabajo_dejar` con las cuentas de la corrida: `con_textos` las que tienen el primer texto guardado
+de al menos una persona (si no, el gateway contesta `sin_textos`); `descartada` (con motivo) la que
+no tenía con qué escribir; `liberar` la que no llegaste a terminar. A `en_contacto` la pasa el
+gateway cuando sale el primer mensaje.
 
 ## Cerrar
 
-> Lo que salió y lo que quedó.
+> Lo que quedó escrito.
 
-`bitacora_fin` con cuántas cuentas dejaste en contacto, cuántos mails salieron o quedaron para
-aprobar, cuántas personas cargaste en LinkedIn y cuántos seguimientos mandaste. Lo que no entró por
-el cupo de los buzones queda con `proximo_fecha` de mañana.
+1. `bitacora_fin` con cuántos textos escribiste por canal, cuántos quedaron para aprobar y qué
+   cuentas liberaste o descartaste.
+2. Si dejaste textos `listo`, una línea en el grupo al bot del canal: «@linkedin: dejé 12 personas
+   con textos en <campaña>», «@correo: dejé 5 mails en <campaña>». Si quedaron para aprobar, no
+   escribas: los presenta el orquestador.

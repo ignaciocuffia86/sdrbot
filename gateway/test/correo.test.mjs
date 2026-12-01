@@ -1,6 +1,6 @@
 // Memoria del correo (etapa 2 de docs/09): lectura de los buzones con cursor, respuestas atadas
 // a su envío, rebotes, respuestas automáticas, bajas, supresión exigida al enviar, «sin
-// respuesta», despertador del bot seguimiento y el reloj (/cron/correo). Contra el Dovecot y el
+// respuesta», despertador del bot correo y el reloj (/cron/correo). Contra el Dovecot y el
 // SMTP de prueba, con un buzón propio (dario) para no pisar los UID de otras pruebas.
 
 import { test, before, after } from 'node:test';
@@ -11,7 +11,7 @@ import * as correo from '../src/sdr/correo.mjs';
 import { bounceInfo } from '../src/mail/parse.mjs';
 import { newToken, aadFor, encryptSecret } from '../src/crypto.mjs';
 import { startServer } from '../src/server.mjs';
-import { startSmtp, gw, runCli, appendTo, rfc822, HOST, PORTS, USERS } from './helpers.mjs';
+import { startSmtp, gw, runCli, appendTo, rfc822, mandarMail, EQUIPO, HOST, PORTS, USERS } from './helpers.mjs';
 
 const C = 'correo-c';
 const D = 'correo-d';
@@ -20,6 +20,7 @@ let server, smtp, api, base;
 const tok = {};
 const P = {};
 const enviados = {};
+let seguimientoDeCuatro;
 
 async function token(client, scopes) {
   const { token: t, hash } = newToken();
@@ -35,7 +36,7 @@ const ok = async (t, op, body) => {
   assert.equal(r.status, 200, `${op}: ${JSON.stringify(r.error)}`);
   return r.data;
 };
-const META = { bot: 'seguimiento', tarea: 'respuestas' };
+const META = { bot: 'correo', tarea: 'respuestas' };
 
 function dsn({ to, originalId, status = '5.1.1', action = 'failed' }) {
   return [
@@ -86,18 +87,17 @@ before(async () => {
     smtp_host: HOST, smtp_port: PORTS.smtps, smtp_security: 'tls',
     timezone: 'America/Argentina/Buenos_Aires', daily_send_cap: 40, append_sent: false,
   });
-  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'seguimiento'] });
+  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: EQUIPO });
   tok.c = await token(C, ['read', 'send', 'sdr']);
   tok.d = await token(D, ['read', 'send', 'sdr']);
 
-  const cuenta = (await ok(tok.c, 'registro_guardar_cuenta', { nombre: 'Empresa', dominio: 'empresa.test', bot: 'prospector' })).cuenta;
+  const cuenta = (await ok(tok.c, 'registro_guardar_cuenta', { nombre: 'Empresa', dominio: 'empresa.test', bot: 'senales' })).cuenta;
   for (const [k, nombre] of [['uno', 'Uno'], ['dos', 'Dos'], ['tres', 'Tres'], ['cuatro', 'Cuatro']]) {
     P[k] = (await ok(tok.c, 'registro_guardar_prospecto', {
-      nombre, email: `${k}@empresa.test`, cuenta_id: cuenta.id, linkedin_url: `https://www.linkedin.com/in/${k}-empresa`, bot: 'prospector',
+      nombre, email: `${k}@empresa.test`, cuenta_id: cuenta.id, linkedin_url: `https://www.linkedin.com/in/${k}-empresa`, bot: 'senales',
     })).prospecto;
-    enviados[k] = await ok(tok.c, 'send', {
-      mailbox: BUZON, to: `${k}@empresa.test`, subject: 'Una idea para Empresa', text: `Hola ${nombre}, una idea.`,
-      idempotency_key: `${P[k].id}:mail-1`, prospecto_id: P[k].id, bot: 'prospector', tarea: 'diaria',
+    enviados[k] = await mandarMail(ok, tok.c, {
+      mailbox: BUZON, prospecto_id: P[k].id, subject: 'Una idea para Empresa', text: `Hola ${nombre}, una idea.`,
     });
   }
 });
@@ -166,7 +166,7 @@ test('correo_revisar: respuesta en el hilo, rebote, fuera de oficina, baja y alg
 
   const h1 = await ok(tok.c, 'registro_historia', { prospecto_id: P.uno.id });
   assert.equal(h1.prospecto.estado, 'respondio');
-  assert.equal(h1.prospecto.proximo_paso, 'seguimiento: leer la respuesta');
+  assert.equal(h1.prospecto.proximo_paso, 'leer la respuesta');
   assert.ok(h1.eventos.some((e) => e.tipo === 'respuesta' && e.bot === 'gateway'));
   const h2 = await ok(tok.c, 'registro_historia', { prospecto_id: P.dos.id });
   assert.ok(h2.eventos.some((e) => e.tipo === 'mail.rebotado'));
@@ -179,26 +179,31 @@ test('correo_revisar: respuesta en el hilo, rebote, fuera de oficina, baja y alg
   assert.equal(agenda.correo_sin_atender, 5);
 });
 
-test('al enviar: supresión, respuesta sin atender y prospecto que ya respondió', async () => {
-  const mail = (k, extra = {}) => ({
-    mailbox: BUZON, to: `${k}@empresa.test`, subject: 'Seguimiento', text: 'Hola de nuevo.',
-    idempotency_key: `${P[k]?.id ?? k}:mail-2`, ...extra,
-  });
-  const rebotado = await call(tok.c, 'send', mail('dos', { prospecto_id: P.dos.id }));
+test('al escribir y al enviar: supresión, respuesta sin atender y prospecto que ya respondió', async () => {
+  const guardar = (k) => call(tok.c, 'mensaje_guardar', { prospecto_id: P[k].id, paso: 'mail-2', texto: 'Hola de nuevo.', bot: 'redactor' });
+  // A quien rebotó no se le escribe otro paso.
+  const rebotado = await guardar('dos');
   assert.equal(rebotado.status, 409);
   assert.equal(rebotado.error.code, 'destinatario_suprimido');
-  const baja = await call(tok.c, 'send', { mailbox: BUZON, to: 'alguien@otra.test', subject: 'Hola', text: 'Hola', idempotency_key: 'baja-0001' });
+  // La baja vale aunque no sea prospecto: un mail suelto a esa dirección tampoco sale.
+  const baja = await call(tok.c, 'send', { mailbox: BUZON, to: 'alguien@otra.test', subject: 'Hola', text: 'Hola', idempotency_key: 'baja-0001', bot: 'correo' });
   assert.equal(baja.error.code, 'destinatario_suprimido', 'la baja vale aunque no sea prospecto');
+  // Un mail a un prospecto sale sólo como un mensaje guardado, y sólo lo manda el bot correo.
+  const suelto = { mailbox: BUZON, to: 'uno@empresa.test', subject: 'Seguimiento', text: 'Hola de nuevo.', idempotency_key: `${P.uno.id}:mail-2` };
+  assert.equal((await call(tok.c, 'send', { ...suelto, bot: 'correo' })).error.code, 'mensaje_requerido', 'se lo encuentra por el destinatario');
+  assert.equal((await call(tok.c, 'send', { ...suelto, bot: 'redactor' })).error.code, 'no_es_tu_tarea');
 
-  const sinLeer = await call(tok.c, 'send', mail('uno'));
-  assert.equal(sinLeer.error.code, 'respuesta_sin_atender', 'sin prospecto_id se lo encuentra por el destinatario');
+  assert.equal((await guardar('uno')).error.code, 'respuesta_sin_atender');
   const pend = await ok(tok.c, 'correo_revisar', { sincronizar: false, ...META });
   const resp = pend.pendientes.find((x) => x.tipo === 'respuesta');
+  assert.equal((await call(tok.c, 'correo_revisar', { sincronizar: false, bot: 'redactor' })).error.code, 'no_es_tu_tarea', 'el correo lo atiende el bot correo');
   const at = await ok(tok.c, 'correo_atendido', { ids: [resp.id, 999999], resultado: 'positivo: respuesta para aprobar', ...META });
   assert.deepEqual(at.atendidos, [resp.id]);
   assert.deepEqual(at.ya_atendidos_o_inexistentes, [999999]);
-  const respondio = await call(tok.c, 'send', mail('uno', { prospecto_id: P.uno.id }));
-  assert.equal(respondio.error.code, 'prospecto_respondio');
+  assert.equal((await guardar('uno')).error.code, 'prospecto_cerrado', 'ya respondió: no va otro paso de la secuencia');
+
+  // Un seguimiento ya escrito no sale si la persona responde antes: se guarda acá y se prueba con el reloj.
+  seguimientoDeCuatro = (await ok(tok.c, 'mensaje_guardar', { prospecto_id: P.cuatro.id, paso: 'mail-2', texto: 'Hola de nuevo.', bot: 'redactor' })).mensaje.id;
 
   // El cupo no se gastó en los rechazados.
   const buzones = await ok(tok.c, 'mailboxes');
@@ -236,7 +241,7 @@ test('aislamiento: otro cliente no ve el correo ni la supresión', async () => {
 });
 
 test('despertador: agrupa, avisa con la clave, reintenta con espera y no se repite', async () => {
-  const out = await runCli(['sdr-despertador', C, 'seguimiento', '--url', 'https://grok.test/hook/1', '--desde', '0', '--hasta', '24',
+  const out = await runCli(['sdr-despertador', C, 'correo', '--url', 'https://grok.test/hook/1', '--desde', '0', '--hasta', '24',
     '--dias', '1,2,3,4,5,6,7', '--espera', '10'], 'clave-del-webhook\n');
   assert.equal(out.status, 0, out.stderr);
 
@@ -247,15 +252,15 @@ test('despertador: agrupa, avisa con la clave, reintenta con espera y no se repi
     return { ok: responder < 300, status: responder };
   };
   responder = 503;
-  const f = await correo.despertar(C, 'seguimiento', { fetchImpl });
+  const f = await correo.despertar(C, 'correo', { fetchImpl });
   assert.equal(f.despertado, false);
   assert.equal(f.estado, 503);
-  const espera = await correo.despertar(C, 'seguimiento', { fetchImpl });
+  const espera = await correo.despertar(C, 'correo', { fetchImpl });
   assert.equal(espera.motivo, 'esperando para agrupar', 'después de una falla espera antes de reintentar');
 
   responder = 200;
   const dentroDe3 = new Date(Date.now() + 3 * 60_000);
-  const d = await correo.despertar(C, 'seguimiento', { fetchImpl, ahora: dentroDe3 });
+  const d = await correo.despertar(C, 'correo', { fetchImpl, ahora: dentroDe3 });
   assert.equal(d.despertado, true);
   assert.equal(d.items, 4);
   const ultima = llamadas.at(-1);
@@ -265,15 +270,15 @@ test('despertador: agrupa, avisa con la clave, reintenta con espera y no se repi
   assert.equal(cuerpo.correos_nuevos, 4);
   assert.match(cuerpo.instruccion, /correo_revisar/);
 
-  const luego = await correo.despertar(C, 'seguimiento', { fetchImpl, ahora: new Date(Date.now() + 30 * 60_000) });
+  const luego = await correo.despertar(C, 'correo', { fetchImpl, ahora: new Date(Date.now() + 30 * 60_000) });
   assert.equal(luego.motivo, 'nada nuevo', 'lo avisado no se vuelve a avisar enseguida');
 
-  const off = await runCli(['sdr-despertador', C, 'seguimiento', '--apagar']);
+  const off = await runCli(['sdr-despertador', C, 'correo', '--apagar']);
   assert.equal(off.status, 0, off.stderr);
-  assert.equal((await correo.despertar(C, 'seguimiento', { fetchImpl })).motivo, 'sin despertador');
+  assert.equal((await correo.despertar(C, 'correo', { fetchImpl })).motivo, 'sin despertador');
 });
 
-test('reloj: /cron/correo exige su secreto y lee los buzones de los clientes con seguimiento', async () => {
+test('reloj: /cron/correo exige su secreto y lee los buzones de los clientes con un bot que atiende el correo', async () => {
   const post = (auth) => fetch(`${base}/cron/correo`, { method: 'POST', headers: auth ? { authorization: `Bearer ${auth}` } : {} });
   assert.equal((await post()).status, 401);
   const out = await runCli(['reloj-secreto']);
@@ -290,9 +295,12 @@ test('reloj: /cron/correo exige su secreto y lee los buzones de los clientes con
   const body = await res.json();
   const mio = body.data.buzones.find((b) => b.buzon === BUZON);
   assert.equal(mio.guardados, 1);
-  assert.ok(!body.data.buzones.some((b) => b.cliente === D), 'sólo clientes con seguimiento activo');
+  assert.ok(!body.data.buzones.some((b) => b.cliente === D), 'sólo clientes con el bot correo activo');
   const h = await ok(tok.c, 'registro_historia', { prospecto_id: P.cuatro.id });
   assert.equal(h.prospecto.estado, 'respondio');
+  // El seguimiento que ya estaba escrito no sale: respondió antes.
+  const tarde = await call(tok.c, 'send', { mailbox: BUZON, mensaje_id: seguimientoDeCuatro, idempotency_key: `${P.cuatro.id}:mail-2`, bot: 'correo' });
+  assert.equal(tarde.error.code, 'respuesta_sin_atender');
 });
 
 test('despertador del orquestador: avisa las aprobaciones pendientes, primero las de un positivo', async () => {
@@ -303,9 +311,9 @@ test('despertador del orquestador: avisa las aprobaciones pendientes, primero la
   const fetchImpl = async (url, init) => { llamadas.push({ url, init }); return { ok: true, status: 200 }; };
   assert.equal((await correo.despertar(C, 'orquestador', { fetchImpl })).motivo, 'nada nuevo');
   await sdr.pedirAprobacion(C, { tipo: 'calibracion_mail', prospecto_id: P.cuatro.id,
-    contenido: { buzon: BUZON, destinatario: 'cuatro@empresa.test', asunto: 'Hola', texto: 'Hola' } }, { bot: 'prospector' });
+    contenido: { buzon: BUZON, destinatario: 'cuatro@empresa.test', asunto: 'Hola', texto: 'Hola' } }, { bot: 'redactor' });
   await sdr.pedirAprobacion(C, { tipo: 'respuesta_positivo', prospecto_id: P.uno.id,
-    contenido: { buzon: BUZON, texto: '¿Jueves a las 11?' } }, { bot: 'seguimiento' });
+    contenido: { buzon: BUZON, texto: '¿Jueves a las 11?' } }, { bot: 'correo' });
   const d = await correo.despertar(C, 'orquestador', { fetchImpl });
   assert.equal(d.despertado, true);
   assert.equal(d.items, 2);
@@ -323,28 +331,26 @@ test('despertador del orquestador: avisa las aprobaciones pendientes, primero la
   await correo.configurarDespertador(C, 'orquestador', { apagar: true });
 });
 
-test('equipo por canal: el reloj lee los buzones aunque no haya seguimiento, y el aviso al bot correo lleva sólo identificadores', async () => {
-  // El equipo de docs/35: correo atiende el mail en lugar de seguimiento.
-  await sdr.setConfig(C, { bots_activos: ['orquestador', 'redactor', 'linkedin', 'correo'] });
+test('el aviso al bot correo lleva sólo identificadores, y a un bot sin avisos no se lo despierta', async () => {
   try {
     await correo.configurarDespertador(C, 'correo', {
       url: 'https://grok.test/hook/correo', clave: 'clave-del-bot-correo', hora_desde: 0, hora_hasta: 24, dias: [1, 2, 3, 4, 5, 6, 7], espera_min: 10,
     });
-    // Lo que ya se le había avisado a seguimiento vuelve a estar por avisar.
+    // Lo que ya se había avisado vuelve a estar por avisar.
     const { rowCount } = await store.asOwner((c) => c.query(
       `update sdr.correo set avisado_at = null, avisos = 0 where client_id = $1 and estado = 'nuevo'`, [C]));
     assert.ok(rowCount > 0, 'hay correo sin atender');
     const llamadas = [];
     const fetchImpl = async (url, init) => { llamadas.push({ url, init }); return { ok: true, status: 200 }; };
 
-    // A seguimiento ya no le toca nada en este equipo; a linkedin, sólo LinkedIn.
-    await correo.configurarDespertador(C, 'seguimiento', { url: 'https://grok.test/hook/1', clave: 'clave-del-webhook', hora_desde: 0, hora_hasta: 24, dias: [1, 2, 3, 4, 5, 6, 7] });
+    // Al redactor no lo despierta nada.
+    await correo.configurarDespertador(C, 'redactor', { url: 'https://grok.test/hook/1', clave: 'clave-del-webhook', hora_desde: 0, hora_hasta: 24, dias: [1, 2, 3, 4, 5, 6, 7] });
     await store.asOwner((c) => c.query(`update sdr.despertador set ultimo_aviso_at = null, fallas = 0 where client_id = $1`, [C]));
-    assert.match((await correo.despertar(C, 'seguimiento', { fetchImpl })).motivo, /no tiene aviso/);
-    await correo.configurarDespertador(C, 'seguimiento', { apagar: true });
+    assert.match((await correo.despertar(C, 'redactor', { fetchImpl })).motivo, /no tiene aviso/);
+    await correo.configurarDespertador(C, 'redactor', { apagar: true });
 
     const t = await correo.tick({ fetchImpl });
-    assert.ok(t.buzones.some((b) => b.cliente === C), 'el reloj lee los buzones del cliente sin seguimiento');
+    assert.ok(t.buzones.some((b) => b.cliente === C), 'el reloj lee los buzones del cliente');
     const aviso = t.despertados.find((x) => x.cliente === C && x.bot === 'correo');
     assert.equal(aviso.despertado, true);
     const llamada = llamadas.find((l) => l.url === 'https://grok.test/hook/correo');
@@ -358,6 +364,5 @@ test('equipo por canal: el reloj lee los buzones aunque no haya seguimiento, y e
     assert.doesNotMatch(cuerpo.instruccion, /linkedin_revisar/);
   } finally {
     await correo.configurarDespertador(C, 'correo', { apagar: true });
-    await sdr.setConfig(C, { bots_activos: ['orquestador', 'prospector', 'seguimiento'] });
   }
 });

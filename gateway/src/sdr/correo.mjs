@@ -1,6 +1,6 @@
 // Memoria del correo (etapa 2 de docs/09): leer los INBOX de los buzones del cliente, atar cada
 // respuesta, respuesta automática, rebote y baja a su envío y a su prospecto, documentarlo en el
-// registro y despertar al bot que atiende el correo (`seguimiento`, o `correo` con el equipo por
+// registro y despertar al bot que atiende el correo (`correo`, con el equipo por
 // canal de docs/35) por el webhook de su routine.
 //
 // Sin LLM: lo que se puede decidir con cabeceras (el hilo, el informe de entrega, Auto-Submitted)
@@ -21,7 +21,7 @@ import { checkWebhookHost, postWebhook } from '../mail/net.mjs';
 import { insertarEvento, aplicarEvento, versionActual, SQL_BIGUA_DECIDE, esDelResponsable } from './store.mjs';
 import * as dripify from './dripify.mjs';
 import * as noContactar from './no_contactar.mjs';
-import { CATALOGO, BOTS_CON_AVISO, fuentesDe, losQueAtienden } from './bots.mjs';
+import { BOTS_CON_AVISO, fuentesDe, losQueAtienden } from './bots.mjs';
 import * as secuencia from './secuencia.mjs';
 import * as enCampana from './en_campana.mjs';
 
@@ -184,9 +184,9 @@ async function procesar(c, clientId, account, uidvalidity, m) {
       await aplicarEvento(c, clientId, ev);
     }
     if (tipo === 'respuesta') {
-      // El próximo paso con esta persona lo decide `seguimiento`, no la secuencia de mails.
+      // El próximo paso con esta persona lo decide quien atiende el correo, no la secuencia de mails.
       await c.query(
-        `update sdr.prospecto set proximo_paso = 'seguimiento: leer la respuesta', proximo_canal = null, proximo_fecha = null,
+        `update sdr.prospecto set proximo_paso = 'leer la respuesta', proximo_canal = null, proximo_fecha = null,
                 actualizado_at = now() where client_id = $1 and id = $2`, [clientId, prospecto.id]);
     }
   } else if (cuentaId && tipo !== 'rebote_temporal') {
@@ -365,7 +365,7 @@ const CERRADOS = { respondio: 'ya respondió', positivo: 'es un positivo', deriv
   negativo: 'dijo que no', baja: 'pidió la baja', descartado: 'está descartado' };
 
 // Antes de que salga un mail: nadie de la supresión; y un mail nuevo (no una respuesta en el
-// hilo) no va a quien ya respondió o tiene una respuesta sin leer: eso lo decide `seguimiento`.
+// hilo) no va a quien ya respondió o tiene una respuesta sin leer: eso lo decide quien atiende el correo.
 // campanaId: la campaña con la que controlarEnvio decidió la calibración y la aprobación. Acá se
 // verifica contra los destinatarios canónicos del mail armado (los que van al SMTP), no contra lo
 // que vino en los argumentos: una dirección escrita de otra forma (un grupo, un nombre con coma)
@@ -399,12 +399,12 @@ export async function controlarDestinatarios(clientId, recipients, kind, prospec
       }
       if (p.sin_leer) {
         throw new GatewayError('respuesta_sin_atender',
-          `${p.email ?? 'Esta persona'} tiene una respuesta sin atender: la lee seguimiento (correo_revisar) antes de escribirle otra cosa.`, 409);
+          `${p.email ?? 'Esta persona'} tiene una respuesta sin atender: la lee el bot correo (correo_revisar) antes de escribirle otra cosa.`, 409);
       }
       if (CERRADOS[p.estado]) {
         throw new GatewayError('prospecto_respondio',
           `${p.email ?? 'Esta persona'} ${CERRADOS[p.estado]} (estado ${p.estado}): no va otro mail de la secuencia. ` +
-          'Lo que sigue lo decide seguimiento, y se contesta con responder en el hilo.', 409);
+          'Lo que sigue lo decide el bot correo, y se contesta con responder en el hilo.', 409);
       }
       // Un canal por vez (docs/35 §5): con LinkedIn primero, el correo espera a que LinkedIn termine.
       if (p.campana_id) {
@@ -493,7 +493,7 @@ export async function configurarDespertador(clientId, bot, d) {
 export const aadDespertador = (clientId, bot) => `despertador:${clientId}:${bot}`;
 
 // Lo que el panel muestra de un despertador: nunca la clave.
-export async function verDespertador(c, clientId, bot = 'seguimiento') {
+export async function verDespertador(c, clientId, bot) {
   const { rows } = await c.query(
     `select bot, url, activo, hora_desde, hora_hasta, dias, espera_min, ultimo_aviso_at, ultimo_estado, ultimo_error, fallas, actualizado_at
        from sdr.despertador where client_id = $1 and bot = $2`, [clientId, bot]);
@@ -519,11 +519,11 @@ function enHorario(d, tz, ahora = new Date()) {
 
 // Qué despierta a un bot (docs/35 §8.5). Las fuentes son tres: el correo que llegó, las respuestas
 // de LinkedIn y las aprobaciones pendientes. Quién atiende cada una lo dice el equipo del cliente
-// (fuentesDe, bots.mjs): con el equipo por etapa, correo y LinkedIn van juntos a seguimiento; con el
-// equipo por canal, cada una a su bot. Cada fuente es una tabla con su marca de aviso.
+// (fuentesDe, bots.mjs): cada canal a su bot, y las aprobaciones al orquestador. Cada fuente es una
+// tabla con su marca de aviso.
 // $1 cliente, $2 tope de avisos por ítem, $3 minutos antes de volver a avisar lo mismo.
-// item: lo que lleva el aviso de siempre. minimo: sólo identificadores, para los bots del equipo por
-// canal (nada de lo que escribió o de cómo se llama un prospecto viaja a un webhook).
+// item: lo que lleva el aviso. De las respuestas, sólo identificadores: nada de lo que escribió o de
+// cómo se llama un prospecto viaja a un webhook.
 const FUENTES = {
   correo: {
     nombre: 'correos', tabla: 'correo', columna: 'avisado_at',
@@ -531,17 +531,15 @@ const FUENTES = {
            where client_id = $1 and estado = 'nuevo' and avisos < $2
              and (avisado_at is null or avisado_at < now() - make_interval(mins => $3))
            order by id limit 50`,
-    item: (x) => ({ id: Number(x.id), tipo: x.tipo, de: x.de, asunto: x.asunto }),
-    minimo: (x) => ({ id: Number(x.id), tipo: x.tipo }),
+    item: (x) => ({ id: Number(x.id), tipo: x.tipo }),
   },
   linkedin: {
     nombre: 'linkedin', tabla: 'linkedin_respuesta', columna: 'avisado_at',
-    sql: `select l.id, p.nombre from sdr.linkedin_respuesta l join sdr.prospecto p on p.id = l.prospecto_id
+    sql: `select l.id from sdr.linkedin_respuesta l
            where l.client_id = $1 and l.estado = 'nuevo' and l.avisos < $2
              and (l.avisado_at is null or l.avisado_at < now() - make_interval(mins => $3))
            order by l.id limit 50`,
-    item: (x) => ({ id: Number(x.id), de: x.nombre }),
-    minimo: (x) => ({ id: Number(x.id) }),
+    item: (x) => ({ id: Number(x.id) }),
   },
   aprobaciones: {
     nombre: 'aprobaciones', tabla: 'aprobacion', columna: 'avisada_at',
@@ -587,7 +585,7 @@ export { BOTS_CON_AVISO };
 // sigue redirecciones.
 const postDespertador = (url, init) => postWebhook(url, { headers: init.headers, body: init.body, signal: init.signal, timeoutMs: 10_000 });
 
-export async function despertar(clientId, bot = 'seguimiento', { fetchImpl = postDespertador, ahora = new Date() } = {}) {
+export async function despertar(clientId, bot, { fetchImpl = postDespertador, ahora = new Date() } = {}) {
   const { rows } = await asOwner((c) => c.query(
     `select d.*, coalesce(k.zona_horaria, 'America/Argentina/Buenos_Aires') as zona_horaria, k.bots_activos
        from sdr.despertador d left join sdr.cliente_config k on k.client_id = d.client_id
@@ -610,9 +608,8 @@ export async function despertar(clientId, bot = 'seguimiento', { fetchImpl = pos
   });
   const items = partes.reduce((n, parte) => n + filas[parte.nombre].length, 0);
   if (!items) return { despertado: false, motivo: 'nada nuevo' };
-  const minimo = CATALOGO[bot]?.equipo === 'canal';
   const cuerpo = { cliente: clientId, ...cuerpoDelAviso(Object.fromEntries(
-    partes.map((parte) => [parte.nombre, filas[parte.nombre].map((minimo && parte.minimo) || parte.item)]))) };
+    partes.map((parte) => [parte.nombre, filas[parte.nombre].map(parte.item)]))) };
   let estado = null;
   let error = null;
   try {
@@ -657,7 +654,7 @@ export async function hashReloj() {
 }
 
 // Una vuelta del reloj: lee los buzones de los clientes con un bot que atiende el correo
-// (`seguimiento` o `correo`, según su equipo), del que hace
+// (`correo`), del que hace
 // más tiempo que no se lee al más reciente, hasta el tiempo disponible; después despierta.
 export async function tick({ hasta = Date.now() + 40_000, fetchImpl } = {}) {
   const inicio = Date.now();

@@ -18,7 +18,7 @@ import { asRole } from '../store.mjs';
 import { GatewayError } from '../errors.mjs';
 import * as enCampana from './en_campana.mjs';
 import * as noContactar from './no_contactar.mjs';
-import { envioPorCanal, quienAtiende, quienEnvia } from './bots.mjs';
+import { quienAtiende, quienEnvia } from './bots.mjs';
 import { insertarEvento, pasoDeEtapa, versionActual } from './store.mjs';
 import { norm, marcadores, textosDeLinkedin } from './textos.mjs';
 import * as secuencia from './secuencia.mjs';
@@ -44,11 +44,11 @@ export const equipoDe = (clientId) => asClient(clientId, (c) => equipoEn(c, clie
 const noEsTuTarea = (bot, quien, que) => err('no_es_tu_tarea',
   `${que} lo hace ${quien ?? 'otro bot'} en este cliente, no ${bot ?? 'un bot sin nombre (pasá «bot»)'}.`);
 
-// Con el equipo por canal, cada herramienta de un canal es del bot de ese canal. papel: 'envia' o
-// 'atiende'. Con el equipo por etapa no se controla nada: es lo de siempre.
+// Cada herramienta de un canal es del bot de ese canal. papel: 'envia' o 'atiende'.
 export async function exigirPapel(clientId, papel, canal, bot, que) {
-  const { bots } = await equipoDe(clientId);
-  if (!envioPorCanal(bots)) return;
+  const { cfg, bots } = await equipoDe(clientId);
+  // Un cliente sin el SDR activado usa el gateway de correo solo: no hay equipo que controlar.
+  if (!cfg) return;
   const quien = (papel === 'envia' ? quienEnvia : quienAtiende)(bots, canal);
   if (bot !== quien) throw noEsTuTarea(bot, quien, que);
 }
@@ -60,17 +60,16 @@ const direcciones = (args) => ['to', 'cc', 'bcc'].flatMap((k) => {
   return (Array.isArray(v) ? v : [v]).flatMap((x) => String(x).toLowerCase().match(EMAIL_EN_TEXTO) ?? []);
 });
 
-// Con el equipo por canal, un mail nuevo a alguien del registro es un paso de la secuencia: sale
-// sólo como un mensaje guardado. Lo demás (un mail a alguien que no es un prospecto) sigue igual.
+// Un mail nuevo a alguien del registro es un paso de la secuencia: sale sólo como un mensaje
+// guardado. Lo demás (un mail a alguien que no es un prospecto) sigue igual.
 export async function exigirMensaje(clientId, args) {
   return asClient(clientId, async (c) => {
-    const { bots } = await equipoEn(c, clientId);
-    if (!envioPorCanal(bots)) return;
+    if (!(await equipoEn(c, clientId)).cfg) return;
     const dirs = direcciones(args);
     const { rowCount } = args.prospecto_id ? { rowCount: 1 }
       : dirs.length ? await c.query(`select 1 from sdr.prospecto where client_id = $1 and email = any($2) limit 1`, [clientId, dirs]) : { rowCount: 0 };
     if (rowCount) {
-      throw err('mensaje_requerido', 'En este cliente un bot escribe y otro envía: un mail a un prospecto sale sólo con mensaje_id, ' +
+      throw err('mensaje_requerido', 'Un bot escribe y otro envía: un mail a un prospecto sale sólo con mensaje_id, ' +
         'con el texto que guardó el redactor (mensaje_pendientes te da los que están listos).', 422);
     }
   });
@@ -102,10 +101,7 @@ async function perfilDe(c, clientId, k) {
 
 export async function guardar(clientId, a, meta) {
   return asClient(clientId, async (c) => {
-    const { cfg, bots } = await equipoEn(c, clientId);
-    if (!envioPorCanal(bots)) {
-      throw err('sin_envio_por_canal', 'Este cliente no guarda mensajes: su redactor escribe y manda en la misma corrida (enviar, dripify_cargar).', 422);
-    }
+    const { cfg } = await equipoEn(c, clientId);
     if (meta.bot !== 'redactor') throw noEsTuTarea(meta.bot, 'redactor', 'Guardar los textos');
     const { rows: ps } = await c.query(
       `select p.*, exists (select 1 from sdr.correo x where x.client_id = p.client_id and x.prospecto_id = p.id and x.estado = 'nuevo')
@@ -118,12 +114,13 @@ export async function guardar(clientId, a, meta) {
 
     // A quién no se le escribe: lo mismo que frena el envío, pero acá, donde se puede corregir.
     if (p.derivado_at) throw err('prospecto_derivado', `${p.nombre} está derivada al cliente: no va otro mensaje del SDR.`);
-    if (p.sin_leer) throw err('respuesta_sin_atender', `${p.nombre} tiene una respuesta sin atender: se atiende antes de escribirle otra cosa.`);
-    if (!ESTADOS_ABIERTOS.includes(p.estado)) throw err('prospecto_cerrado', `${p.nombre} está en estado ${p.estado}: no se le escribe un paso de la secuencia.`);
+    // La supresión primero: es definitiva, aunque su rebote o su baja todavía esperen a que alguien los lea.
     if (p.email) {
       const { rowCount } = await c.query(`select 1 from sdr.supresion where client_id = $1 and email = $2`, [clientId, p.email]);
       if (rowCount) throw err('destinatario_suprimido', `${p.nombre} está en la supresión del cliente (baja o rebote).`);
     }
+    if (p.sin_leer) throw err('respuesta_sin_atender', `${p.nombre} tiene una respuesta sin atender: se atiende antes de escribirle otra cosa.`);
+    if (!ESTADOS_ABIERTOS.includes(p.estado)) throw err('prospecto_cerrado', `${p.nombre} está en estado ${p.estado}: no se le escribe un paso de la secuencia.`);
     const dominio = p.cuenta_id
       ? (await c.query(`select dominio from sdr.cuenta where client_id = $1 and id = $2`, [clientId, p.cuenta_id])).rows[0]?.dominio : null;
     const nc = await noContactar.coincidencias(c, clientId, [p.email, dominio], { cuentas: [p.cuenta_id], linkedin: [p.linkedin_url] });
@@ -244,7 +241,6 @@ async function buzonesDe(c, clientId, campanaId) {
 export async function pendientes(clientId, { canal, campana, limite }, meta) {
   return asClient(clientId, async (c) => {
     const { cfg, bots } = await equipoEn(c, clientId);
-    if (!envioPorCanal(bots)) throw err('sin_envio_por_canal', 'Este cliente no guarda mensajes: su redactor escribe y manda.', 422);
     const quien = quienEnvia(bots, canal);
     if (meta.bot !== quien) throw noEsTuTarea(meta.bot, quien, canal === 'linkedin' ? 'Cargar en LinkedIn' : 'Enviar los mails');
     const k = campana ? await enCampana.porClave(c, clientId, campana) : null;
@@ -362,21 +358,16 @@ export const enviado = (clientId, mensajeId, ref, meta) => asClient(clientId, (c
 
 // ---------------------------------------------------------------- cargar en Dripify lo guardado
 
-// Los ítems de una carga con los textos de su mensaje guardado. Con el equipo por canal, sin
-// mensaje_id no se carga a nadie. Devuelve los ítems completos, o rechaza la carga entera con el
+// Los ítems de una carga con los textos de su mensaje guardado: sin mensaje_id no se carga a nadie. Devuelve los ítems completos, o rechaza la carga entera con el
 // motivo de cada uno, como los demás controles de la carga.
 export async function paraCargar(clientId, items) {
   return asClient(clientId, async (c) => {
-    const { bots } = await equipoEn(c, clientId);
-    const porCanal = envioPorCanal(bots);
     const errores = [];
     const out = [];
     for (const it of items) {
       const e = (msg) => errores.push({ prospecto_id: it.prospecto_id, error: msg });
       if (!it.mensaje_id) {
-        if (porCanal) e('falta mensaje_id: en este cliente se cargan sólo los textos que guardó el redactor (mensaje_pendientes)');
-        else if (!it.mensaje1 || !it.mensaje2) e('faltan mensaje1 y mensaje2');
-        else out.push(it);
+        e('falta mensaje_id: se cargan sólo los textos que guardó el redactor (mensaje_pendientes)');
         continue;
       }
       const { rows } = await c.query(`select * from sdr.mensaje where client_id = $1 and id = $2`, [clientId, it.mensaje_id]);

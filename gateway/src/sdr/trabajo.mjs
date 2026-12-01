@@ -13,7 +13,7 @@ import { asRole } from '../store.mjs';
 import { GatewayError } from '../errors.mjs';
 import { cuentaParaBot, pasoDeEtapa, versionActual } from './store.mjs';
 import * as enCampana from './en_campana.mjs';
-import { PASOS, tomaDe, envioPorCanal } from './bots.mjs';
+import { PASOS, tomaDe } from './bots.mjs';
 import * as mensajes from './mensajes.mjs';
 import * as secuencia from './secuencia.mjs';
 import * as ncSync from './no_contactar_sync.mjs';
@@ -25,8 +25,8 @@ export const RESERVA_MINUTOS = 120;
 export const MAX_TOMAR = 50;
 
 // La etapa a la que pasa una cuenta de cada cola: la que cuenta para el cupo.
-// Una cuenta con contactos cuenta cuando el redactor la deja: en contacto, o con textos si otro envía.
-const SIGUIENTE = { candidata: ['con_contactos'], con_contactos: ['en_contacto', 'con_textos'] };
+// Una cuenta con contactos cuenta cuando el redactor la deja con textos.
+const SIGUIENTE = { candidata: ['con_contactos'], con_contactos: ['con_textos'] };
 
 const err = (code, msg, status = 409) => new GatewayError(code, msg, status);
 
@@ -279,17 +279,6 @@ async function dejarUno(c, clientId, it, meta) {
 
 // Lo que tiene que estar en el registro para pasar de etapa: el que sigue trabaja con eso.
 async function controlarPaso(c, clientId, k, a) {
-  if (a === 'con_textos' || a === 'en_contacto') {
-    const { rows } = await c.query(`select bots_activos from sdr.cliente_config where client_id = $1`, [clientId]);
-    const porCanal = envioPorCanal(rows[0]?.bots_activos ?? []);
-    if (a === 'con_textos' && !porCanal) {
-      throw err('paso_invalido', 'En este cliente el redactor escribe y manda: la cuenta pasa a «en_contacto», no a «con_textos».', 422);
-    }
-    if (a === 'en_contacto' && porCanal) {
-      throw err('paso_invalido', 'En este cliente otro bot envía: dejá la cuenta en «con_textos» con sus textos guardados (mensaje_guardar). ' +
-        'A «en_contacto» la pasa el gateway cuando sale el primer mensaje.', 422);
-    }
-  }
   if (a === 'con_textos') {
     const { rows } = await c.query(
       `select count(*)::int as n from sdr.mensaje m join sdr.prospecto p on p.client_id = m.client_id and p.id = m.prospecto_id
@@ -304,16 +293,6 @@ async function controlarPaso(c, clientId, k, a) {
           and estado not in ('descartado', 'baja') and (email is not null or linkedin_url is not null)`, [clientId, k.id]);
     if (!rows[0].n) {
       throw err('sin_contactos', `${k.nombre} no tiene a nadie con mail o LinkedIn en el registro: guardá a quién escribirle con registro_guardar_prospecto, o descartala con su motivo.`, 422);
-    }
-  }
-  if (a === 'en_contacto') {
-    const { rows } = await c.query(
-      `select count(*)::int as n from sdr.prospecto p where p.client_id = $1 and p.cuenta_id = $2
-          and (p.estado not in ('investigado', 'descartado')
-               or exists (select 1 from sdr.aprobacion a where a.client_id = p.client_id and a.prospecto_id = p.id
-                            and a.estado in ('pendiente', 'aprobada', 'usada')))`, [clientId, k.id]);
-    if (!rows[0].n) {
-      throw err('sin_primer_contacto', `A nadie de ${k.nombre} se le escribió todavía (ni hay una aprobación pedida): mandá el primer contacto o pedí la aprobación antes de dejarla en contacto.`, 422);
     }
   }
 }
@@ -375,9 +354,9 @@ export async function fuenteCorrida(clientId, a, meta) {
     if (!a.campana || !a.actor) throw err('invalid_request', 'Pasar la campaña y el actor.', 400);
     const k = await enCampana.porClave(c, clientId, a.campana);
     enCampana.exigirActiva(k, 'no se buscan cuentas para ella');
-    const origen = k.ajustes?.origen_cuentas || 'avisos_asci';
+    const origen = k.tipo === 'lista' ? 'su lista' : (k.ajustes?.origen_cuentas ?? null);
     if (origen !== a.fuente) {
-      throw err('fuente_no_es_de_la_campana', `La campaña ${enCampana.citaNombre(k.nombre)} toma sus cuentas de ${origen}, no de ${a.fuente}.`);
+      throw err('fuente_no_es_de_la_campana', `La campaña ${enCampana.citaNombre(k.nombre)} ${origen ? `toma sus cuentas de ${origen}` : 'no tiene cargado de dónde salen sus cuentas'}, no de ${a.fuente}.`);
     }
     await c.query(`select pg_advisory_xact_lock(hashtext('fuente:' || $1 || ':' || $2))`, [clientId, k.id]);
     const tope = k.ajustes?.apify_tope_dia ?? 1;

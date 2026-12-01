@@ -21,13 +21,13 @@ const obj = (properties, required = []) => ({ type: 'object', properties, requir
 const uuid = { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' };
 const botName = { type: 'string', pattern: '^[a-z][a-z0-9_]{1,30}$' };
 const META = {
-  bot: { ...botName, description: 'Nombre del bot que llama, como en el catálogo (orquestador, contactos_asci, redactor, seguimiento…).' },
+  bot: { ...botName, description: 'Nombre del bot que llama, como en el catálogo (orquestador, senales, guardian_crm, redactor, linkedin, correo).' },
   tarea: { type: 'string', pattern: '^[a-z][a-z0-9_]{1,40}$', description: 'Tarea en curso, como en reglas_manual.' },
   corrida: { ...uuid, description: 'Id de la corrida que devolvió bitacora_inicio.' },
 };
 const meta = (a) => ({ bot: a.bot, tarea: a.tarea, corrida: a.corrida });
-// Con un bot por canal (docs/35 §6.3), las herramientas de un canal son del bot de ese canal: quien
-// envía por él ('envia') o quien atiende sus respuestas ('atiende'). Con el equipo por etapa no cambia nada.
+// Las herramientas de un canal son del bot de ese canal (docs/35 §6.3): quien envía por él ('envia')
+// o quien atiende sus respuestas ('atiende').
 const delCanal = (papel, canal, que, fn) => async (ctx, a) => {
   await mensajes.exigirPapel(ctx.clientId, papel, canal, a.bot, que);
   return fn(ctx, a);
@@ -92,8 +92,8 @@ export const SDR_OPS = [
     description: 'Crea o actualiza una cuenta (empresa prospectada). Sin id busca por dominio o id de ASCI para no ' +
       'duplicar. Crear una cuenta registra «cuenta investigada»; pasarla a excluida registra «cuenta excluida» con su motivo. ' +
       'Una cuenta nueva entra en la campaña que se pasa (o la principal), que tiene que estar activa; una cuenta en contacto ' +
-      'por una campaña de prospección activa no entra en otra (en_otra_campana). Un productor (buscador_avisos, scraper_apify, ' +
-      'segmentador_hubspot) pasa etapa «candidata» para dejarla al bot de contactos: lleva su tesis (si no, candidata_sin_tesis), ' +
+      'por una campaña de prospección activa no entra en otra (en_otra_campana). Quien trae cuentas (senales desde Apify, ' +
+      'guardian_crm desde HubSpot) pasa etapa «candidata» para dejarla en la cola de contactos: lleva su tesis (si no, candidata_sin_tesis), ' +
       'su señal y de dónde salió (fuente_detalle, fuente_ref), y va a una campaña cuyo origen es el suyo. Una cuenta que ya está ' +
       'en curso no vuelve a candidata (lo dice el aviso).',
     schema: obj({
@@ -125,8 +125,8 @@ export const SDR_OPS = [
   {
     op: 'trabajo_tomar', mcp: 'trabajo_tomar', scope: 'sdr',
     description: 'Toma trabajo de tu etapa y lo reserva para tu corrida (dos bots no toman lo mismo; si la corrida se corta, ' +
-      'la reserva vence y vuelve a la cola). «candidata»: cuentas que dejó un productor (o de una Lista del cliente), para ' +
-      'buscar a quién escribirle; «con_contactos»: cuentas con sus personas, para el primer contacto; «crm»: personas con ' +
+      'la reserva vence y vuelve a la cola). «candidata»: cuentas que dejó senales o guardian_crm (o de una Lista del cliente), para ' +
+      'buscar a quién escribirle; «con_contactos»: cuentas con sus personas, para escribir sus textos; «crm»: personas con ' +
       'novedades que el CRM todavía no tiene, con lo que pasó desde la última vez. Respeta el cupo del día de cada campaña ' +
       '(cuentas nuevas por día). Cada ítem se deja con trabajo_dejar.',
     schema: obj({ etapa: { enum: ETAPAS_TOMAR }, campana: { ...campana, description: 'Sólo de esta campaña. Sin pasarla: de todas las activas.' },
@@ -137,14 +137,12 @@ export const SDR_OPS = [
   {
     op: 'trabajo_dejar', mcp: 'trabajo_dejar', scope: 'sdr',
     description: 'Deja lo que tomaste en la etapa siguiente. Una candidata pasa a «con_contactos» (con alguien con mail o ' +
-      'LinkedIn ya guardado) o a «descartada» (con motivo); una cuenta con contactos pasa a «en_contacto» (cuando a alguien se ' +
-      'le escribió o se pidió la aprobación) o a «descartada»; en un cliente con un bot por canal, en cambio, pasa a ' +
-      '«con_textos» (con los textos guardados con mensaje_guardar) y a «en_contacto» la pasa el gateway cuando sale el ' +
-      'primer mensaje. Una persona de la cola del CRM, a «documentado» (con su crm_id ' +
+      'LinkedIn ya guardado) o a «descartada» (con motivo); una cuenta con contactos pasa a «con_textos» (con los textos ' +
+      'guardados con mensaje_guardar) o a «descartada»; a «en_contacto» la pasa el gateway cuando sale el primer mensaje. Una persona de la cola del CRM, a «documentado» (con su crm_id ' +
       'si es nueva allá). «liberar» la devuelve a la cola sin cambiarla. Cada ítem se resuelve por su lado.',
     schema: obj({
       items: { type: 'array', minItems: 1, maxItems: trabajo.MAX_TOMAR, items: obj({
-        id: uuid, etapa: { enum: ['con_contactos', 'con_textos', 'en_contacto', 'descartada', 'documentado', 'liberar'] },
+        id: uuid, etapa: { enum: ['con_contactos', 'con_textos', 'descartada', 'documentado', 'liberar'] },
         motivo: texto(500), crm_id: texto(100),
       }, ['id', 'etapa']) },
       ...META,
@@ -207,8 +205,7 @@ export const SDR_OPS = [
       'campaña invita con nota). paso «mail-1»: asunto y texto; «mail-2» y «mail-3»: texto (sin asunto siguen el hilo con ' +
       '«Re:»). Van textos completos, sin marcadores, y con los links permitidos de la campaña. Si la campaña está en ' +
       'calibración, el mensaje nace con su aprobación y queda «para_aprobar»: no hay que pedirla aparte; si no, queda ' +
-      '«listo». Un paso tiene un solo mensaje en curso por persona (mensaje_ya_guardado). Sólo en clientes con un bot ' +
-      'por canal (si no, sin_envio_por_canal: el redactor envía como siempre).',
+      '«listo». Un paso tiene un solo mensaje en curso por persona (mensaje_ya_guardado).',
     schema: obj({
       prospecto_id: uuid, paso: { enum: mensajes.PASOS }, asunto: texto(500), texto: texto(20000),
       linkedin: obj({ nota: texto(300), mensaje1: texto(1000), mensaje2: texto(1000) }, ['mensaje1', 'mensaje2']),
@@ -328,21 +325,19 @@ export const SDR_OPS = [
   {
     op: 'registro_pedir_aprobacion', mcp: 'registro_pedir_aprobacion', scope: 'sdr',
     description: 'Pide una aprobación al operador de Biguá: queda en el registro y el orquestador la presenta en su ' +
-      'chat. No esperes: seguí con otra cosa y revisá registro_pendientes. Para un mail (calibracion_mail o ' +
-      'respuesta_positivo) poné en contenido exactamente lo que vas a mandar: buzon, destinatario, asunto y texto; el ' +
-      'gateway sólo deja enviar eso. Si el primer contacto va también por LinkedIn, sumá contenido.linkedin con nota, ' +
-      'mensaje1 y mensaje2: es lo único que dripify_cargar va a dejar cargar. Una respuesta a un positivo por LinkedIn ' +
-      'lleva contenido.canal "linkedin" y el texto. Para derivar a un interesado al ' +
+      'chat. No esperes: seguí con otra cosa y revisá registro_pendientes. Los textos de la secuencia no se piden acá: ' +
+      'mensaje_guardar crea su aprobación sola mientras la campaña calibra. Para la respuesta a un positivo ' +
+      '(respuesta_positivo) poné en contenido exactamente lo que vas a mandar: buzon y texto; el gateway sólo deja ' +
+      'enviar eso. Una respuesta a un positivo por LinkedIn lleva contenido.canal "linkedin" y el texto. Para derivar a un interesado al ' +
       'cliente, la respuesta por mail lleva en contenido.cc a quien toma a los interesados (su mail de los ajustes).',
     schema: obj({
-      tipo: { enum: ['calibracion_mail', 'respuesta_positivo', 'otro'] },
+      tipo: { enum: ['respuesta_positivo', 'otro'] },
       prospecto_id: uuid, campana,
       contenido: obj({
         canal: { enum: ['mail', 'linkedin'], description: 'Para respuesta_positivo: por dónde sale (por defecto mail).' },
         buzon: texto(254), destinatario: texto(320), asunto: texto(500), texto: texto(20000),
         cc: { type: 'array', items: texto(320), maxItems: 3, uniqueItems: true,
           description: 'Sólo en respuesta_positivo por mail: quien toma a los interesados, en copia, para derivarle el interesado.' },
-        linkedin: obj({ nota: texto(300), mensaje1: texto(1000), mensaje2: texto(1000) }, ['nota', 'mensaje1', 'mensaje2']),
         contexto: texto(4000), datos: { type: 'object', maxProperties: 50 },
       }),
       ...META, bot: META.bot,
@@ -353,11 +348,6 @@ export const SDR_OPS = [
         const falta = campos.filter((x) => !k[x]);
         if (falta.length) throw errors.invalid(`Para ${que} hace falta en contenido: ${falta.join(', ')}.`);
       };
-      if (a.tipo === 'calibracion_mail') {
-        // El primer contacto: el mail, el texto de LinkedIn o los dos.
-        const conMail = ['buzon', 'destinatario', 'asunto', 'texto'].some((x) => k[x]) || !k.linkedin;
-        if (conMail) exigir(['buzon', 'destinatario', 'asunto', 'texto'], 'un mail');
-      }
       if (a.tipo === 'respuesta_positivo' && !a.prospecto_id) {
         throw errors.invalid(`Una aprobación ${a.tipo} es para una persona: falta prospecto_id.`);
       }
@@ -397,7 +387,7 @@ export const SDR_OPS = [
   // ------------------------------------------------------------ memoria del correo (etapa 2)
   {
     op: 'correo_revisar', mcp: 'correo_revisar', scope: 'sdr',
-    description: 'El correo que espera a seguimiento: respuestas de prospectos, respuestas automáticas (fuera de ' +
+    description: 'El correo que espera al bot correo: respuestas de prospectos, respuestas automáticas (fuera de ' +
       'oficina), rebotes, bajas y mails de alguien de una cuenta que estamos trabajando, ya atados a su envío y a su ' +
       'prospecto. Con sincronizar (por defecto) lee antes lo nuevo de los buzones del cliente. Cada ítem trae buzon, ' +
       'carpeta y uid para contestarlo con responder, y lo que escribió la persona sin la cita. El gateway ya registró ' +
@@ -452,20 +442,16 @@ export const SDR_OPS = [
   },
   {
     op: 'dripify_cargar', mcp: 'dripify_cargar', scope: 'sdr',
-    description: 'Carga personas en la campaña de LinkedIn del cliente con los tres textos escritos para cada una: ' +
-      'la nota de la invitación (nota), el mensaje cuando acepta (mensaje1) y el de unos días después (mensaje2). ' +
-      'Van por el perfil de LinkedIn de la campaña de esas personas; si ese perfil invita sin nota, la nota va vacía y ' +
-      'lo personal, en mensaje1. Dripify hace el resto. Van textos completos, sin marcadores. El gateway rechaza la carga entera si alguien no ' +
-      'tiene LinkedIn, ya respondió, está cerrado, ya estaba cargado o tiene una respuesta sin atender; y en ' +
-      'calibración, si los textos no coinciden con la aprobación (aprobacion_id, con contenido.linkedin). Cada carga ' +
-      'queda en la línea de tiempo como linkedin.cargado. Hasta 100 personas por carga. Con mensaje_id en una persona ' +
-      'se cargan los textos que guardó el redactor (mensaje_pendientes) y no se pasan nota, mensaje1 ni mensaje2; en un ' +
-      'cliente con un bot por canal es la única forma de cargar, y sólo carga el bot linkedin.',
+    description: 'Carga personas en la campaña de LinkedIn del cliente con los textos que guardó el redactor para cada ' +
+      'una (mensaje_pendientes te da los que están listos, con su mensaje_id): el mensaje cuando acepta y el de unos días ' +
+      'después, y la nota de la invitación si el perfil invita con nota. Van por el perfil de LinkedIn de la campaña de ' +
+      'esas personas. Dripify hace el resto. El gateway rechaza la carga entera si alguien no tiene LinkedIn, ya ' +
+      'respondió, está cerrado, ya estaba cargado, tiene una respuesta sin atender o su mensaje no está listo. Cada carga ' +
+      'queda en la línea de tiempo como linkedin.cargado. Hasta 100 personas por carga. Sólo carga el bot linkedin.',
     schema: obj({
       prospectos: {
         type: 'array', minItems: 1, maxItems: 100,
-        items: obj({ prospecto_id: uuid, mensaje_id: uuid, nota: texto(300), mensaje1: texto(1000), mensaje2: texto(1000), aprobacion_id: uuid },
-          ['prospecto_id']),
+        items: obj({ prospecto_id: uuid, mensaje_id: uuid }, ['prospecto_id', 'mensaje_id']),
       },
       idempotency_key: { type: 'string', minLength: 8, maxLength: 200, description: 'Clave única de esta operación. Un reintento con la misma clave devuelve el resultado anterior y no repite nada en Dripify.' },
       ...META,
@@ -506,7 +492,7 @@ export const SDR_OPS = [
   {
     op: 'dripify_reanudar', mcp: 'dripify_reanudar', scope: 'sdr',
     description: 'Vuelve a poner en marcha la secuencia de LinkedIn de una persona frenada o pausada (la saca de la ' +
-      'lista negra y la reanuda). Sólo si seguimiento decidió seguir por LinkedIn. El gateway no reanuda a quien pidió ' +
+      'lista negra y la reanuda). Sólo si el bot linkedin decidió seguir por LinkedIn. El gateway no reanuda a quien pidió ' +
       'la baja, dijo que no o quedó descartado, ni a quien está en la supresión o en no contactar (prospecto_cerrado).',
     schema: obj({ prospecto_id: uuid, ...META }, ['prospecto_id']),
     handler: delCanal('envia', 'linkedin', 'Reanudar a alguien en LinkedIn', (ctx, a) => dripify.reanudar(ctx.clientId, a.prospecto_id, meta(a))),
@@ -524,7 +510,7 @@ export const SDR_OPS = [
   },
   {
     op: 'linkedin_revisar', mcp: 'linkedin_revisar', scope: 'sdr',
-    description: 'Las respuestas por LinkedIn que esperan a seguimiento, ya atadas a su prospecto. Llegan por el webhook ' +
+    description: 'Las respuestas por LinkedIn que esperan al bot linkedin, ya atadas a su prospecto. Llegan por el webhook ' +
       'de Dripify (la primera respuesta de cada persona) y por la lectura de las conversaciones abiertas, que con ' +
       'sincronizar (por defecto) se hace antes. El gateway ya registró la respuesta y dejó al prospecto en respondio: ' +
       'vos decidís qué sigue (leé la conversación con dripify_conversacion) y lo marcás con linkedin_atendido.',

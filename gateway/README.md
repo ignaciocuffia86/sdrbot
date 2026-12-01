@@ -103,10 +103,10 @@ Diseño en `docs/21-panel-canales-y-campanas.md` (etapas A y B, migración `010`
 |---|---|---|
 | **Resumen** | Lo que necesita atención (buzones bloqueados, dominio mal, aprobaciones y respuestas que esperan, Dripify con error, despertadores y corridas con error), los números de los últimos 7 días, la calibración y el estado de cada canal (`GET /clients/:id/resumen`) | Los dos roles; despertadores y corridas, sólo Biguá |
 | **Empresa** | Los ajustes que leen los bots, en bloques (identidad y voz, a quién y con qué señal, conversación, operación), la vista previa, la lista de **no contactar** y el historial | Los dos roles |
-| **Canales** | Lo que el cliente conecta y ve: correo (buzones, con su firma, y dominios), CRM (HubSpot: conexión, vista previa y cargas) y el estado de LinkedIn y WhatsApp | Los dos roles; en el CRM, los campos fijos y el tope, sólo Biguá |
+| **Canales** | Lo que el cliente conecta y ve: correo (buzones, con su firma, y dominios) y el estado de LinkedIn | Los dos roles |
 | **Actividad** | El monitor: a la izquierda los canales con su modo (supervisado o autónomo); a la derecha lo que pasó hoy, en orden, con su estado (`GET /clients/:id/monitor`, se actualiza cada 30 s). Debajo, la auditoría completa (`docs/22`) | Los dos roles |
 | **Alta** | El asistente de alta del cliente (`docs/29`) | Sólo Biguá |
-| **⚙ Administración** | Operación (activar el SDR, canal de reglas, zona horaria, calibración, bots activos, modo de operación y tope), bots y despertadores, LinkedIn y WhatsApp (la API key, la campaña y el webhook de Dripify; las reglas del turno de WhatsApp), usuarios y tokens | Sólo Biguá |
+| **⚙ Administración** | Operación (activar el SDR, canal de reglas, zona horaria, calibración, bots activos, modo de operación y tope), bots y despertadores, LinkedIn (la API key, la campaña y el webhook de Dripify), usuarios y tokens | Sólo Biguá |
 
 Las direcciones viejas (`#/c/<id>/sdr`, `/buzones`, `/dominios`, `/usuarios`, `/tokens`) llevan a su lugar nuevo.
 
@@ -159,8 +159,8 @@ La pestaña **Empresa** edita lo que los bots leen como «Ajustes de este client
 - Se valida al guardar (largo, renglones, campos que existen) y se ve cómo lo van a leer los bots.
 - Cada cambio queda en el historial con quién y cuándo, y se puede volver a una versión anterior.
 - En la base, el rol del portal sólo puede actualizar los ajustes de su cliente: ni la calibración ni nada del registro.
-- **LinkedIn · Dripify** (Administración → LinkedIn y WhatsApp, sólo Biguá): API key (cifrada, no vuelve), campaña esqueleto por defecto (la usan las campañas del SDR sin una propia), largo máximo de la nota, **Probar** (campaña activa, también las propias de cada campaña del SDR, campos, números, cupo) y **Generar URL del webhook** (se muestra una vez).
-- **Despertadores** (Administración → Bots y despertadores, sólo Biguá): uno por bot activo que atiende algo. Con el equipo por canal (`docs/35`), el de `linkedin` (webhook de «SDR · respuestas LinkedIn») y el de `correo` (webhook de «SDR · respuestas correo»), cuyo aviso lleva sólo identificadores y cantidades. Con el equipo por etapa, el de `seguimiento` (webhook de «SDR · respuestas», avisa el correo nuevo) y el del `orquestador` (webhook de «SDR · aprobaciones», avisa las aprobaciones pendientes, primero las de un positivo; migración `008`). Con URL, clave, horario, días y minutos entre avisos. La clave se guarda cifrada y no se vuelve a mostrar; vacía, se conserva la guardada. Es lo mismo que `sdr-despertador` de la CLI.
+- **LinkedIn · Dripify** (Administración → LinkedIn, sólo Biguá): API key (cifrada, no vuelve), campaña esqueleto por defecto (la usan las campañas del SDR sin una propia), largo máximo de la nota, **Probar** (campaña activa, también las propias de cada campaña del SDR, campos, números, cupo) y **Generar URL del webhook** (se muestra una vez).
+- **Despertadores** (Administración → Bots y despertadores, sólo Biguá): uno por bot activo que atiende algo. El de `linkedin` (webhook de «SDR · respuestas LinkedIn») y el de `correo` (webhook de «SDR · respuestas correo»), cuyo aviso lleva sólo identificadores y cantidades, y el del `orquestador` (webhook de «SDR · aprobaciones», avisa las aprobaciones pendientes, primero las de un positivo; migración `008`). Con URL, clave, horario, días y minutos entre avisos. La clave se guarda cifrada y no se vuelve a mostrar; vacía, se conserva la guardada. Es lo mismo que `sdr-despertador` de la CLI.
 
 ### Dominios: SPF, DKIM, DMARC y MX
 
@@ -181,7 +181,7 @@ El primer operador se crea con la CLI, que imprime su enlace de activación:
 
 ```bash
 node bin/admin.mjs add-admin operador@bigua.lat "Nombre"                    # operador de Biguá
-node bin/admin.mjs add-admin admin@cliente.com "Nombre" --client bairesqa   # usuario de un cliente
+node bin/admin.mjs add-admin admin@cliente.com "Nombre" --client crombiedev   # usuario de un cliente
 ```
 
 Para probar el panel en local por HTTP, `MAILGW_INSECURE_COOKIES=1` saca el `Secure` de la cookie.
@@ -226,7 +226,7 @@ Para personas, no para los bots (`docs/24`): en claude.ai, Configuración → Co
 
 Biguá puede además dar de alta un cliente desde Claude: `alta_cargar` recibe las respuestas de la llamada de inicio en una ficha, muestra el plan y, con `confirmar`, hace lo mismo que el asistente de alta del panel (`docs/24` §4.4, `docs/29`). Lo que lleva secretos (buzones, Dripify, HubSpot, tokens) sigue en el panel.
 
-Desde Claude se gestiona además lo mismo que en el panel (`docs/24` §4.2): campañas (crear, editar, activar, pausar, duplicar, volver a una versión, el asistente), Empresa, No contactar, listas de cuentas pegadas en el chat (hasta 500 filas), deshacer una carga, probar y pausar buzones, verificar dominios y, para Biguá, las reglas de WhatsApp. Todo lo que cambia algo se llama primero sin `confirmar` y devuelve una vista previa sin tocar nada. Lo que el panel hace y el MCP no está en `SIN_MCP` (`src/panel/mcp.mjs`), con su motivo. Después de un cambio en las herramientas, el conector de Claude se reconecta para ver las nuevas.
+Desde Claude se gestiona además lo mismo que en el panel (`docs/24` §4.2): campañas (crear, editar, activar, pausar, duplicar, volver a una versión, el asistente), Empresa, No contactar, listas de cuentas pegadas en el chat (hasta 500 filas), deshacer una carga, probar y pausar buzones y verificar dominios. Todo lo que cambia algo se llama primero sin `confirmar` y devuelve una vista previa sin tocar nada. Lo que el panel hace y el MCP no está en `SIN_MCP` (`src/panel/mcp.mjs`), con su motivo. Después de un cambio en las herramientas, el conector de Claude se reconecta para ver las nuevas.
 
 Desde la etapa M2, el cliente también aprueba sus mensajes (pestaña **Aprobaciones** del panel y `aprobacion_decidir` en Claude), según lo que Biguá elija por cliente en Administración → Configuración del SDR → «Quién aprueba los mensajes»: Biguá, el cliente o Biguá (vale la primera decisión), o sólo el cliente.
 
@@ -254,9 +254,9 @@ Lo que el gateway hace cumplir:
 - **Registro automático:** `enviar` y `responder` con `prospecto_id` dejan el evento `mail.enviado` y actualizan al prospecto.
 - **URLs de LinkedIn** normalizadas a `https://www.linkedin.com/in/<slug>`; las cortadas se rechazan.
 - **Supresión:** nada sale a una dirección que rebotó o pidió la baja (`destinatario_suprimido`), desde ningún buzón del cliente.
-- **LinkedIn:** `dripify_cargar` rechaza la tanda entera si alguien no tiene LinkedIn, ya respondió, está cerrado o suprimido, ya estaba cargado, tiene una respuesta sin atender o textos con marcadores o demasiado largos; en calibración exige la aprobación del primer contacto con esos mismos textos (`contenido.linkedin`). `dripify_responder` a un positivo exige `respuesta_positivo` con `canal: "linkedin"`. Cupo propio de 50 pedidos por minuto y 4500 por día a Dripify por cliente.
+- **LinkedIn:** `dripify_cargar` rechaza la tanda entera si alguien no tiene LinkedIn, ya respondió, está cerrado o suprimido, ya estaba cargado, tiene una respuesta sin atender o su mensaje guardado no está listo (cada ítem es `prospecto_id` y `mensaje_id`: se cargan sólo los textos que guardó el redactor, ya aprobados si la campaña calibra). `dripify_responder` a un positivo exige `respuesta_positivo` con `canal: "linkedin"`. Cupo propio de 50 pedidos por minuto y 4500 por día a Dripify por cliente.
 - **Freno cruzado:** una respuesta por mail o una baja saca a la persona de la campaña de LinkedIn (lista negra de Dripify, desde el reloj); una respuesta por LinkedIn la deja en `respondio` y ya no salen mails de la secuencia.
-- **Quien respondió es de `seguimiento`:** `enviar` (un mail nuevo de la secuencia) se rechaza si la persona tiene una respuesta sin atender (`respuesta_sin_atender`) o ya respondió, es positivo, dijo que no, derivó o está en el CRM (`prospecto_respondio`). Se la encuentra por `prospecto_id` o por el destinatario. `responder` en el hilo sí se puede.
+- **A quien respondió lo atiende el bot de su canal:** un paso nuevo de la secuencia se rechaza, al guardarlo y al enviarlo, si la persona tiene una respuesta sin atender (`respuesta_sin_atender`) o ya respondió, es positivo, dijo que no o derivó (`prospecto_cerrado`, `prospecto_respondio`). Se la encuentra por `prospecto_id` o por el destinatario. `responder` en el hilo sí se puede.
 
 ### Memoria del correo (etapa 2)
 
@@ -268,21 +268,19 @@ El gateway lee el INBOX de cada buzón con un cursor propio (`sdr.buzon_cursor`;
 
 Clasifica en `respuesta`, `automatica` (fuera de oficina: `Auto-Submitted` y cabeceras de Exchange), `rebote` / `rebote_temporal` (informe de entrega RFC 3464 o remitente de sistema; definitivo si el estado es 5.x.x), `baja` (asunto o texto «BAJA», como el `List-Unsubscribe` del gateway) y `de_cuenta`. Lo que no se relaciona con la prospección no se guarda. Registra solo la respuesta, el rebote o la baja en la línea de tiempo, carga la supresión y deja el resto (qué contestar, si es positivo) para el bot, con `correo_revisar`.
 
-**El reloj.** `POST /cron/correo` (con el secreto del reloj; en Supabase lo llama `pg_cron` cada 5 minutos, ver `db/supabase/reloj.sql`) lee los buzones de los clientes que tienen en `bots_activos` un bot que atiende el correo (`seguimiento`, o `correo` con el equipo por canal) y, si hay correo nuevo, **despierta** al bot por el webhook de su routine (`sdr.despertador`): un aviso con la lista, como mucho uno cada 10 minutos, dentro del horario del cliente; si el webhook falla, reintenta en el próximo tick con espera creciente; lo avisado y no atendido se vuelve a avisar después de 90 minutos, hasta tres veces.
+**El reloj.** `POST /cron/correo` (con el secreto del reloj; en Supabase lo llama `pg_cron` cada 5 minutos, ver `db/supabase/reloj.sql`) lee los buzones de los clientes que tienen en `bots_activos` un bot que atiende el correo (`correo`) y, si hay correo nuevo, **despierta** al bot por el webhook de su routine (`sdr.despertador`): un aviso con la lista, como mucho uno cada 10 minutos, dentro del horario del cliente; si el webhook falla, reintenta en el próximo tick con espera creciente; lo avisado y no atendido se vuelve a avisar después de 90 minutos, hasta tres veces.
 
 ```bash
-node bin/admin.mjs sdr-despertador bairesqa seguimiento --url https://…   # la clave del webhook, por stdin
-node bin/admin.mjs sdr-despertador bairesqa seguimiento --apagar
+node bin/admin.mjs sdr-despertador crombiedev correo --url https://…   # la clave del webhook, por stdin
+node bin/admin.mjs sdr-despertador crombiedev correo --apagar
 node bin/admin.mjs reloj-tick                                              # una vuelta a mano
 ```
 
 ### LinkedIn por Dripify (etapa 3)
 
-Un cliente puede tener varios perfiles de LinkedIn (migración `025`): cada uno es una cuenta de Dripify con su API key, su cupo, su webhook y una campaña esqueleto (invitación con nota, o sin nota si el perfil está marcado así; mensaje 1, mensaje 2), y cada campaña del SDR elige su perfil (sin elegir, el «principal»). El texto de la campaña esqueleto son los campos personalizados `sdr_nota`, `sdr_mensaje1` y `sdr_mensaje2`; el bot los escribe por persona y `dripify_cargar` los sube con la Open API de Dripify (`https://api.dripify.com`, `X-Api-Key`; `MAILGW_DRIPIFY_URL` la reemplaza en las pruebas). Lo que pasa vuelve por el webhook de la campaña, `POST /hook/dripify/<cliente>/<secreto>?e=invitacion|conexion|mensaje|respuesta` (el secreto va en la URL porque Dripify no deja poner cabeceras; en la base, su hash; el cuerpo se guarda crudo en `sdr.dripify_evento`), y por la lectura de las conversaciones abiertas que hace el reloj, porque el webhook de respuesta sólo llega con la primera. La API key, la campaña, si invita sin nota y el webhook de cada perfil se cargan en el panel (Administración → LinkedIn y WhatsApp, sólo Biguá); el perfil de cada campaña, en su «Canales y ritmo». Con un perfil elegido, la campaña se activa sin buzones y va sólo por LinkedIn. Detalle y alta: `docs/20-etapa-3-linkedin-dripify.md`.
+Un cliente puede tener varios perfiles de LinkedIn (migración `025`): cada uno es una cuenta de Dripify con su API key, su cupo, su webhook y una campaña esqueleto (invitación con nota, o sin nota si el perfil está marcado así; mensaje 1, mensaje 2), y cada campaña del SDR elige su perfil (sin elegir, el «principal»). El texto de la campaña esqueleto son los campos personalizados `sdr_nota`, `sdr_mensaje1` y `sdr_mensaje2`; el bot los escribe por persona y `dripify_cargar` los sube con la Open API de Dripify (`https://api.dripify.com`, `X-Api-Key`; `MAILGW_DRIPIFY_URL` la reemplaza en las pruebas). Lo que pasa vuelve por el webhook de la campaña, `POST /hook/dripify/<cliente>/<secreto>?e=invitacion|conexion|mensaje|respuesta` (el secreto va en la URL porque Dripify no deja poner cabeceras; en la base, su hash; el cuerpo se guarda crudo en `sdr.dripify_evento`), y por la lectura de las conversaciones abiertas que hace el reloj, porque el webhook de respuesta sólo llega con la primera. La API key, la campaña, si invita sin nota y el webhook de cada perfil se cargan en el panel (Administración → LinkedIn, sólo Biguá); el perfil de cada campaña, en su «Canales y ritmo». Con un perfil elegido, la campaña se activa sin buzones y va sólo por LinkedIn. Detalle y alta: `docs/20-etapa-3-linkedin-dripify.md`.
 
-### WhatsApp de seguimiento (etapa 5)
-
-El bot `whatsapp` manda por WhatsApp Web en el navegador de su asiento de Grok; el gateway no toca WhatsApp, pero da el turno de cada mensaje (`whatsapp_turno`) y lo registra (`whatsapp_resultado`). En el turno hace cumplir horario del cliente, pausa al azar entre envíos (compartida por todos los chats), topes por persona y por día, sólo contactos tibios, nada repetido en 24 horas, la aprobación del primer mensaje a cada persona y, ante un bloqueo, la pausa de todo el canal con aviso al orquestador (migración `011`: `sdr.whatsapp_config`, `sdr.whatsapp_envio`). Las reglas las carga Biguá en el panel (Canales → WhatsApp) y sólo Biguá reanuda una pausa. Detalle: `docs/22-whatsapp-y-monitor.md`.
+### Clientes sin SDR y reglas
 
 Un cliente sin configuración del SDR (`sdr.cliente_config`) usa el gateway como antes, sin calibración.
 
@@ -292,7 +290,7 @@ Un cliente sin configuración del SDR (`sdr.cliente_config`) usa el gateway como
 node bin/admin.mjs playbooks-publicar --version 2026.11.05-1 --canal canario   # con DATABASE_URL
 node bin/admin.mjs playbooks-canal estable 2026.11.05-1
 node bin/admin.mjs playbooks-sql --version 2026.11.05-1 --canal canario > pub.sql   # sin conexión: SQL para el MCP de Supabase
-node bin/admin.mjs sdr-config bairesqa < bairesqa.json                          # ajustes, bots activos, calibración
+node bin/admin.mjs sdr-config crombiedev < crombiedev.json                          # ajustes, bots activos, calibración
 ```
 
 Publicado en producción (30/11): `2026.11.30-1` en estable y en canario (campañas con voz propia: tono, casos, objeciones, exclusiones y derivación por campaña, y el pie CAN-SPAM; perfiles de LinkedIn por campaña e invitación sin nota, `docs/32` §6.4). Migraciones aplicadas y anotadas en `mailgw.migration`: de la `001` a la `025` (con dos `015` y dos `019`). Si el SQL de `playbooks-sql` es demasiado grande para el MCP de Supabase, se puede publicar copiando de la versión anterior las secciones que no cambiaron (comparadas por `md5`) y mandando completas sólo las que cambiaron; después se comparan los `md5` de todas las secciones publicadas contra `playbooks/`. La guía de alta de un cliente y las pruebas en Grok están en `docs/13-etapa-1-y-pruebas.md`; lo de la etapa 2, en `docs/14-etapa-2-memoria-del-correo.md`.
@@ -322,50 +320,3 @@ Levanta un Dovecot real con TLS y STARTTLS, Postgres local y servidores SMTP de 
 - No descarga ni envía adjuntos.
 - Las copias ocultas (bcc) no quedan en un borrador.
 - La salida de Vercel no tiene IP fija: un servidor de correo que sólo acepta IPs de una lista no va a dejar entrar al gateway (ver `docs/07` §7).
-
-### CRM: la carga de los positivos en HubSpot
-
-Diseño en `docs/23-crm-carga-mixta.md` (etapa 4a, migración `015`, aplicada en producción el 10/11/2026). Cuando el operador aprueba la
-respuesta a un positivo (`registro_aprobar` sobre una `respuesta_positivo`), la carga entra a
-`sdr.crm_carga` en la misma transacción, si el cliente tiene el CRM conectado. La vuelta del reloj
-(`POST /cron/correo`) la procesa antes de leer los buzones (`src/sdr/crm.mjs`, adaptador en
-`src/sdr/hubspot.mjs`):
-
-1. **Contacto** buscado por email. Si no existe, se crea con nombre, cargo, empresa, la propiedad de
-   origen y el dueño por defecto. Si existe, sólo se completan las propiedades vacías y no se
-   cambia el dueño.
-2. **Empresa** por dominio (la que haya o una nueva), asociada al contacto.
-3. **Nota** con lo que respondió, qué pide, la respuesta aprobada y la referencia al registro.
-4. **Tarea** para el dueño, para el día hábil siguiente.
-
-Cada paso guarda lo que creó: si se corta, el reintento sigue desde ahí sin duplicar. Los errores
-de red o de HubSpot se reintentan (1 min, 5 min, 30 min, 2 h, 6 h, 12 h; después, `error`). Un token
-rechazado pausa la conexión sin gastar intentos. Un dato que HubSpot no acepta, o un prospecto sin
-email, bloquea la carga con el motivo. En los dos últimos casos el orquestador recibe un pedido para
-contárselo al operador. Al terminar, el prospecto pasa a `en_crm` y queda el evento `crm.cargado`
-con el enlace al contacto.
-
-- **El token** de la app privada se guarda cifrado con `MAILGW_ENC_KEYS` (y `rekey` lo recifra);
-  nunca vuelve al navegador.
-- **Herramientas para los bots:** `crm_cargar(prospecto_id)` para cuando el operador pide cargar a
-  alguien a mano, y `crm_cargas` para el resumen. Los bots no escriben en el CRM.
-- **Pruebas:** `test/crm.test.mjs`, contra un HubSpot simulado (`MAILGW_HUBSPOT_URL`). Para correr
-  sólo ese archivo: `MAILGW_TESTS=test/crm.test.mjs npm test`.
-
-**Cliente sin CRM: una planilla de Google Sheets** (`docs/23` §14). En Canales → CRM se elige
-«Una planilla de Google Sheets» y se pega la URL de la pestaña. Cada positivo aprobado agrega una
-fila (Fecha, Nombre, Email, Cargo, Empresa, Dominio, Canal, Qué pide, Lo que respondió, Respuesta
-aprobada, Por qué lo contactamos, Origen, ID registro); si la planilla ya tiene encabezados, usa los
-suyos y agrega al final los que falten. Nunca borra ni cambia una fila. El ID registro evita
-duplicar si una carga se corta después de escribir. Todo va con `valueInputOption=RAW`: lo que
-escribió el prospecto o redactó un bot no se interpreta como fórmula.
-
-- **Acceso:** una cuenta de servicio de Google de Biguá con la API de Sheets habilitada. Su clave
-  JSON va entera en la variable `MAILGW_GOOGLE_SA` de Vercel (nunca en el repo). El cliente comparte
-  su planilla como **Editor** con el mail de esa cuenta, que el panel muestra para copiar.
-- **Que la planilla es suya:** como la cuenta es la misma para todos, tener la URL no alcanza. El
-  panel da un código y el cliente le agrega a la planilla una pestaña con ese nombre; hasta que
-  «Probar conexión» la encuentra, el gateway no lee ni escribe la planilla. Una planilla verificada
-  por un cliente no se puede verificar para otro.
-- **Pruebas:** `test/crm_sheets.test.mjs`, contra un Google simulado (`MAILGW_SHEETS_URL` y
-  `MAILGW_GOOGLE_TOKEN_URL`).

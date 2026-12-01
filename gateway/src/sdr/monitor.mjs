@@ -61,17 +61,17 @@ export function canales({ cfg, calibracion, buzones, dripify }) {
   const modoEnvio = calibrando ? 'supervisado' : 'autonomo';
   const calTexto = calibrando ? `calibración ${calibracion.usados} de ${calibracion.total}` : 'calibración terminada';
   const activos = buzones.filter((b) => b.status === 'active').length;
-  // Quién atiende las respuestas en este equipo: seguimiento, o los bots de cada canal.
+  // Quién atiende las respuestas: el bot de cada canal.
   const atiende = [...new Set(['mail', 'linkedin'].map((canal) => quienAtiende(bots, canal)).filter(Boolean))];
   const out = [
-    { clave: 'prospeccion', titulo: 'Prospección', ruta: 'ASCI → registro', modo: bots.includes('prospector') || bots.some(esProductor) ? 'autonomo' : 'apagado',
-      detalle: cfg?.ajustes?.cuentas_por_dia ? `${cfg.ajustes.cuentas_por_dia} cuentas nuevas por día` : 'cuentas nuevas con aviso reciente' },
+    { clave: 'prospeccion', titulo: 'Prospección', ruta: 'Apify, HubSpot o lista → registro', modo: bots.some(esProductor) ? 'autonomo' : 'apagado',
+      detalle: cfg?.ajustes?.cuentas_por_dia ? `${cfg.ajustes.cuentas_por_dia} cuentas nuevas por día` : 'cuentas nuevas con su señal' },
     { clave: 'correo', titulo: 'Correo', ruta: 'buzones → prospectos', modo: activos ? modoEnvio : 'apagado',
       detalle: activos ? `${activos} ${activos === 1 ? 'buzón' : 'buzones'} · ${calTexto}` : 'sin buzones activos' },
     { clave: 'linkedin', titulo: 'LinkedIn', ruta: 'Dripify → prospectos',
       modo: dripify?.cargado && dripify.activo ? modoEnvio : 'apagado',
       detalle: !dripify?.cargado ? 'sin cargar' : dripify.ultimo_error ? `con error: ${dripify.ultimo_error}` : calTexto },
-    { clave: 'respuestas', titulo: 'Respuesta a interesados', ruta: `${atiende.join(' y ') || 'seguimiento'} → canal del prospecto`,
+    { clave: 'respuestas', titulo: 'Respuesta a interesados', ruta: `${atiende.join(' y ') || 'sin bot de canal'} → canal del prospecto`,
       modo: atiende.length ? 'supervisado' : 'apagado', detalle: 'siempre con el OK del operador' },
   ];
   return out;

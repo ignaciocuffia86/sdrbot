@@ -37,7 +37,7 @@ const ok = async (t, op, body) => {
   return r.data;
 };
 
-const META = { bot: 'prospector', tarea: 'diaria' };
+const META = { bot: 'senales', tarea: 'contactos' };
 
 before(async () => {
   smtp = await startSmtp();
@@ -67,7 +67,8 @@ after(async () => {
 
 test('playbooks del repo: se cargan, se publican por la CLI y quedan en el canal estable', async () => {
   const pb = cargarPlaybooks(path.resolve('../playbooks'));
-  assert.ok(pb.secciones.some((s) => s.bot === 'prospector' && s.tarea === 'diaria'));
+  assert.ok(pb.secciones.some((s) => s.bot === 'redactor' && s.tarea === 'diaria'));
+  assert.ok(!pb.secciones.some((s) => ['prospector', 'seguimiento'].includes(s.bot)), 'el equipo por etapa ya no tiene reglas');
   const out = await runCli(['playbooks-publicar', '--version', 't1', '--canal', 'estable', '--notas', 'prueba']);
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /Versión t1 publicada/);
@@ -80,26 +81,32 @@ test('playbooks del repo: se cargan, se publican por la CLI y quedan en el canal
 });
 
 test('sin configuración del cliente las reglas avisan que no prospecte; la CLI la carga', async () => {
-  const sin = await ok(tok.a, 'reglas_manual', { bot: 'prospector', tarea: 'diaria', seccion: 'ajustes-cliente' });
+  const sin = await ok(tok.a, 'reglas_manual', { bot: 'redactor', tarea: 'diaria', seccion: 'ajustes-cliente' });
   assert.match(sin.contenido, /todavía no tiene ajustes/);
   assert.equal((await call(tok.a, 'reglas_alta')).status, 404);
 
   const cfg = {
     calibracion_mails: 2,
-    ajustes: { icp: 'Empresas de software de Argentina con avisos de QA', firma: 'Carla, Cliente SDR A', positivos: ['interesado', 'pide reunión'] },
+    ajustes: { firma: 'Carla, Cliente SDR A' },
   };
+  // Lo de la campaña no entra por Empresa.
+  const mal = await runCli(['sdr-config', A], JSON.stringify({ ajustes: { icp: 'Empresas de software' } }));
+  assert.notEqual(mal.status, 0);
+  assert.match(mal.stderr, /En Empresa no va icp/);
   const out = await runCli(['sdr-config', A], JSON.stringify(cfg));
   assert.equal(out.status, 0, out.stderr);
+  await store.asOwner((c) => c.query(`update sdr.campana set ajustes = ajustes || $2::jsonb where client_id = $1 and clave = 'principal'`,
+    [A, JSON.stringify({ icp: 'Empresas de software de Argentina con avisos de QA', positivos: ['interesado', 'pide reunión'] })]));
   // Empresa tiene lo común (la firma); a quién se le escribe, lo positivo y la calibración son de la
-  // campaña. La «principal» los toma de Empresa mientras sigan ahí (hasta la migración 014).
-  const con = await ok(tok.a, 'reglas_manual', { bot: 'prospector', tarea: 'diaria', seccion: 'ajustes-cliente' });
+  // campaña.
+  const con = await ok(tok.a, 'reglas_manual', { bot: 'redactor', tarea: 'diaria', seccion: 'ajustes-cliente' });
   assert.equal(con.titulo, 'Ajustes de este cliente: Empresa');
   assert.match(con.contenido, /> Carla, Cliente SDR A/);
   assert.doesNotMatch(con.contenido, /Empresas de software de Argentina/);
-  const lista = await ok(tok.a, 'reglas_manual', { bot: 'prospector', tarea: 'diaria', seccion: 'campanas' });
+  const lista = await ok(tok.a, 'reglas_manual', { bot: 'redactor', tarea: 'diaria', seccion: 'campanas' });
   assert.match(lista.contenido, /### Campaña «Principal»\n\n- Clave `principal`, id `[0-9a-f-]{36}`\. Tipo: prospeccion\. Estado: \*\*activa\*\*/);
   assert.match(lista.contenido, /Calibración: faltan 2 de 2 mails nuevos/);
-  const k = await ok(tok.a, 'reglas_manual', { bot: 'prospector', tarea: 'diaria', seccion: 'campana-principal' });
+  const k = await ok(tok.a, 'reglas_manual', { bot: 'redactor', tarea: 'diaria', seccion: 'campana-principal' });
   assert.equal(k.titulo, 'Campaña: «Principal»');
   assert.match(k.contenido, /### A quién le venden\n\n> Empresas de software de Argentina/);
   assert.match(k.contenido, /> - pide reunión/);
@@ -108,7 +115,7 @@ test('sin configuración del cliente las reglas avisan que no prospecte; la CLI 
 });
 
 test('reglas_manual: índice con comunes, bot, tarea y cliente; secciones de a una', async () => {
-  const idx = await ok(tok.a, 'reglas_manual', { bot: 'prospector', tarea: 'diaria' });
+  const idx = await ok(tok.a, 'reglas_manual', { bot: 'redactor', tarea: 'diaria' });
   assert.equal(idx.version, 't1');
   const alcances = new Set(idx.indice.map((s) => s.alcance));
   assert.deepEqual([...alcances].sort(), ['bot', 'cliente', 'comun', 'tarea']);
@@ -119,11 +126,11 @@ test('reglas_manual: índice con comunes, bot, tarea y cliente; secciones de a u
   assert.ok(idx.indice.every((s) => s.titulo && s.resumen));
   assert.ok(!idx.indice.some((s) => s.seccion === 'plantilla'), 'la plantilla de routines no es parte del manual');
 
-  const s = await ok(tok.a, 'reglas_manual', { bot: 'prospector', tarea: 'diaria', seccion: 'enviar-o-pedir-aprobacion' });
-  assert.match(s.contenido, /registro_pedir_aprobacion/);
-  assert.equal((await call(tok.a, 'reglas_manual', { bot: 'prospector', tarea: 'diaria', seccion: 'no-existe' })).status, 404);
+  const s = await ok(tok.a, 'reglas_manual', { bot: 'redactor', tarea: 'diaria', seccion: 'guardar' });
+  assert.match(s.contenido, /mensaje_guardar/);
+  assert.equal((await call(tok.a, 'reglas_manual', { bot: 'redactor', tarea: 'diaria', seccion: 'no-existe' })).status, 404);
   assert.equal((await call(tok.a, 'reglas_manual', { bot: 'nadie', tarea: 'diaria' })).status, 404);
-  const sinPermiso = await call(tok.aSinSdr, 'reglas_manual', { bot: 'prospector', tarea: 'diaria' });
+  const sinPermiso = await call(tok.aSinSdr, 'reglas_manual', { bot: 'redactor', tarea: 'diaria' });
   assert.equal(sinPermiso.status, 403);
 });
 
@@ -133,22 +140,22 @@ test('canal canario y versión fija', async () => {
   await sdr.publicar({ version: 't2', secciones: cambiada, rutinas: pb.rutinas });
   await sdr.moverCanal('canario', 't2');
 
-  const estable = await ok(tok.a, 'reglas_manual', { bot: 'prospector', tarea: 'diaria', seccion: 'quienes-somos' });
+  const estable = await ok(tok.a, 'reglas_manual', { bot: 'redactor', tarea: 'diaria', seccion: 'quienes-somos' });
   assert.equal(estable.version, 't1');
   await sdr.setConfig(A, { canal: 'canario' });
-  const canario = await ok(tok.a, 'reglas_manual', { bot: 'prospector', tarea: 'diaria', seccion: 'quienes-somos' });
+  const canario = await ok(tok.a, 'reglas_manual', { bot: 'redactor', tarea: 'diaria', seccion: 'quienes-somos' });
   assert.equal(canario.version, 't2');
   assert.match(canario.contenido, /VERSIÓN CANARIO/);
   await sdr.setConfig(A, { version_fija: 't1' });
-  assert.equal((await ok(tok.a, 'reglas_manual', { bot: 'prospector', tarea: 'diaria' })).version, 't1');
+  assert.equal((await ok(tok.a, 'reglas_manual', { bot: 'redactor', tarea: 'diaria' })).version, 't1');
   await sdr.setConfig(A, { canal: 'estable', version_fija: null });
 });
 
 test('reglas_alta: las routines de los bots activos, con el prompt armado para el cliente', async () => {
   const r = await ok(tok.a, 'reglas_alta', { bot: 'orquestador', tarea: 'alta' });
   assert.equal(r.cliente, 'Cliente SDR A');
-  assert.deepEqual([...new Set(r.rutinas.map((x) => x.bot))].sort(), ['orquestador', 'prospector']);
-  assert.equal(r.rutinas.length, 6);
+  assert.deepEqual([...new Set(r.rutinas.map((x) => x.bot))].sort(), ['correo', 'linkedin', 'orquestador', 'redactor', 'senales']);
+  assert.equal(r.rutinas.length, 11);
   for (const x of r.rutinas) {
     assert.match(x.prompt, /Cliente SDR A/);
     assert.match(x.prompt, /bitacora_inicio/);
@@ -199,7 +206,7 @@ test('cuentas y prospectos: sin duplicar, con sus eventos automáticos', async (
 
   const h = await ok(tok.a, 'registro_historia', { prospecto_id: ids.laura });
   assert.deepEqual(h.eventos.map((e) => e.tipo), ['prospecto.revelado']);
-  assert.equal(h.eventos[0].bot, 'prospector');
+  assert.equal(h.eventos[0].bot, 'senales');
   assert.equal(h.eventos[0].version_reglas, 't1');
   assert.equal(h.cuenta.nombre, 'Acme');
   const hc = await ok(tok.a, 'registro_historia', { cuenta_id: ids.cuenta });
@@ -251,19 +258,19 @@ test('agenda: lo que toca hoy, sin los cerrados', async () => {
 });
 
 test('pedidos entre bots: pendientes, resolución y escalado después de tres idas y vueltas', async () => {
-  const p1 = await ok(tok.a, 'registro_pedir', { bot: 'orquestador', para_bot: 'prospector', que: '10 cuentas nuevas de software' });
+  const p1 = await ok(tok.a, 'registro_pedir', { bot: 'orquestador', para_bot: 'redactor', que: '10 cuentas nuevas de software' });
   assert.match(p1.aviso, /tenés un pedido en el registro/);
-  const pend = await ok(tok.a, 'registro_pendientes', { bot: 'prospector' });
+  const pend = await ok(tok.a, 'registro_pendientes', { bot: 'redactor' });
   assert.ok(pend.pedidos.some((x) => x.id === p1.pedido.id));
   await ok(tok.a, 'registro_resolver_pedido', { id: p1.pedido.id, estado: 'hecho', resultado: '10 cuentas, 14 personas' });
-  assert.ok(!(await ok(tok.a, 'registro_pendientes', { bot: 'prospector' })).pedidos.some((x) => x.id === p1.pedido.id));
+  assert.ok(!(await ok(tok.a, 'registro_pendientes', { bot: 'redactor' })).pedidos.some((x) => x.id === p1.pedido.id));
 
-  let prev = await ok(tok.a, 'registro_pedir', { bot: 'seguimiento', para_bot: 'prospector', que: 'buscar a la persona derivada', prospecto_id: ids.laura });
-  for (const [de, para] of [['prospector', 'seguimiento'], ['seguimiento', 'prospector']]) {
+  let prev = await ok(tok.a, 'registro_pedir', { bot: 'correo', para_bot: 'redactor', que: 'buscar a la persona derivada', prospecto_id: ids.laura });
+  for (const [de, para] of [['redactor', 'correo'], ['correo', 'redactor']]) {
     prev = await ok(tok.a, 'registro_pedir', { bot: de, para_bot: para, que: 'sigue', relacionado_con: prev.pedido.id, prospecto_id: ids.laura });
     assert.equal(prev.pedido.escalado, false);
   }
-  const cuarto = await ok(tok.a, 'registro_pedir', { bot: 'prospector', para_bot: 'seguimiento', que: 'otra vez', relacionado_con: prev.pedido.id });
+  const cuarto = await ok(tok.a, 'registro_pedir', { bot: 'redactor', para_bot: 'correo', que: 'otra vez', relacionado_con: prev.pedido.id });
   assert.equal(cuarto.pedido.escalado, true);
   assert.equal(cuarto.pedido.para_bot, 'orquestador');
   assert.match(cuarto.aviso, /escaló al orquestador/);
@@ -273,67 +280,68 @@ test('pedidos entre bots: pendientes, resolución y escalado después de tres id
 
 // ---------------------------------------------------------------- aprobaciones y calibración
 
-const MAIL = (extra = {}) => ({
-  mailbox: BUZON, to: 'laura@prospecto.test', subject: 'QA para Acme', text: 'Hola Laura,\nvi el aviso de QA Automation.\n¿Hablamos?',
-  prospecto_id: ids.laura, bot: 'prospector', tarea: 'diaria', ...extra,
+const TEXTO = 'Hola Laura,\nvi el aviso de QA Automation.\n¿Hablamos?';
+const enviar = (mensajeId, prospectoId, extra = {}) => ({
+  mailbox: BUZON, mensaje_id: mensajeId, prospecto_id: prospectoId, idempotency_key: `${prospectoId}:mail-1`, bot: 'correo', tarea: 'envios', ...extra,
 });
+const porDecidir = async (prospectoId) => (await ok(tok.a, 'registro_pendientes', { bot: 'orquestador' }))
+  .aprobaciones_por_decidir.find((x) => x.prospecto_id === prospectoId);
 
-test('calibración: el gateway no deja enviar sin una aprobación de exactamente ese mail', async () => {
-  const sin = await call(tok.a, 'send', MAIL({ idempotency_key: `${ids.laura}:mail-1` }));
-  assert.equal(sin.status, 409);
-  assert.equal(sin.error.code, 'aprobacion_requerida');
-  assert.match(sin.error.message, /calibración \(0 de 2/);
+test('calibración: el texto nace con su aprobación y no sale hasta que el operador la decide', async () => {
+  // Un mail a un prospecto sale sólo como un mensaje guardado.
+  const suelto = await call(tok.a, 'send', { mailbox: BUZON, to: 'laura@prospecto.test', subject: 'QA para Acme', text: TEXTO,
+    prospecto_id: ids.laura, idempotency_key: `${ids.laura}:mail-1`, bot: 'correo' });
+  assert.equal(suelto.status, 422);
+  assert.equal(suelto.error.code, 'mensaje_requerido');
+  // La aprobación de un texto de la secuencia no se pide a mano.
+  const aMano = await call(tok.a, 'registro_pedir_aprobacion', { bot: 'redactor', tipo: 'calibracion_mail', prospecto_id: ids.laura,
+    contenido: { buzon: BUZON, destinatario: 'laura@prospecto.test', asunto: 'QA para Acme', texto: TEXTO } });
+  assert.equal(aMano.status, 400);
+  // Sólo el redactor guarda textos.
+  const guardar = { prospecto_id: ids.laura, paso: 'mail-1', asunto: 'QA para Acme', texto: TEXTO };
+  assert.equal((await call(tok.a, 'mensaje_guardar', { ...guardar, bot: 'correo' })).error.code, 'no_es_tu_tarea');
 
-  const faltan = await call(tok.a, 'registro_pedir_aprobacion', { bot: 'prospector', tipo: 'calibracion_mail', contenido: { buzon: BUZON, texto: 'x' } });
-  assert.equal(faltan.status, 400);
+  const g = await ok(tok.a, 'mensaje_guardar', { ...guardar, bot: 'redactor', tarea: 'diaria' });
+  assert.equal(g.mensaje.estado, 'para_aprobar');
+  assert.match(g.nota, /calibración/);
+  ids.m1 = g.mensaje.id;
+  const pendiente = await call(tok.a, 'send', enviar(ids.m1, ids.laura));
+  assert.equal(pendiente.error.code, 'mensaje_no_listo');
+  assert.match(pendiente.error.message, /espera su aprobación/);
+  // Y sólo el bot correo envía.
+  assert.equal((await call(tok.a, 'send', enviar(ids.m1, ids.laura, { bot: 'redactor' }))).error.code, 'no_es_tu_tarea');
 
-  const ap = await ok(tok.a, 'registro_pedir_aprobacion', {
-    bot: 'prospector', tipo: 'calibracion_mail', prospecto_id: ids.laura,
-    contenido: { buzon: BUZON, destinatario: 'laura@prospecto.test', asunto: 'QA para Acme', texto: 'Hola Laura,\nvi el aviso de QA Automation.\n¿Hablamos?', contexto: 'Aviso del 02/11' },
-  });
-  ids.ap1 = ap.aprobacion.id;
-  const pendiente = await call(tok.a, 'send', MAIL({ idempotency_key: `${ids.laura}:mail-1`, aprobacion_id: ids.ap1 }));
-  assert.equal(pendiente.error.code, 'aprobacion_requerida');
-  assert.match(pendiente.error.message, /pendiente/);
-
-  const orq = await ok(tok.a, 'registro_pendientes', { bot: 'orquestador' });
-  assert.ok(orq.aprobaciones_por_decidir.some((x) => x.id === ids.ap1));
+  ids.ap1 = (await porDecidir(ids.laura)).id;
   const lista = await ok(tok.a, 'registro_aprobaciones', {});
   assert.equal(lista.aprobaciones.find((x) => x.id === ids.ap1).cuenta, 'Acme');
 
-  // El operador aprueba con el texto corregido.
+  // El operador aprueba con el texto corregido: es lo que sale.
   const textoFinal = 'Hola Laura,\nvi que están buscando QA Automation en Acme.\n¿Te sirve una charla de 15 minutos?';
   const dec = await ok(tok.a, 'registro_aprobar', { id: ids.ap1, decision: 'aprobada', operador: 'Ignacio', texto: textoFinal, bot: 'orquestador' });
   assert.equal(dec.aprobacion.decision_contenido.texto, textoFinal);
   assert.equal((await call(tok.a, 'registro_aprobar', { id: ids.ap1, decision: 'rechazada', operador: 'Otro' })).error.code, 'ya_decidida');
-  const pros = await ok(tok.a, 'registro_pendientes', { bot: 'prospector' });
-  assert.ok(pros.aprobaciones_para_ejecutar.some((x) => x.id === ids.ap1));
 
-  const original = await call(tok.a, 'send', MAIL({ idempotency_key: `${ids.laura}:mail-1`, aprobacion_id: ids.ap1 }));
-  assert.equal(original.status, 422);
-  assert.equal(original.error.code, 'aprobacion_no_coincide');
-  assert.match(original.error.message, /el texto/);
-  const otroDestino = await call(tok.a, 'send', MAIL({ to: 'otra@prospecto.test', text: textoFinal, idempotency_key: `${ids.laura}:mail-1`, aprobacion_id: ids.ap1 }));
-  // Con el prospecto_id de Laura, el mail tiene que ir a Laura (antes de mirar la aprobación).
-  assert.equal(otroDestino.error.code, 'destinatario_no_coincide');
-
-  // Con espacios distintos, igual coincide.
+  const listos = await ok(tok.a, 'mensaje_pendientes', { canal: 'mail', bot: 'correo' });
+  assert.equal(listos.mensajes.length, 1);
+  assert.equal(listos.mensajes[0].buzon, BUZON, 'viene con el buzón por el que sale');
   const antes = smtp.received.length;
-  const env = await ok(tok.a, 'send', MAIL({ text: textoFinal.replace('\n', '  \n'), idempotency_key: `${ids.laura}:mail-1`, aprobacion_id: ids.ap1 }));
+  const env = await ok(tok.a, 'send', enviar(ids.m1, ids.laura));
   assert.equal(env.duplicate, false);
   assert.equal(smtp.received.length, antes + 1);
   assert.match(smtp.received.at(-1).raw, /buscando QA Automation en Acme/);
+  assert.doesNotMatch(smtp.received.at(-1).raw, /vi el aviso de QA Automation/, 'sale lo aprobado, no lo que escribió el bot');
 
-  const reintento = await ok(tok.a, 'send', MAIL({ text: textoFinal, idempotency_key: `${ids.laura}:mail-1`, aprobacion_id: ids.ap1 }));
-  assert.equal(reintento.duplicate, true, 'reintento con la misma clave: el envío anterior');
+  const reintento = await ok(tok.a, 'send', enviar(ids.m1, ids.laura));
+  assert.equal(reintento.duplicate, true, 'el mismo mensaje no sale dos veces');
   assert.equal(smtp.received.length, antes + 1);
-  const reuso = await call(tok.a, 'send', MAIL({ text: textoFinal, idempotency_key: `${ids.laura}:mail-1b`, aprobacion_id: ids.ap1 }));
-  assert.equal(reuso.error.code, 'aprobacion_requerida', 'una aprobación se usa una vez');
+  const otraVez = await call(tok.a, 'mensaje_guardar', { ...guardar, texto: 'Otro texto.', bot: 'redactor' });
+  assert.equal(otraVez.error.code, 'mensaje_ya_guardado', 'un paso que ya salió no se escribe de nuevo');
 
   const h = await ok(tok.a, 'registro_historia', { prospecto_id: ids.laura });
   const enviado = h.eventos.find((e) => e.tipo === 'mail.enviado');
   assert.equal(enviado.ref, env.message_id);
   assert.equal(enviado.datos.aprobacion, ids.ap1);
+  assert.equal(enviado.bot, 'correo');
   assert.equal(h.prospecto.estado, 'en_contacto');
   assert.deepEqual(h.prospecto.canales, ['mail']);
   assert.equal(h.aprobaciones[0].estado, 'usada');
@@ -343,28 +351,29 @@ test('calibración: el gateway no deja enviar sin una aprobación de exactamente
   assert.deepEqual(res.calibracion, { usados: 1, total: 2, terminada: false });
 });
 
-test('rechazada: no se puede usar; terminada la calibración, los mails salen sin aprobación', async () => {
+test('rechazada: el texto vuelve al redactor; terminada la calibración, los textos nacen listos', async () => {
   const otro = await ok(tok.a, 'registro_guardar_prospecto', { ...META, nombre: 'Pedro', email: 'pedro@prospecto.test' });
-  const ap = await ok(tok.a, 'registro_pedir_aprobacion', {
-    bot: 'prospector', tipo: 'calibracion_mail', prospecto_id: otro.prospecto.id,
-    contenido: { buzon: BUZON, destinatario: 'pedro@prospecto.test', asunto: 'Hola', texto: 'Uno' },
-  });
-  await ok(tok.a, 'registro_aprobar', { id: ap.aprobacion.id, decision: 'rechazada', operador: 'Ignacio', nota: 'muy corto' });
-  const rech = await call(tok.a, 'send', MAIL({ to: 'pedro@prospecto.test', subject: 'Hola', text: 'Uno', prospecto_id: otro.prospecto.id, idempotency_key: 'pedro:mail-1', aprobacion_id: ap.aprobacion.id }));
-  assert.match(rech.error.message, /rechazada/);
-  assert.ok((await ok(tok.a, 'registro_pendientes', { bot: 'prospector' })).aprobaciones_rechazadas.some((x) => x.id === ap.aprobacion.id));
+  const pedro = otro.prospecto.id;
+  const g1 = await ok(tok.a, 'mensaje_guardar', { prospecto_id: pedro, paso: 'mail-1', asunto: 'Hola', texto: 'Uno', bot: 'redactor' });
+  const ap = await porDecidir(pedro);
+  await ok(tok.a, 'registro_aprobar', { id: ap.id, decision: 'rechazada', operador: 'Ignacio', nota: 'muy corto' });
+  const rech = await call(tok.a, 'send', enviar(g1.mensaje.id, pedro));
+  assert.equal(rech.error.code, 'mensaje_no_listo');
+  assert.ok((await ok(tok.a, 'registro_pendientes', { bot: 'redactor' })).aprobaciones_rechazadas.some((x) => x.id === ap.id));
 
-  const ap2 = await ok(tok.a, 'registro_pedir_aprobacion', {
-    bot: 'prospector', tipo: 'calibracion_mail', prospecto_id: otro.prospecto.id,
-    contenido: { buzon: BUZON, destinatario: 'pedro@prospecto.test', asunto: 'Hola Pedro', texto: 'Dos líneas.\nMejor.' },
-  });
-  await ok(tok.a, 'registro_aprobar', { id: ap2.aprobacion.id, decision: 'aprobada', operador: 'Ignacio' });
-  await ok(tok.a, 'send', MAIL({ to: 'Pedro <pedro@prospecto.test>', subject: 'Hola Pedro', text: 'Dos líneas.\nMejor.', prospecto_id: otro.prospecto.id, idempotency_key: 'pedro:mail-1', aprobacion_id: ap2.aprobacion.id }));
+  // Lo reescribe: un mensaje nuevo, con su aprobación.
+  const g2 = await ok(tok.a, 'mensaje_guardar', { prospecto_id: pedro, paso: 'mail-1', asunto: 'Hola Pedro', texto: 'Dos líneas.\nMejor.', bot: 'redactor' });
+  assert.equal(g2.mensaje.estado, 'para_aprobar');
+  await ok(tok.a, 'registro_aprobar', { id: (await porDecidir(pedro)).id, decision: 'aprobada', operador: 'Ignacio' });
+  await ok(tok.a, 'send', enviar(g2.mensaje.id, pedro));
 
   // 2 de 2: la calibración terminó.
   assert.equal((await ok(tok.a, 'registro_resumen', {})).calibracion.terminada, true);
-  const libre = await ok(tok.a, 'send', MAIL({ to: 'pedro@prospecto.test', subject: 'Seguimiento', text: 'Tres', prospecto_id: otro.prospecto.id, idempotency_key: 'pedro:mail-2' }));
+  const g3 = await ok(tok.a, 'mensaje_guardar', { prospecto_id: pedro, paso: 'mail-2', texto: 'Tres', bot: 'redactor' });
+  assert.equal(g3.mensaje.estado, 'listo');
+  const libre = await ok(tok.a, 'send', enviar(g3.mensaje.id, pedro, { idempotency_key: `${pedro}:mail-2` }));
   assert.equal(libre.duplicate, false);
+  assert.match(smtp.received.at(-1).raw, /Subject: Re: Hola Pedro/i, 'el seguimiento sigue el hilo');
   // Otro cliente sin configuración del SDR: el gateway funciona como antes.
   assert.equal((await call(tok.b, 'send', { mailbox: BUZON, to: 'x@y.test', subject: 's', text: 't', idempotency_key: 'b-sin-config-1' })).error.code, 'mailbox_not_found');
 });
@@ -376,30 +385,30 @@ test('respuesta a un positivo: exige aprobación aunque la calibración haya ter
   }));
   const found = await ok(tok.a, 'search', { mailbox: BUZON, subject: 'Re: QA para Acme' });
   const uid = found.messages[0].uid;
-  await ok(tok.a, 'registro_evento', { tipo: 'respuesta', canal: 'mail', prospecto_id: ids.laura, datos: { clasificacion: 'interesado' }, bot: 'seguimiento' });
-  await ok(tok.a, 'registro_evento', { tipo: 'positivo', canal: 'mail', prospecto_id: ids.laura, bot: 'seguimiento' });
+  await ok(tok.a, 'registro_evento', { tipo: 'respuesta', canal: 'mail', prospecto_id: ids.laura, datos: { clasificacion: 'interesado' }, bot: 'correo' });
+  await ok(tok.a, 'registro_evento', { tipo: 'positivo', canal: 'mail', prospecto_id: ids.laura, bot: 'correo' });
 
   const texto = 'Genial, Laura. El jueves a las 11 te va bien?';
-  const sin = await call(tok.a, 'reply', { mailbox: BUZON, uid, text: texto, prospecto_id: ids.laura, idempotency_key: `${ids.laura}:respuesta-1` });
+  const sin = await call(tok.a, 'reply', { mailbox: BUZON, uid, bot: 'correo', text: texto, prospecto_id: ids.laura, idempotency_key: `${ids.laura}:respuesta-1` });
   assert.equal(sin.error.code, 'aprobacion_requerida');
   assert.match(sin.error.message, /positivo/);
   // Sin prospecto_id, o con el de otra persona, la aprobación no se saltea: el gateway mira a quién
   // va la respuesta de verdad.
-  const sinId = await call(tok.a, 'reply', { mailbox: BUZON, uid, text: texto, idempotency_key: `${ids.laura}:respuesta-sin-id` });
+  const sinId = await call(tok.a, 'reply', { mailbox: BUZON, uid, bot: 'correo', text: texto, idempotency_key: `${ids.laura}:respuesta-sin-id` });
   assert.equal(sinId.error.code, 'prospecto_requerido');
-  const otra = (await ok(tok.a, 'registro_guardar_prospecto', { nombre: 'Otra persona', email: 'otra.persona@prospecto.test', bot: 'seguimiento' })).prospecto;
-  const ajeno = await call(tok.a, 'reply', { mailbox: BUZON, uid, text: texto, prospecto_id: otra.id, idempotency_key: `${ids.laura}:respuesta-ajena` });
+  const otra = (await ok(tok.a, 'registro_guardar_prospecto', { nombre: 'Otra persona', email: 'otra.persona@prospecto.test', bot: 'correo' })).prospecto;
+  const ajeno = await call(tok.a, 'reply', { mailbox: BUZON, uid, bot: 'correo', text: texto, prospecto_id: otra.id, idempotency_key: `${ids.laura}:respuesta-ajena` });
   assert.equal(ajeno.error.code, 'destinatario_no_coincide');
-  const ap = await ok(tok.a, 'registro_pedir_aprobacion', { bot: 'seguimiento', tipo: 'respuesta_positivo', prospecto_id: ids.laura, contenido: { buzon: BUZON, texto } });
+  const ap = await ok(tok.a, 'registro_pedir_aprobacion', { bot: 'correo', tipo: 'respuesta_positivo', prospecto_id: ids.laura, contenido: { buzon: BUZON, texto } });
   await ok(tok.a, 'registro_aprobar', { id: ap.aprobacion.id, decision: 'aprobada', operador: 'Ignacio' });
   // El estado «en_crm» ya no existe (docs/35 §20): la base no lo acepta, así que nadie queda fuera de
   // la aprobación obligatoria por un estado viejo (Vercel Security Review, hallazgo 38).
   await assert.rejects(store.asOwner((c) => c.query(`update sdr.prospecto set estado = 'en_crm' where id = $1`, [ids.laura])), /prospecto_estado_valido/);
-  const sinAprobacion = await call(tok.a, 'reply', { mailbox: BUZON, uid, text: 'Otro texto, sin aprobar.', prospecto_id: ids.laura, idempotency_key: `${ids.laura}:respuesta-sin-aprobar` });
+  const sinAprobacion = await call(tok.a, 'reply', { mailbox: BUZON, uid, bot: 'correo', text: 'Otro texto, sin aprobar.', prospecto_id: ids.laura, idempotency_key: `${ids.laura}:respuesta-sin-aprobar` });
   assert.equal(sinAprobacion.error.code, 'aprobacion_requerida');
-  const cambiado = await call(tok.a, 'reply', { mailbox: BUZON, uid, text: 'Otro texto, sin aprobar.', prospecto_id: ids.laura, aprobacion_id: ap.aprobacion.id, idempotency_key: `${ids.laura}:respuesta-cambiada` });
+  const cambiado = await call(tok.a, 'reply', { mailbox: BUZON, uid, bot: 'correo', text: 'Otro texto, sin aprobar.', prospecto_id: ids.laura, aprobacion_id: ap.aprobacion.id, idempotency_key: `${ids.laura}:respuesta-cambiada` });
   assert.equal(cambiado.error.code, 'aprobacion_no_coincide');
-  const r = await ok(tok.a, 'reply', { mailbox: BUZON, uid, text: texto, prospecto_id: ids.laura, aprobacion_id: ap.aprobacion.id, idempotency_key: `${ids.laura}:respuesta-1` });
+  const r = await ok(tok.a, 'reply', { mailbox: BUZON, uid, bot: 'correo', text: texto, prospecto_id: ids.laura, aprobacion_id: ap.aprobacion.id, idempotency_key: `${ids.laura}:respuesta-1` });
   assert.equal(r.duplicate, false);
   const h = await ok(tok.a, 'registro_historia', { prospecto_id: ids.laura });
   assert.equal(h.prospecto.estado, 'positivo');
@@ -409,13 +418,13 @@ test('respuesta a un positivo: exige aprobación aunque la calibración haya ter
 // ---------------------------------------------------------------- bitácora y pruebas
 
 test('bitácora y prueba de carga', async () => {
-  const ini = await ok(tok.a, 'bitacora_inicio', { bot: 'prospector', tarea: 'diaria' });
+  const ini = await ok(tok.a, 'bitacora_inicio', { bot: 'redactor', tarea: 'diaria' });
   assert.equal(ini.version_reglas, 't1');
   const fin = await ok(tok.a, 'bitacora_fin', { corrida: ini.corrida, estado: 'parcial', items: 3, resumen: 'cupo lleno' });
   assert.equal(fin.estado, 'parcial');
   assert.equal((await call(tok.b, 'bitacora_fin', { corrida: ini.corrida, estado: 'ok' })).status, 404);
   const res = await ok(tok.a, 'registro_resumen', {});
-  assert.ok(res.corridas.some((x) => x.bot === 'prospector' && x.estado === 'parcial'));
+  assert.ok(res.corridas.some((x) => x.bot === 'redactor' && x.estado === 'parcial'));
 
   const carga = await ok(tok.a, 'prueba_carga', { kb: 64, segundos: 1 });
   assert.equal(carga.bytes, 64 * 1024);

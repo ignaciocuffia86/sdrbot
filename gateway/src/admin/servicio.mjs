@@ -18,7 +18,7 @@ import { verifySmtp } from '../mail/smtp.mjs';
 import { validateHostSyntax, validatePort } from '../mail/net.mjs';
 import {
   aplicarCambiosCampana, aplicarColumnasCampana, CAMPOS_CAMPANA, CAMPOS_EMPRESA, COLUMNAS_CAMPANA, diferencias, editable,
-  FORMULARIO_EMPRESA, tieneLegado, tieneLegado024, TIPOS, tituloCampana, tituloDe,
+  FORMULARIO_EMPRESA, TIPOS, tituloCampana, tituloDe,
 } from '../sdr/ajustes.mjs';
 import { extraAjustes, renderAjustes, pedir as pedirABot, setConfig } from '../sdr/store.mjs';
 import * as registro from '../sdr/store.mjs';
@@ -33,7 +33,7 @@ import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.
 import * as mensajes from '../sdr/mensajes.mjs';
 import * as ncSync from '../sdr/no_contactar_sync.mjs';
 import * as metricas from '../sdr/metricas.mjs';
-import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena, rosterIncoherente, sinReglas } from '../sdr/bots.mjs';
+import { BOTS as BOTS_CATALOGO, BOTS_POR_DEFECTO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena, sinReglas } from '../sdr/bots.mjs';
 
 const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false });
 const forbidden = () => new GatewayError('forbidden', 'No tenés permiso para esto.', 403);
@@ -167,8 +167,8 @@ const V = {
       dias: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'integer', minimum: 1, maximum: 7 } },
       espera_min: { type: 'integer', minimum: 1, maximum: 240 },
       apagar: { type: 'boolean' },
-      bot: { enum: BOTS_CON_AVISO, default: 'seguimiento' },
-    } }),
+      bot: { enum: BOTS_CON_AVISO },
+    }, required: ['bot'] }),
   dripify: validator({ type: 'object', additionalProperties: false, minProperties: 1,
     properties: {
       // Sin perfil, el principal (docs/32 §6.4: un perfil de LinkedIn por cuenta de Dripify).
@@ -601,10 +601,10 @@ async function leerSdr(c, user, clientId) {
       aprueba: cfg.aprueba ?? 'bigua',
     } : null;
     out.bots = BOTS;
-    // Qué hace cada bot (docs/34), para el panel.
+    out.bots_por_defecto = BOTS_POR_DEFECTO;
+    // Qué hace cada bot (docs/35 §4), para el panel.
     out.bots_con_aviso = BOTS_CON_AVISO;
-    out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { etapa: CATALOGO_BOTS[b].etapa, equipo: CATALOGO_BOTS[b].equipo ?? null, sin_reglas: Boolean(CATALOGO_BOTS[b].sinReglas), descripcion: CATALOGO_BOTS[b].descripcion, legado: Boolean(CATALOGO_BOTS[b].legado) }]));
-    out.despertador = await verDespertador(c, clientId, 'seguimiento');
+    out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { etapa: CATALOGO_BOTS[b].etapa, sin_reglas: Boolean(CATALOGO_BOTS[b].sinReglas), descripcion: CATALOGO_BOTS[b].descripcion }]));
     out.despertadores = {};
     for (const b of BOTS_CON_AVISO) out.despertadores[b] = await verDespertador(c, clientId, b);
     out.dripify = await dripify.ver(c, clientId);
@@ -647,11 +647,6 @@ async function guardarAjustes(user, clientId, cambios, nota, { restaurado = fals
     await c.query(
       `insert into sdr.ajustes_historial (client_id, ajustes, cambios, por_email, por_rol, nota) values ($1, $2, $3, $4, $5, $6)`,
       [clientId, JSON.stringify(nuevo), cambiados, user.email, user.role, nota ?? null]);
-    // Una versión de antes de la 014 trae lo de la campaña a Empresa: pasa a la «principal», como en
-    // la migración (Empresa gana). Empresa nunca guarda lo de la campaña (migración 022). Una de antes
-    // de la 024 trae el tono, los casos o el responsable: pasan a todas las campañas, como en la 024.
-    if (tieneLegado(nuevo)) await c.query(`select sdr.migrar_empresa_014($1)`, [clientId]);
-    if (tieneLegado024(nuevo)) await c.query(`select sdr.migrar_empresa_024($1)`, [clientId]);
     await audit(c, user, clientId, restaurado ? 'admin.sdr.restaurar' : 'admin.sdr.ajustes', { campos: cambiados });
     return { cambios: cambiados };
   }));
@@ -690,17 +685,11 @@ export const ajustesRestaurar = async ({ user, params, simular = false }) => {
   return { ...r, sdr: await scoped(user, params.client, (c) => leerSdr(c, user, params.client)) };
 };
 
-// Sacar un bot que una campaña activa necesita la dejaría sin trabajar (docs/34 §5): no se puede.
-// Y dos bots con el mismo papel se pisan (docs/35 §4): un equipo es por etapa o por canal.
+// Sacar un bot que una campaña activa necesita la dejaría sin trabajar (docs/35 §4): no se puede.
 async function controlarCadenas(clientId, bots) {
   const verdes = sinReglas(bots);
   if (verdes.length) {
-    throw errors.invalid(`Todavía no se ${verdes.length > 1 ? 'pueden' : 'puede'} activar ${verdes.join(', ')}: sus reglas no están publicadas (docs/35, entrega 4).`);
-  }
-  const choques = rosterIncoherente(bots);
-  if (choques.length) {
-    throw errors.invalid(`Esos bots no van juntos: ${choques.map((x) => `${x.bot} con ${x.con.join(' o ')} (${x.motivo})`).join('; ')}. ` +
-      'Un cliente usa el equipo por etapa o el equipo por canal.');
+    throw errors.invalid(`Todavía no se ${verdes.length > 1 ? 'pueden' : 'puede'} activar ${verdes.join(', ')}: sus reglas no están publicadas (docs/35 §11).`);
   }
   const activas = (await asOwner((c) => c.query(
     `select k.nombre, k.tipo, k.ajustes, k.dripify_perfil,
@@ -1703,7 +1692,7 @@ export const PASOS_ALTA = [
   // campaña (migración 024): se cargan en su asistente, no acá.
   { etapa: 'La empresa', clave: 'empresa', titulo: 'Quién es',
     campos: ['nombre_comercial', 'descripcion', 'direccion_postal', 'firma'], requeridos: ['nombre_comercial', 'descripcion'] },
-  { etapa: 'La empresa', clave: 'exclusiones', titulo: 'A quién no escribirle nunca', campos: ['acepta_mails_extrapolados'], manual: true },
+  { etapa: 'La empresa', clave: 'exclusiones', titulo: 'A quién no escribirle nunca', campos: ['acepta_mails_extrapolados', 'crm_no_contactar'], manual: true },
   { etapa: 'Correo', clave: 'buzones', titulo: 'Buzones' },
   { etapa: 'Correo', clave: 'dominios', titulo: 'Dominios: SPF, DKIM y DMARC' },
   { etapa: 'Canales', clave: 'linkedin', titulo: 'LinkedIn · Dripify' },

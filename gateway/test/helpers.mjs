@@ -152,3 +152,16 @@ export function runCli(args, input) {
 }
 
 export const parseRaw = (raw) => simpleParser(raw);
+
+// El equipo de un cliente en las pruebas (docs/35 §4).
+export const EQUIPO = ['orquestador', 'senales', 'guardian_crm', 'redactor', 'linkedin', 'correo'];
+
+// Un mail de la secuencia como sale de verdad: el redactor guarda el texto y el bot correo lo envía
+// con su mensaje_id. ok(token, op, body) es el de cada prueba. Devuelve lo que devuelve «send», con
+// el mensaje_id.
+export async function mandarMail(ok, token, { mailbox, prospecto_id, subject, text, paso = 'mail-1', idempotency_key, ...resto }) {
+  const g = await ok(token, 'mensaje_guardar', { prospecto_id, paso, ...(subject ? { asunto: subject } : {}), texto: text, bot: 'redactor', tarea: 'diaria' });
+  const r = await ok(token, 'send', { mailbox, mensaje_id: g.mensaje.id, prospecto_id, idempotency_key: idempotency_key ?? `${prospecto_id}:${paso}`,
+    bot: 'correo', tarea: 'envios', ...resto });
+  return { ...r, mensaje_id: g.mensaje.id };
+}

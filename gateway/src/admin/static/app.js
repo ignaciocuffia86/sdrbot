@@ -434,7 +434,7 @@ async function resumenView({ clientId, bigua, base }) {
       `${base}/aprobaciones`, 'Ver');
     }
     const sinAtender = r.correo_sin_atender + r.linkedin_sin_atender;
-    if (sinAtender) aviso('warn', `${plural(sinAtender, 'respuesta de un prospecto espera', 'respuestas de prospectos esperan')} al bot de seguimiento.`);
+    if (sinAtender) aviso('warn', `${plural(sinAtender, 'respuesta de un prospecto espera', 'respuestas de prospectos esperan')} al bot de su canal.`);
     if (r.dripify?.ultimo_error) aviso('err', `LinkedIn · Dripify: ${r.dripify.ultimo_error}`, bigua ? `${base}/admin/integraciones` : `${base}/canales`, 'Ver');
     for (const s of r.no_contactar_sync ?? []) {
       if (s.estado === 'sospechosa') aviso('err', `La sincronización de «No contactar» desde ${s.origen} habría quitado demasiadas entradas de una vez y no quitó ninguna.`, `${base}/empresa#no-contactar`, 'Revisar');
@@ -1330,11 +1330,11 @@ function sdrTecnico(clientId, sdr, reload) {
     field('Calibración: mails nuevos que se aprueban en el chat', h('input', { name: 'calibracion_mails', type: 'number', min: 0, max: 500, value: t?.calibracion_mails ?? 20 }),
       t ? `Van ${t.calibracion_usadas} aprobados y enviados. En 0, los mails salen sin aprobación previa.` : 'Por defecto, 20.'),
     h('label', {}, 'Bots activos'),
-    h('p', { class: 'small muted' }, 'Un cliente usa un equipo: por etapa (docs/34: un productor según las Fuentes de cada campaña, el de contactos, el redactor y seguimiento; o el prospector de antes, que hace todo) o por canal (docs/35: senales, guardian_crm, redactor, linkedin y correo). No se mezclan.'),
+    h('p', { class: 'small muted' }, 'El equipo es uno por canal (docs/35): el orquestador (Director), senales, redactor, y linkedin y correo según los canales de las campañas; guardian_crm si el cliente tiene HubSpot. El vocero vive en otra cuenta de Grok.'),
     h('div', { class: 'stack' }, sdr.bots.map((b) => h('label', { class: 'check', title: sdr.bots_catalogo?.[b]?.descripcion ?? '' },
-      h('input', { type: 'checkbox', name: 'bot', value: b, checked: t ? t.bots_activos.includes(b) : ['orquestador', 'prospector'].includes(b),
+      h('input', { type: 'checkbox', name: 'bot', value: b, checked: t ? t.bots_activos.includes(b) : (sdr.bots_por_defecto ?? []).includes(b),
         disabled: Boolean(sdr.bots_catalogo?.[b]?.sin_reglas) && !t?.bots_activos.includes(b) }),
-      h('span', {}, h('b', {}, b), sdr.bots_catalogo?.[b] ? h('span', { class: 'small muted' }, ` · ${sdr.bots_catalogo[b].equipo === 'canal' ? 'equipo por canal · ' : ''}${sdr.bots_catalogo[b].sin_reglas ? 'todavía sin reglas publicadas · ' : ''}${sdr.bots_catalogo[b].descripcion}`) : null)))),
+      h('span', {}, h('b', {}, b), sdr.bots_catalogo?.[b] ? h('span', { class: 'small muted' }, ` · ${sdr.bots_catalogo[b].sin_reglas ? 'todavía sin reglas publicadas · ' : ''}${sdr.bots_catalogo[b].descripcion}`) : null)))),
     h('fieldset', {}, h('legend', {}, 'Modo de operación'),
       h('label', { class: 'check' }, h('input', { type: 'radio', name: 'modo', value: 'operado', checked: modo === 'operado' }),
         'Operado por Biguá: el volumen, los buzones y los mails extrapolados los decide Biguá'),
@@ -1368,26 +1368,24 @@ function sdrTecnico(clientId, sdr, reload) {
 }
 
 // Las tarjetas de los despertadores de los bots activos que tienen uno.
-const despertadoresDe = (clientId, sdr, reload) => (sdr.bots_con_aviso ?? ['orquestador', 'seguimiento'])
+const despertadoresDe = (clientId, sdr, reload) => (sdr.bots_con_aviso ?? [])
   .filter((b) => sdr.tecnico.bots_activos.includes(b) && AVISOS[b]).map((b) => despertadorCard(clientId, sdr, reload, b));
 
 const DIAS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
 
-// Un despertador por bot que atiende algo (sdr.bots_con_aviso): cuál es depende del equipo del cliente.
+// Un despertador por bot que atiende algo (sdr.bots_con_aviso).
 const AVISOS = {
   linkedin: { titulo: 'Despertador de linkedin', rutina: 'SDR · respuestas LinkedIn', bot: 'linkedin',
     que: 'Cuando alguien responde por LinkedIn, el gateway despierta la routine «SDR · respuestas LinkedIn» del bot linkedin por su webhook. El aviso lleva sólo identificadores y cantidades.' },
   correo: { titulo: 'Despertador de correo', rutina: 'SDR · respuestas correo', bot: 'correo',
     que: 'Cuando llega correo, el gateway despierta la routine «SDR · respuestas correo» del bot correo por su webhook. El aviso lleva sólo identificadores y cantidades.' },
-  seguimiento: { titulo: 'Despertador de seguimiento', rutina: 'SDR · respuestas', bot: 'seguimiento',
-    que: 'Cuando llega correo, el gateway despierta la routine «SDR · respuestas» del bot seguimiento por su webhook.' },
   orquestador: { titulo: 'Despertador del orquestador', rutina: 'SDR · aprobaciones', bot: 'orquestador',
     que: 'Cuando hay aprobaciones pendientes (por ejemplo, la respuesta a un positivo), el gateway despierta la routine «SDR · aprobaciones» del orquestador por su webhook, sin esperar a las 12 o las 16.' },
 };
 
-function despertadorCard(clientId, sdr, reload, bot = 'seguimiento') {
+function despertadorCard(clientId, sdr, reload, bot) {
   const a = AVISOS[bot];
-  const d = sdr.despertadores?.[bot] ?? (bot === 'seguimiento' ? sdr.despertador : null);
+  const d = sdr.despertadores?.[bot] ?? null;
   const estado = !d ? h('span', { class: 'badge b-mute' }, 'sin cargar')
     : !d.activo ? h('span', { class: 'badge b-mute' }, 'apagado')
       : d.fallas ? h('span', { class: 'badge b-err' }, `falla (${d.fallas})`) : h('span', { class: 'badge b-ok' }, 'activo');
@@ -2168,11 +2166,11 @@ const GUIA_ALTA = {
   sdr: 'Antes de cargar nada: si lo opera Biguá o el cliente, quién aprueba los mensajes y cuántos mails se calibran.',
   usuario: 'Quién del cliente entra al panel. Recibe un enlace de un solo uso para elegir su contraseña.',
   empresa: 'Cómo se presenta la empresa y qué hace en general, su dirección postal si va a escribirle a EE.UU. (CAN-SPAM la pide al pie de cada mail), y la firma de los buzones que no tengan una propia. Cómo habla, los casos, las objeciones, a quién se evita y quién toma a los interesados se definen en cada campaña: una campaña en inglés y otra en español, o un responsable por vertical, no comparten nada de eso.',
-  exclusiones: 'Las empresas o personas puntuales a las que no se les escribe nunca, desde ninguna campaña (clientes actuales, competidores, bajas), y si se escribe a mails deducidos. Los tipos de empresa y cargos a evitar van en cada campaña.',
+  exclusiones: 'Las empresas o personas puntuales a las que no se les escribe nunca, desde ninguna campaña (clientes actuales, competidores, bajas), y si se escribe a mails deducidos. Si el cliente tiene HubSpot, con qué listas o propiedades se lee allá a quién no escribirle: con eso guardian_crm sincroniza «No contactar» cada mañana. Los tipos de empresa y cargos a evitar van en cada campaña.',
   buzones: 'Las casillas de los dominios secundarios, cada una a nombre de una persona real del equipo del cliente, con su firma. Se cargan de a una o todas juntas con «Importar archivo» (la exportación de Infraforge, Instantly o Mailivery), y se prueban acá mismo.',
   dominios: 'SPF, DKIM y DMARC de cada dominio de envío: deciden si los mails llegan a la bandeja. Si algo está mal, la ayuda dice qué registro cargar.',
   linkedin: 'Si se suma LinkedIn: por cada perfil (una cuenta de Dripify), su API key, si invita sin nota, la prueba de conexión y la URL del webhook para su campaña.',
-  asci: 'El usuario de ASCI con el que el prospector busca cuentas y decisores.',
+  asci: 'El usuario de ASCI con el que senales investiga las cuentas y busca a quién escribirle.',
   token: 'Cómo llega la cuenta de Grok del cliente al gateway: «Conectar» en Grok con tu usuario de Biguá, eligiendo este cliente, o un token.',
   grok: 'La cuenta de Grok Bot del cliente: los bots, los conectores y la revisión automática. Se comprueba sola.',
   routines: 'Las routines de los bots, creadas por el orquestador. Se comprueban solas cuando corren.',
@@ -2185,8 +2183,8 @@ const LISTA_ALTA = {
     'La clave se muestra una sola vez: va directo al conector de ASCI en Grok, nunca por chat ni mail.',
   ],
   grok: [
-    'Tres bots con estos nombres exactos: orquestador, prospector y seguimiento (docs/33).',
-    'Conector SDRBOT (https://sdrbot.bigua.lat/mcp) sin cabeceras: «Conectar», tu usuario de Biguá y este cliente. ASCI (https://mcp.bigua.lat/mcp) en el prospector.',
+    'Un bot por cada uno de los activos del cliente, con el contexto permanente de su ficha (docs/bots/): orquestador (Director), senales, redactor, linkedin y correo; guardian_crm si tiene HubSpot.',
+    'Conector SDRBOT (https://sdrbot.bigua.lat/mcp) sin cabeceras: «Conectar», tu usuario de Biguá y este cliente. ASCI (https://mcp.bigua.lat/mcp) y Apify en senales; HubSpot en guardian_crm.',
     'Se marca solo cuando cada bot leyó sus reglas en el gateway.',
   ],
   routines: [
@@ -2361,11 +2359,11 @@ function camposAlta(v, alta, sdr, p, siguiente, formulario = {}) {
 
 const PASOS_CAMPANA = [
   { clave: 'objetivo', titulo: 'Objetivo', bloques: ['objetivo'],
-    guia: 'Qué se busca con esta campaña: prospectar por una señal, invitar a un evento o reactivar contactos viejos. El nombre y, si tiene, las fechas.' },
+    guia: 'Qué se busca con esta campaña: prospectar por una señal o trabajar una lista de cuentas del cliente. El nombre y, si tiene, las fechas.' },
   { clave: 'audiencia', titulo: 'Para quién', bloques: ['audiencia'],
     guia: 'A quién se le escribe: país, industrias, tamaño, los cargos y la señal que dispara el primer contacto. Qué tipos de empresa y cargos se evitan en esta campaña (las empresas puntuales van en «No contactar», en Empresa, y valen para todas).' },
   { clave: 'fuentes', titulo: 'Fuentes', bloques: ['fuentes'],
-    guia: 'De dónde salen las cuentas (los avisos de empleo de ASCI, el HubSpot del cliente o un actor de Apify) y los contactos. El detalle va con los nombres del cliente: su lista, propiedad o valor en HubSpot, o el actor y la búsqueda de Apify. Lo carga Biguá.' },
+    guia: 'De dónde salen las cuentas (un actor de Apify o el HubSpot del cliente; hace falta para activarla) y los contactos. El detalle va con los nombres del cliente: su lista, propiedad o valor en HubSpot, o el actor y la búsqueda de Apify. Lo carga Biguá.' },
   // Las cuentas que vienen de un archivo (docs/27): en una «Lista del cliente», las que se prospectan
   // (obligatorio); en las demás, las cuentas modelo del ICP (opcional).
   { clave: 'cuentas', titulo: 'Cuentas', bloques: ['lista'], archivo: true,

@@ -12,29 +12,27 @@ los dos asistentes que ordenan esa carga y dejan pausar lo que todavía no está
 | Orden | Primero se configura el cliente (alta); la campaña tiene su propio asistente, que se recorre cada vez que se crea una |
 | Pausa | Un paso o un campo puede quedar «esperando una definición», con qué falta y quién lo define. Sin recordatorios por mail: lo pendiente se ve en el panel |
 | Dónde se guarda | Cada paso guarda donde ya guardaba el panel (ajustes de Empresa, campaña, buzones, tokens…). El asistente no tiene una copia propia de los datos |
-| Qué es de la empresa y qué de la campaña | Empresa es sólo quién es (nombre, qué hace, firma por defecto, mails deducidos) y «No contactar». Cómo habla (idioma y tono), los casos, las objeciones, las exclusiones y quién toma a los interesados son de cada campaña (migración `024`, `21` §6.2): una campaña en inglés y otra en español, o un AM por vertical o por territorio, no comparten nada de eso. Lo que se repite se copia con **Duplicar** |
+| Qué es de la empresa y qué de la campaña | Empresa es sólo quién es (nombre, qué hace, firma por defecto, mails deducidos), «No contactar» y con qué criterio se lee en el CRM del cliente a quién no escribirle. Cómo habla (idioma y tono), los casos, las objeciones, las exclusiones y quién toma a los interesados son de cada campaña (migración `024`, `21` §6.2): una campaña en inglés y otra en español, o un AM por vertical o por territorio, no comparten nada de eso. Lo que se repite se copia con **Duplicar** |
 
 ## Alta del cliente
 
 Pestaña **Alta** de la ficha del cliente (sólo Biguá). «Nuevo cliente» la abre sola. Mientras no
-esté completa, el Resumen muestra «Alta: N de 14 pasos listos».
+esté completa, el Resumen muestra «Alta: N de 12 pasos listos».
 
 | Etapa | Paso | Queda listo cuando | Se puede marcar «no aplica» |
 |---|---|---|---|
 | Cuenta | Activar el SDR | El SDR está activado | |
 | | Usuario del cliente | Tiene al menos un usuario | Sí |
 | La empresa | Quién es | Tiene nombre comercial y qué hace la empresa (y, si van, la dirección postal para EE.UU. y la firma por defecto) | |
-| | A quién no escribirle nunca | Se marca hecho: «No contactar» y si se aceptan mails deducidos. La lista dice de dónde viene cada entrada (a mano, archivo, HubSpot, una baja) y cuándo fue la última sincronización desde el CRM (`35` §18) | Sí |
+| | A quién no escribirle nunca | Se marca hecho: «No contactar», si se aceptan mails deducidos y, si el cliente tiene HubSpot, «A quién no escribirle, según el CRM» (con qué listas o propiedades lee `guardian_crm` allá a quién no escribirle; lo carga Biguá). La lista dice de dónde viene cada entrada (a mano, archivo, HubSpot, una baja) y cuándo fue la última sincronización desde el CRM (`35` §18) | Sí |
 | Correo | Buzones | Hay un buzón activo que pasó la prueba | |
 | | Dominios | Los dominios de los buzones están verificados y sin errores | |
 | Canales | LinkedIn · Dripify | La API key está cargada y probada, sin error | Sí |
-| | WhatsApp | Está activado | Sí |
-| | CRM · HubSpot o planilla | La conexión está activa: HubSpot con token o una planilla de Google Sheets verificada (`23` §14) | Sí |
 | Bots | Usuario de ASCI | Se marca hecho (se hace fuera del panel) | |
 | | Acceso de los bots al gateway | Los bots están conectados por OAuth con el usuario bot del cliente (`31` §3.1), o hay un token vigente con el permiso `sdr` | |
 | | Cuenta de Grok Bot | Se comprueba solo: cada bot activo leyó sus reglas en el gateway (`reglas_manual` o una corrida) | |
 | | Routines | Se comprueba solo: cada routine de las reglas publicadas corrió una vez (su corrida con su bot y su tarea) | |
-| | Despertadores | Están los de los bots activos que los usan: `orquestador` y `seguimiento`, o `orquestador`, `linkedin` y `correo` con el equipo por canal (`35`) | |
+| | Despertadores | Están los de los bots activos que los usan: `orquestador`, `linkedin` y `correo` (`35`) | |
 
 Cada paso muestra qué preguntarle al cliente, qué le falta y, debajo, el mismo formulario o la misma
 tarjeta que en el resto del panel. Los pasos que se comprueban con datos no se pueden marcar listos
@@ -57,7 +55,7 @@ campaña.
 |---|---|
 | Objetivo | Tipo, nombre y fechas |
 | Para quién | A quién se le escribe, cargos, tipos de empresa y cargos a evitar, y señal |
-| Fuentes | De dónde salen las cuentas («Origen de las cuentas»: los avisos de ASCI, el HubSpot del cliente o un actor de Apify), cómo se arman en esa fuente con los nombres del cliente (obligatorio si no es ASCI), las corridas de Apify por día y de dónde salen los contactos. Lo carga Biguá; el `prospector` lo sigue con sus secciones «Cuentas desde HubSpot» y «Cuentas desde Apify». Con bots modulares (`34`), el origen dice qué productor la alimenta: para activarla tienen que estar activos su productor, `contactos_asci` y el `redactor` (o el `prospector` de antes); si falta uno, «Revisar y activar» lo dice y se suma en Administración → Operación |
+| Fuentes | De dónde salen las cuentas («Origen de las cuentas»: un actor de Apify o el HubSpot del cliente; obligatorio en una prospección), cómo se arman en esa fuente con los nombres del cliente (obligatorio), las corridas de Apify por día y de dónde salen los contactos. Lo carga Biguá. El origen dice qué bot la alimenta (`senales` desde Apify, `guardian_crm` desde HubSpot): para activarla tienen que estar activos ese bot, `senales`, el `redactor` y quien envía por cada canal de la campaña (`linkedin` si tiene perfil, `correo` si tiene buzones); si falta uno, «Revisar y activar» lo dice y se suma en Administración → Operación |
 | Cuentas | En una «Lista del cliente», la lista de cuentas a prospectar (obligatoria); en las demás, las cuentas modelo del ICP (opcional). Se cargan por Excel o CSV (`27`) |
 | Qué ofrecemos | Propuesta, la **carnada** (Biguá: el nombre corto con el que se mide esta propuesta, `35` §19) y los casos y datos que se pueden citar, con su fuente |
 | Mensaje y llamado a la acción | Idioma (obligatorio para activarla) y tono, qué se le pide al prospecto, links y, si va a EE.UU., «Envíos a EE.UU. (CAN-SPAM)» (lo marca Biguá; pide la dirección postal de Empresa) |
@@ -98,10 +96,10 @@ Cada dato vive en un solo lugar, según quién lo carga y para qué:
 | Aprobaciones | Los mensajes que esperan un OK | Los dos |
 | Campañas | Cada campaña, su asistente y sus cuentas | Los dos |
 | Empresa | Lo común a todas las campañas: quién es, cómo habla, casos, interesados, exclusiones y No contactar | Los dos |
-| Canales | Lo que el cliente conecta y ve: buzones con su firma, dominios, CRM y el estado de LinkedIn y WhatsApp | Los dos |
+| Canales | Lo que el cliente conecta y ve: buzones con su firma, dominios y el estado de LinkedIn | Los dos |
 | Actividad | El monitor y la auditoría | Los dos |
 | Alta | El asistente de alta | Biguá |
-| ⚙ Administración | Operación (los bots activos del catálogo de `34` y `35`, cada uno con qué hace; no se puede sacar uno que una campaña activa necesita, ni mezclar el equipo por etapa con el equipo por canal, ni activar un bot que todavía no tiene reglas), bots y despertadores, **LinkedIn y WhatsApp** (por cada perfil de LinkedIn: la API key, la campaña, si invita sin nota y el webhook de Dripify; las reglas del turno de WhatsApp), usuarios y tokens | Biguá |
+| ⚙ Administración | Operación (los bots activos del catálogo de `35` §4, cada uno con qué hace; no se puede sacar uno que una campaña activa necesita, ni activar un bot que todavía no tiene reglas), bots y despertadores, **LinkedIn** (por cada perfil: la API key, la campaña, si invita sin nota y el webhook de Dripify), usuarios y tokens | Biguá |
 
 ## Desde Claude
 
@@ -111,7 +109,7 @@ mismas operaciones; `alta_ver` muestra los 14 pasos como acá. Sólo para Biguá
 
 | Cómo llega cada paso desde Claude | Pasos |
 |---|---|
-| Con la ficha | Activar el SDR, Usuario del cliente, Quién es, A quién no escribirle nunca (con No contactar), WhatsApp (las reglas del turno). El tono, el idioma, los casos, las objeciones, las exclusiones y quién toma a los interesados van en la `campana` de la ficha |
+| Con la ficha | Activar el SDR, Usuario del cliente, Quién es, A quién no escribirle nunca (con No contactar y el criterio del CRM). El tono, el idioma, los casos, las objeciones, las exclusiones y quién toma a los interesados van en la `campana` de la ficha |
 | Se marca listo a mano | Usuario de ASCI, Cuenta de Grok Bot, Routines |
 | No pasa por el chat | Buzones (contraseña; de a uno o con «Importar archivo», la exportación del proveedor en CSV o Excel), Dominios (después de los buzones; después se verifican con `dominio_verificar`), LinkedIn (API key), CRM (token o planilla), Acceso de los bots (el enlace de activación del usuario bot, o el token), Despertadores (clave del webhook) |
 

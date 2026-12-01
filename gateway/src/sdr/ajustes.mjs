@@ -45,15 +45,11 @@ const DEF = {
   prueba_social: { titulo: 'Casos y datos que se pueden citar', tipo: 'lista', max: 300, maxItems: 15, cliente: true,
     ayuda: 'Los de esta campaña, uno por renglón, con su fuente: «Banca: regresión de 5 días a 6 horas (caso publicado)». Es lo único que los bots citan como resultado. Para usar los mismos en otra campaña, duplicala.' },
   icp: { titulo: 'A quién le venden', tipo: 'parrafo', max: 1500, cliente: true,
-    ayuda: 'País, industrias, tamaño y las señales que importan (por ejemplo, avisos de empleo abiertos).' },
+    ayuda: 'País, industrias, tamaño y las señales que importan (por ejemplo, un nuevo responsable de tecnología o un cambio de proveedor).' },
   roles_objetivo: { titulo: 'Cargos a los que se escribe', tipo: 'lista', max: 120, maxItems: 25, cliente: true,
     ayuda: 'Uno por línea. Es la elección de a quién revelar en ASCI.' },
   excluir: { titulo: 'Tipos de empresa y cargos a evitar', tipo: 'lista', max: 300, maxItems: 25, cliente: true,
     ayuda: 'Los de esta campaña, uno por línea: tipos de empresa, rubros, cargos. Las empresas y personas puntuales a las que no se les escribe nunca, desde ninguna campaña, van en «No contactar» (Empresa).' },
-  dias_aviso: { titulo: 'Antigüedad máxima del aviso (días)', tipo: 'numero', min: 3, max: 60, autogestion: true,
-    ayuda: 'Sólo se prospecta una cuenta con un aviso publicado en estos últimos días. Vacío: 14.' },
-  senal_avisos: { titulo: 'Señal en los avisos', tipo: 'parrafo', max: 500, cliente: false,
-    ayuda: 'Cómo le pide el prospector los avisos a ASCI (avisos_recientes). Por ejemplo: «texto: qa | tester | testing, solo_titulo: sí» o «fabricante: SAP». Vacío: lo arma con la oferta.' },
   llamado_accion: { titulo: 'Qué le pedimos al prospecto', tipo: 'parrafo', max: 300, cliente: true,
     ayuda: 'El pedido del final del primer mail, por ejemplo «una charla de 20 minutos esta semana». Vacío: una pregunta que se conteste en una línea.' },
   links_permitidos: { titulo: 'Links que pueden ir en los mails', tipo: 'urls', max: 300, maxItems: 3, cliente: true,
@@ -71,7 +67,7 @@ const DEF = {
   link_agenda: { titulo: 'Link de agenda', tipo: 'url', max: 300, cliente: true,
     ayuda: 'Para que un interesado elija horario (Calendly, HubSpot Meetings). Va sólo en la respuesta a un positivo, que siempre se aprueba antes.' },
   cuentas_por_dia: { titulo: 'Cuentas nuevas por día', tipo: 'numero', min: 0, max: 100, autogestion: true,
-    ayuda: 'Lo que el orquestador le pide al prospector cada día.' },
+    ayuda: 'Cuántas cuentas nuevas entran por día a esta campaña. Lo hace cumplir el gateway en cada etapa.' },
   buzones: { titulo: 'Qué buzón usar para qué', tipo: 'parrafo', max: 600, autogestion: true,
     ayuda: 'Por ejemplo: «ventas@ para Argentina, info@ para Chile».' },
   acepta_mails_extrapolados: { titulo: 'Acepta mails extrapolados', tipo: 'si_no', autogestion: true,
@@ -81,11 +77,11 @@ const DEF = {
   // Fuentes (docs/32 §6, docs/29): de dónde salen las cuentas y los contactos de la campaña. El
   // detalle va en las palabras y los nombres del cliente (su modelo de datos en HubSpot, su actor de
   // Apify): el bot lo interpreta con las reglas de cada fuente. Lo carga Biguá.
-  origen_cuentas: { titulo: 'Origen de las cuentas', tipo: 'opcion', opciones: ['avisos_asci', 'hubspot', 'apify'], cliente: false,
-    etiquetas: { avisos_asci: 'Avisos de empleo en ASCI', hubspot: 'El HubSpot del cliente', apify: 'Un actor de Apify' },
-    ayuda: 'De dónde salen las cuentas a prospectar en una «Prospección por señal». Vacío: los avisos de empleo de ASCI. Una «Lista del cliente» trabaja las cuentas de su archivo.' },
+  origen_cuentas: { titulo: 'Origen de las cuentas', tipo: 'opcion', opciones: ['apify', 'hubspot'], cliente: false,
+    etiquetas: { apify: 'Un actor de Apify', hubspot: 'El HubSpot del cliente' },
+    ayuda: 'De dónde salen las cuentas a prospectar en una «Prospección por señal»: las trae senales con un actor de Apify, o guardian_crm de un segmento del HubSpot del cliente. Hace falta para activarla. Una «Lista del cliente» trabaja las cuentas de su archivo.' },
   origen_detalle: { titulo: 'Cómo se arman las cuentas en esa fuente', tipo: 'parrafo', max: 1500, cliente: false,
-    ayuda: 'Con los nombres del cliente. HubSpot: qué objeto (empresas o contactos) y qué lista, propiedad o valor, por ejemplo «Empresas con la propiedad sdr_segmento = lending». Apify: el actor y su entrada, por ejemplo «actor: …; búsqueda: loan servicing; país: Estados Unidos». Hace falta si el origen no es ASCI.' },
+    ayuda: 'Con los nombres del cliente. HubSpot: qué objeto (empresas o contactos) y qué lista, propiedad o valor, por ejemplo «Empresas con la propiedad sdr_segmento = lending». Apify: el actor y su entrada, por ejemplo «actor: …; búsqueda: loan servicing; país: Estados Unidos». Hace falta para activarla.' },
   apify_tope_dia: { titulo: 'Corridas de Apify por día', tipo: 'numero', min: 1, max: 20, cliente: false,
     ayuda: 'Como máximo, cuántas veces por día se corre el actor de Apify para esta campaña (cada corrida cuesta). El gateway rechaza las de más. Vacío: 1.' },
   enriquecimiento: { titulo: 'De dónde salen los contactos', tipo: 'parrafo', max: 1000, cliente: false,
@@ -101,6 +97,10 @@ const DEF = {
     ayuda: 'Con LinkedIn primero: cuántos días desde la invitación se espera a que acepte antes de pasar a correo. Vacío: 7.' },
   dias_sin_responder: { titulo: 'Días para responder por LinkedIn', tipo: 'numero', min: 3, max: 30, cliente: false,
     ayuda: 'Con LinkedIn primero: si aceptó, cuántos días desde el segundo mensaje se espera una respuesta antes de pasar a correo. Vacío: 7.' },
+  // «No contactar» desde el CRM (docs/35 §8.1): con qué listas o propiedades del HubSpot del cliente
+  // arma guardian_crm la lista. Lo acuerda Biguá con el cliente; el bot no supone nada que no esté acá.
+  crm_no_contactar: { titulo: 'A quién no escribirle, según el CRM', tipo: 'parrafo', max: 1500, cliente: false,
+    ayuda: 'Con los nombres del HubSpot del cliente, un criterio por renglón: clientes actuales, pipeline abierto, cuentas que trabaja otro proveedor y contactos marcados «No contactar», cada uno con su lista o su propiedad y valor. Por ejemplo «Clientes actuales: empresas con lifecyclestage = customer». Con esto guardian_crm sincroniza «No contactar» cada mañana; vacío, no sincroniza.' },
   acepta_mails_del_cliente: { titulo: 'Acepta los mails del archivo', tipo: 'si_no', autogestion: true,
     ayuda: 'En una campaña «Lista del cliente»: si el primer mail puede ir al mail que trae el archivo, sin verificarlo. Si no dice nada, sí.' },
 };
@@ -123,13 +123,8 @@ export const CAMPOS_EMPRESA = armar([
   ['direccion_postal', 'identidad'],
   ['firma', 'voz'],
   ['acepta_mails_extrapolados', 'operacion'],
+  ['crm_no_contactar', 'operacion'],
 ]);
-
-// Lo que era de Empresa y desde la migración 024 es sólo de la campaña. Si llega a Empresa por otro
-// camino (la CLI, o volver a una versión de antes de la 024), sdr.migrar_empresa_024 lo pasa a
-// todas las campañas del cliente.
-export const DE_CAMPANA_DESDE_024 = ['tono', 'idioma', 'excluir', 'prueba_social', 'objeciones',
-  'responsable_positivos', 'responsable_email', 'link_agenda'];
 
 // ---------------------------------------------------------------- campaña
 
@@ -138,7 +133,7 @@ export const BLOQUES_CAMPANA = [
   { clave: 'objetivo', titulo: 'Objetivo', ayuda: 'Tipo, estado y fechas.' },
   { clave: 'propuesta', titulo: 'Propuesta', ayuda: 'Qué se ofrece en esta campaña y qué casos se citan.' },
   { clave: 'audiencia', titulo: 'Audiencia', ayuda: 'A quién se le escribe, a quién no y qué dispara el primer contacto. «No contactar», en Empresa, vale además para todas las campañas.' },
-  { clave: 'fuentes', titulo: 'Fuentes', ayuda: 'De dónde salen las cuentas y los contactos: avisos de ASCI, el HubSpot del cliente o Apify, con el detalle en las palabras del cliente. Lo configura Biguá.' },
+  { clave: 'fuentes', titulo: 'Fuentes', ayuda: 'De dónde salen las cuentas y los contactos: un actor de Apify o el HubSpot del cliente, con el detalle en las palabras del cliente. Lo configura Biguá.' },
   { clave: 'mensajes', titulo: 'Mensajes', ayuda: 'En qué idioma y con qué tono se escribe, qué se le pide al prospecto y qué links pueden ir.' },
   { clave: 'respuestas', titulo: 'Respuestas', ayuda: 'Qué es positivo, las objeciones y quién toma a los interesados.' },
   { clave: 'ritmo', titulo: 'Canales y ritmo', ayuda: 'Buzones, volumen y LinkedIn.' },
@@ -157,8 +152,6 @@ export const CAMPOS_CAMPANA = armar([
   ['icp', 'audiencia'],
   ['roles_objetivo', 'audiencia'],
   ['excluir', 'audiencia'],
-  ['senal_avisos', 'audiencia', { ayuda: 'Cómo le pide el prospector los avisos a ASCI (avisos_recientes). Por ejemplo: «texto: qa | tester | testing, solo_titulo: sí» o «fabricante: SAP». Vacío: lo arma con la propuesta.' }],
-  ['dias_aviso', 'audiencia'],
   ['origen_cuentas', 'fuentes'],
   ['origen_detalle', 'fuentes'],
   ['apify_tope_dia', 'fuentes'],
@@ -185,10 +178,8 @@ export const CAMPOS_CAMPANA = armar([
 // nada, y lo que hace falta para activarla.
 export const TIPOS = {
   prospeccion: { titulo: 'Prospección por señal', llamado_accion: 'Una charla corta para ver si tiene sentido.' },
-  evento: { titulo: 'Invitación a evento', llamado_accion: 'Inscribirse con el link.', fechas: true, links: true },
-  reactivacion: { titulo: 'Reactivación', llamado_accion: '¿Sigue vigente el tema?', sinSenal: true },
-  // docs/27 §5.1: no busca cuentas por avisos; trabaja las que el cliente cargó desde un archivo.
-  lista: { titulo: 'Lista del cliente', llamado_accion: 'Una charla corta para ver si tiene sentido.', sinSenal: true, lista: true },
+  // docs/27 §5.1: no busca cuentas; trabaja las que el cliente cargó desde un archivo.
+  lista: { titulo: 'Lista del cliente', llamado_accion: 'Una charla corta para ver si tiene sentido.', lista: true },
 };
 
 // Las columnas de sdr.campana que se editan en el panel, con el mismo esquema de permisos
@@ -207,36 +198,6 @@ export const COLUMNAS_CAMPANA = [
   { clave: 'dripify_campana_id', bloque: 'ritmo', titulo: 'Campaña de Dripify', tipo: 'numero', min: 1, max: Number.MAX_SAFE_INTEGER, cliente: false },
   { clave: 'calibracion_mails', bloque: 'avanzado', titulo: 'Mails a calibrar', tipo: 'numero', min: 0, max: 500, cliente: false },
 ];
-
-// ---------------------------------------------------------------- las claves de las reglas de antes
-
-// Empresa y la «principal» juntas, con sus nombres de antes de las campañas (la propuesta como
-// «oferta», las cuentas por día). Sólo para la sección de las reglas que todavía no conocen las
-// campañas (store.seccionesCliente con porCampana: false): el orden y qué va citado. El panel ya no
-// las edita así desde la migración 022.
-
-export const CAMPOS = armar([
-  ['nombre_comercial', 'identidad'],
-  ['oferta', 'identidad'],
-  ['tono', 'identidad'],
-  ['idioma', 'identidad'],
-  ['firma', 'identidad'],
-  ['prueba_social', 'identidad'],
-  ['icp', 'audiencia'],
-  ['roles_objetivo', 'audiencia'],
-  ['excluir', 'audiencia'],
-  ['dias_aviso', 'audiencia'],
-  ['senal_avisos', 'audiencia'],
-  ['llamado_accion', 'conversacion'],
-  ['objeciones', 'conversacion'],
-  ['positivos', 'conversacion'],
-  ['responsable_positivos', 'conversacion'],
-  ['responsable_email', 'conversacion'],
-  ['link_agenda', 'conversacion'],
-  ['cuentas_por_dia', 'operacion'],
-  ['buzones', 'operacion'],
-  ['acepta_mails_extrapolados', 'operacion'],
-]);
 
 // ---------------------------------------------------------------- validación
 
@@ -405,17 +366,7 @@ function ordenarSegun(campos, a) {
   return out;
 }
 
-// El orden de las claves de las reglas de antes.
-export const ordenar = (a) => ordenarSegun(CAMPOS, a);
-
 export const aplicarCambiosEmpresa = (actuales, cambios, permiso) => aplicar(CAMPOS_EMPRESA, actuales, cambios, permiso);
-
-// Las claves de la campaña que no van en Empresa: si llegan ahí (por la CLI, o al volver a una
-// versión de antes de la 014), sdr.migrar_empresa_014 las pasa a la «principal» (docs/21 §6.2, paso 3).
-export const LEGADO_EMPRESA = ['oferta', 'icp', 'roles_objetivo', 'senal_avisos', 'dias_aviso', 'llamado_accion', 'links_permitidos',
-  'positivos', 'cuentas_por_dia', 'buzones'];
-export const tieneLegado = (ajustes) => LEGADO_EMPRESA.some((k) => ajustes?.[k] !== undefined);
-export const tieneLegado024 = (ajustes) => DE_CAMPANA_DESDE_024.some((k) => ajustes?.[k] !== undefined);
 
 // El formulario de Empresa del panel: lo común a todas las campañas; lo de cada campaña, en su
 // campaña. Desde la migración 022 es uno solo (antes había uno de transición que editaba también lo
@@ -504,15 +455,15 @@ export function faltantesParaActivar(campana, empresa = {}, bots) {
   const faltan = [];
   const falta = (bloque, clave, mensaje) => faltan.push({ bloque, clave, mensaje });
   if (!a.propuesta) falta('propuesta', 'propuesta', 'Falta la propuesta de la campaña.');
-  if (!tipo.sinSenal) {
-    if (!a.icp) falta('audiencia', 'icp', 'Falta a quién le venden.');
-    if (!a.roles_objetivo?.length) falta('audiencia', 'roles_objetivo', 'Faltan los cargos a los que se escribe.');
-  }
-  // Una lista: los cargos, para buscar a quien decide cuando la fila no trae contacto, y al menos
-  // una cuenta cargada (campana.cuentas_de_lista la cuenta quien llama; sin el dato, no se exige).
+  if (!a.roles_objetivo?.length) falta('audiencia', 'roles_objetivo', 'Faltan los cargos a los que se escribe.');
   if (tipo.lista) {
-    if (!a.roles_objetivo?.length) falta('audiencia', 'roles_objetivo', 'Faltan los cargos a los que se escribe cuando la fila no trae contacto.');
+    // Al menos una cuenta cargada (campana.cuentas_de_lista la cuenta quien llama; sin el dato, no se exige).
     if (campana.cuentas_de_lista === 0) falta('lista', 'lista', 'Falta cargar la lista de cuentas (Subir Excel o CSV, abajo).');
+  } else {
+    if (!a.icp) falta('audiencia', 'icp', 'Falta a quién le venden.');
+    // Sin su fuente y su detalle, ningún bot sabe de dónde traer las cuentas.
+    if (!a.origen_cuentas) falta('fuentes', 'origen_cuentas', 'Falta de dónde salen las cuentas (Apify o HubSpot).');
+    if (!a.origen_detalle) falta('fuentes', 'origen_detalle', 'Falta cómo se arman las cuentas en su fuente (HubSpot o Apify).');
   }
   // Sin buzones, la campaña puede ir sólo por LinkedIn si eligió su perfil (docs/32 §6.4: LinkedIn
   // sale antes, mientras se calientan las casillas).
@@ -520,13 +471,8 @@ export function faltantesParaActivar(campana, empresa = {}, bots) {
     falta('ritmo', 'buzones', 'Falta elegir al menos un buzón, o el perfil de LinkedIn si la campaña va sólo por LinkedIn.');
   }
   if (!campana.cuentas_por_dia) falta('ritmo', 'cuentas_por_dia', 'Faltan las cuentas nuevas por día.');
-  if (tipo.fechas && (!campana.inicio || !campana.fin)) falta('objetivo', 'fin', 'Una campaña de evento necesita inicio y fin.');
-  if (tipo.links && !a.links_permitidos?.length) falta('mensajes', 'links_permitidos', 'Falta el link de inscripción.');
-  // Otra fuente que no sea ASCI necesita su detalle: sin él, el bot no sabe qué buscar.
-  if (!tipo.sinSenal && a.origen_cuentas && a.origen_cuentas !== 'avisos_asci' && !a.origen_detalle) {
-    falta('fuentes', 'origen_detalle', 'Falta cómo se arman las cuentas en su fuente (HubSpot o Apify).');
-  }
-  // Cada etapa de la cadena la hace un bot (docs/34): su productor, el de contactos y el redactor.
+  // Cada paso de la cadena lo hace un bot (docs/35 §4): quien trae las cuentas, quien busca los
+  // contactos, el redactor y quien envía por cada canal.
   if (bots) {
     const faltanBots = faltanEnLaCadena(bots, campana, tipo);
     if (faltanBots.length) {
@@ -558,8 +504,8 @@ export function ajustesEfectivos(empresa = {}, campana = {}, tipo = 'prospeccion
   const origen = {};
   const poner = (k, v, o) => { if (v !== undefined) { valores[k] = v; origen[k] = o; } };
 
-  for (const k of ['nombre_comercial', 'descripcion', 'direccion_postal', 'firma']) poner(k, e[k], 'empresa');
-  for (const k of ['propuesta', 'prueba_social', 'icp', 'roles_objetivo', 'excluir', 'senal_avisos', 'dias_aviso', 'idioma', 'tono',
+  for (const k of ['nombre_comercial', 'descripcion', 'direccion_postal', 'firma', 'crm_no_contactar']) poner(k, e[k], 'empresa');
+  for (const k of ['propuesta', 'prueba_social', 'icp', 'roles_objetivo', 'excluir', 'idioma', 'tono',
     'links_permitidos', 'can_spam', 'positivos', 'objeciones', 'responsable_positivos', 'responsable_email', 'derivacion', 'link_agenda',
     'acepta_mails_del_cliente', 'origen_cuentas', 'origen_detalle', 'apify_tope_dia', 'enriquecimiento']) {
     poner(k, c[k], 'campana');

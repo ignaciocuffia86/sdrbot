@@ -7,7 +7,7 @@
 //   POST /mcp               MCP de los bots (streamable HTTP, sin sesión), con token mgw_ o con OAuth del usuario bot
 //   POST /mcp/panel         MCP del panel, para personas, con token OAuth (src/panel/mcp.mjs)
 //   /.well-known/oauth-*, /oauth/*   el OAuth del MCP del panel (src/panel/oauth.mjs)
-//   POST /cron/correo       el reloj (pg_cron en Supabase): lee los buzones y despierta a seguimiento
+//   POST /cron/correo       el reloj (pg_cron en Supabase): lee los buzones y despierta a los bots
 //   POST /hook/dripify/<cliente>/<secreto>[?e=tipo]  webhook de la campaña de LinkedIn del cliente
 //   GET  /admin             panel web (src/admin/static) · /admin/api/* su API (src/admin/api.mjs)
 //

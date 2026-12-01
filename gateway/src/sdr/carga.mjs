@@ -459,7 +459,7 @@ function normalizarFila(f, mapeo, encabezados, destino) {
     persona.nombre = persona.nombre || persona.email || persona.linkedin_url.split('/in/')[1];
     fila.persona = persona;
   } else if (persona.nombre || persona.cargo || persona.whatsapp) {
-    avisos.push('el contacto no tiene mail ni LinkedIn: no se carga (el prospector busca a quien decide)');
+    avisos.push('el contacto no tiene mail ni LinkedIn: no se carga (senales busca a quien decide)');
   }
   fila.pais = recortar(v('pais'), 80);
   fila.vertical = recortar(v('vertical'), 200);

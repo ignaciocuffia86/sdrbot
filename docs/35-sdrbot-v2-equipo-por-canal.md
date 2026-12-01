@@ -595,7 +595,49 @@ Qué se va del código:
 |---|---|
 | WhatsApp: el turno, el bot, su panel, su herramienta del MCP y sus reglas. El teléfono de una persona queda como dato de contacto | **Hecho** (migración `032`) |
 | La carga propia del gateway al CRM (HubSpot y Google Sheets), su cola, su panel, las herramientas `crm_cargar` y `crm_cargas`, las aprobaciones `crm_mapeo` y `crm_cambio`, el evento `crm.cargado` y el estado `en_crm`. Escribe el Guardián por el conector; queda la cola `crm` que lo alimenta | **Hecho** (migración `033`) |
-| El equipo por etapa (`prospector`, `buscador_avisos`, `scraper_apify`, `segmentador_hubspot`, `contactos_asci`, `seguimiento`, `documentador_crm`) y los caminos dobles que lo sostenían | Pendiente |
-| Tipos de campaña que el piloto no usa (evento, reactivación) y las cuentas desde avisos de ASCI | Pendiente |
+| El equipo por etapa (`prospector`, `buscador_avisos`, `scraper_apify`, `segmentador_hubspot`, `contactos_asci`, `seguimiento`, `documentador_crm`), sus reglas y los caminos dobles que lo sostenían: enviar sin mensaje guardado, cargar a Dripify con los textos sueltos, pedir a mano la aprobación de calibración, dejar la cuenta `en_contacto` con `trabajo_dejar`, el despertador de `seguimiento`, el control de «equipos que no se mezclan» | **Hecho** (migración `034`) |
+| Tipos de campaña que el piloto no usa (evento, reactivación), las cuentas desde avisos de ASCI y sus ajustes («Señal en los avisos», «Antigüedad máxima del aviso»). Una prospección necesita su origen (Apify o HubSpot) y su detalle para activarse | **Hecho** (migración `034`) |
+| La compatibilidad con los ajustes de antes de las campañas: las claves viejas de Empresa, las funciones `sdr.migrar_empresa_014` y `sdr.migrar_empresa_024` y las reglas «que no conocen las campañas». En Empresa entra sólo lo de Empresa: la CLI rechaza lo demás | **Hecho** (migración `034`) |
 
 Qué se queda, por decisión explícita: las dos secuencias de canales («juntos» y «LinkedIn primero»).
+
+## 21. Lo construido en la entrega 4: las reglas del equipo
+
+Las reglas publicadas (`playbooks/`) son las del equipo por canal y nada más. Salen de las fichas de
+cada bot que escribió Biguá, guardadas tal cual en `docs/bots/` (la parte A de cada ficha es el alta
+en Grok Bot: rol, contexto permanente, conectores y lo que hace el operador).
+
+| Bot | Tareas | Routines |
+|---|---|---|
+| `orquestador` (Director) | `diaria`, `aprobaciones`, `resumen`, `memorias`, `alta`, `quincenal` (a pedido) | 8:45 · 12:00 y 16:00 (y webhook) · 18:30 · viernes 17:00 |
+| `guardian_crm` | `no_contactar`, `segmento`, `crm` | 5:30 · 6:10 · 18:00 |
+| `senales` | `candidatas`, `contactos` | 6:00 · 7:30 |
+| `redactor` | `diaria` | 9:15 |
+| `correo` | `envios`, `respuestas` | 9:45 y 14:45 · 10, 13, 16 y 19 (y webhook) |
+| `linkedin` | `carga`, `respuestas` | 10:00 y 15:00 · 11:30 y 16:30 (y webhook) |
+
+Dónde las reglas se apartan de las fichas, y por qué:
+
+- **Lo que es del piloto no va en las reglas**, que son iguales para todos los clientes: el idioma,
+  los dos mensajes según el tipo de cuenta, «el chequeo de integración no va en frío» y los cargos a
+  buscar se cargan en cada campaña (Idioma y trato, Propuesta, Carnada, Cargos a los que se escribe).
+  Las reglas del `redactor` y de `senales` dicen que se lea de ahí.
+- **`correo` y `linkedin` no hacen `trabajo_dejar`:** a `en_contacto` la cuenta pasa sola cuando sale
+  su primer mensaje (D6).
+- **El buzón lo elige el gateway** (D7): `correo` usa el que trae cada mensaje en `mensaje_pendientes`,
+  no reparte él.
+- **Las respuestas de LinkedIn se leen con `dripify_conversacion`** y se contestan con
+  `dripify_responder`. La lectura por la web de Dripify (`linkedin_texto_guardar`) y la respuesta por
+  web con autorización (`linkedin_respuesta_autorizar`) son la entrega 3 y todavía no existen: las
+  reglas no las nombran. La web de Dripify queda sólo para confirmar una pausa.
+- **Las cuentas de una «Lista del cliente» ya están en la cola de candidatas:** `senales` las
+  investiga al tomarlas en `contactos`, no las vuelve a guardar en `candidatas`.
+- **El criterio de «No contactar» en HubSpot** tiene su campo: «A quién no escribirle, según el CRM»
+  (Empresa, lo carga Biguá; paso «A quién no escribirle nunca» del alta). `guardian_crm` lee de ahí
+  y no supone listas ni propiedades.
+- **El `vocero` no tiene reglas publicadas:** su ficha (`docs/bots/07_vocero.md`) pide el permiso
+  `reporte` y las herramientas `reporte_*`, que son la entrega 8. Hasta entonces no se puede activar.
+
+Con las reglas publicadas, `senales`, `guardian_crm`, `linkedin` y `correo` dejaron de estar marcados
+«sin reglas» y se pueden activar. Un cliente nuevo nace con `orquestador`, `senales`, `redactor`,
+`linkedin` y `correo`; `guardian_crm` se suma cuando tiene HubSpot.
