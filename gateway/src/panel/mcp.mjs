@@ -107,7 +107,7 @@ const huellaEstado = (k, estado) => createHash('sha256').update(JSON.stringify([
 
 // Los pasos del asistente de campaña del panel (PASOS_CAMPANA en src/admin/static/app.js; la prueba
 // controla que sean los mismos).
-export const PASOS_CAMPANA = ['objetivo', 'audiencia', 'cuentas', 'propuesta', 'mensajes', 'respuestas', 'canales'];
+export const PASOS_CAMPANA = ['objetivo', 'audiencia', 'fuentes', 'cuentas', 'propuesta', 'mensajes', 'respuestas', 'canales'];
 
 // Una lista pegada en el chat entra como un CSV armado acá, con las columnas ya asignadas, y pasa por
 // la misma carga que un archivo en el panel (vista previa, lote, informe, deshacer). Hasta 500 filas:

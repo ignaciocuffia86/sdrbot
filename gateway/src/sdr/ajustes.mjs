@@ -77,6 +77,18 @@ const DEF = {
     ayuda: 'Si se le escribe a un mail deducido del patrón de la empresa y no verificado.' },
   can_spam: { titulo: 'Envíos a EE.UU. (CAN-SPAM)', tipo: 'si_no', cliente: false,
     ayuda: 'Si los mails de esta campaña van a EE.UU.: el gateway les agrega al pie el nombre y la dirección postal de la empresa (Empresa) y cómo darse de baja, en el idioma de la campaña, y la cabecera List-Unsubscribe. La activa Biguá; sin dirección postal la campaña no se activa.' },
+  // Fuentes (docs/32 §6, docs/29): de dónde salen las cuentas y los contactos de la campaña. El
+  // detalle va en las palabras y los nombres del cliente (su modelo de datos en HubSpot, su actor de
+  // Apify): el bot lo interpreta con las reglas de cada fuente. Lo carga Biguá.
+  origen_cuentas: { titulo: 'Origen de las cuentas', tipo: 'opcion', opciones: ['avisos_asci', 'hubspot', 'apify'], cliente: false,
+    etiquetas: { avisos_asci: 'Avisos de empleo en ASCI', hubspot: 'El HubSpot del cliente', apify: 'Un actor de Apify' },
+    ayuda: 'De dónde salen las cuentas a prospectar en una «Prospección por señal». Vacío: los avisos de empleo de ASCI. Una «Lista del cliente» trabaja las cuentas de su archivo.' },
+  origen_detalle: { titulo: 'Cómo se arman las cuentas en esa fuente', tipo: 'parrafo', max: 1500, cliente: false,
+    ayuda: 'Con los nombres del cliente. HubSpot: qué objeto (empresas o contactos) y qué lista, propiedad o valor, por ejemplo «Empresas con la propiedad sdr_segmento = lending». Apify: el actor y su entrada, por ejemplo «actor: …; búsqueda: loan servicing; país: Estados Unidos». Hace falta si el origen no es ASCI.' },
+  apify_tope_dia: { titulo: 'Corridas de Apify por día', tipo: 'numero', min: 1, max: 20, cliente: false,
+    ayuda: 'Como máximo, cuántas veces por día el prospector corre el actor de Apify (cada corrida cuesta). Vacío: 1.' },
+  enriquecimiento: { titulo: 'De dónde salen los contactos', tipo: 'parrafo', max: 1000, cliente: false,
+    ayuda: 'Cómo se encuentra a quién escribirle y sus datos. Vacío: ASCI (tomadores de decisión y revelar). Si se suma otra fuente, cuál y para qué, por ejemplo «ASCI; si no tiene el mail, Apollo».' },
   acepta_mails_del_cliente: { titulo: 'Acepta los mails del archivo', tipo: 'si_no', autogestion: true,
     ayuda: 'En una campaña «Lista del cliente»: si el primer mail puede ir al mail que trae el archivo, sin verificarlo. Si no dice nada, sí.' },
 };
@@ -114,6 +126,7 @@ export const BLOQUES_CAMPANA = [
   { clave: 'objetivo', titulo: 'Objetivo', ayuda: 'Tipo, estado y fechas.' },
   { clave: 'propuesta', titulo: 'Propuesta', ayuda: 'Qué se ofrece en esta campaña y qué casos se citan.' },
   { clave: 'audiencia', titulo: 'Audiencia', ayuda: 'A quién se le escribe, a quién no y qué dispara el primer contacto. «No contactar», en Empresa, vale además para todas las campañas.' },
+  { clave: 'fuentes', titulo: 'Fuentes', ayuda: 'De dónde salen las cuentas y los contactos: avisos de ASCI, el HubSpot del cliente o Apify, con el detalle en las palabras del cliente. Lo configura Biguá.' },
   { clave: 'mensajes', titulo: 'Mensajes', ayuda: 'En qué idioma y con qué tono se escribe, qué se le pide al prospecto y qué links pueden ir.' },
   { clave: 'respuestas', titulo: 'Respuestas', ayuda: 'Qué es positivo, las objeciones y quién toma a los interesados.' },
   { clave: 'ritmo', titulo: 'Canales y ritmo', ayuda: 'Buzones, volumen y LinkedIn.' },
@@ -133,6 +146,10 @@ export const CAMPOS_CAMPANA = armar([
   ['excluir', 'audiencia'],
   ['senal_avisos', 'audiencia', { ayuda: 'Cómo le pide el prospector los avisos a ASCI (avisos_recientes). Por ejemplo: «texto: qa | tester | testing, solo_titulo: sí» o «fabricante: SAP». Vacío: lo arma con la propuesta.' }],
   ['dias_aviso', 'audiencia'],
+  ['origen_cuentas', 'fuentes'],
+  ['origen_detalle', 'fuentes'],
+  ['apify_tope_dia', 'fuentes'],
+  ['enriquecimiento', 'fuentes'],
   ['llamado_accion', 'mensajes', { ayuda: 'El pedido del final del primer mail. Vacío: el de su tipo de campaña.' }],
   ['idioma', 'mensajes'],
   ['tono', 'mensajes'],
@@ -488,6 +505,10 @@ export function faltantesParaActivar(campana, empresa = {}) {
   if (!campana.cuentas_por_dia) falta('ritmo', 'cuentas_por_dia', 'Faltan las cuentas nuevas por día.');
   if (tipo.fechas && (!campana.inicio || !campana.fin)) falta('objetivo', 'fin', 'Una campaña de evento necesita inicio y fin.');
   if (tipo.links && !a.links_permitidos?.length) falta('mensajes', 'links_permitidos', 'Falta el link de inscripción.');
+  // Otra fuente que no sea ASCI necesita su detalle: sin él, el bot no sabe qué buscar.
+  if (!tipo.sinSenal && a.origen_cuentas && a.origen_cuentas !== 'avisos_asci' && !a.origen_detalle) {
+    falta('fuentes', 'origen_detalle', 'Falta cómo se arman las cuentas en su fuente (HubSpot o Apify).');
+  }
   // Un interesado se deriva en copia a quien lo toma (docs/26): sin su nombre y su mail, la respuesta
   // a un positivo no puede salir. Es de cada campaña (el AM de la vertical, del territorio…).
   if (!a.responsable_positivos) falta('respuestas', 'responsable_positivos', 'Falta quién toma a los interesados.');
@@ -516,7 +537,7 @@ export function ajustesEfectivos(empresa = {}, campana = {}, tipo = 'prospeccion
   for (const k of ['nombre_comercial', 'descripcion', 'direccion_postal', 'firma']) poner(k, e[k], 'empresa');
   for (const k of ['propuesta', 'prueba_social', 'icp', 'roles_objetivo', 'excluir', 'senal_avisos', 'dias_aviso', 'idioma', 'tono',
     'links_permitidos', 'can_spam', 'positivos', 'objeciones', 'responsable_positivos', 'responsable_email', 'derivacion', 'link_agenda',
-    'acepta_mails_del_cliente']) {
+    'acepta_mails_del_cliente', 'origen_cuentas', 'origen_detalle', 'apify_tope_dia', 'enriquecimiento']) {
     poner(k, c[k], 'campana');
   }
   for (const k of HEREDABLES) poner(k, c[k] ?? e[k], c[k] !== undefined ? 'campana' : 'empresa');

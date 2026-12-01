@@ -19,7 +19,7 @@ test('ajustes: cada campo vive en su nivel', () => {
   // quién toma a los interesados son de cada campaña.
   assert.deepEqual(claves(CAMPOS_EMPRESA), ['nombre_comercial', 'descripcion', 'direccion_postal', 'firma', 'acepta_mails_extrapolados']);
   assert.deepEqual(claves(CAMPOS_CAMPANA), ['propuesta', 'prueba_social', 'icp', 'roles_objetivo', 'excluir', 'senal_avisos',
-    'dias_aviso', 'llamado_accion', 'idioma', 'tono', 'links_permitidos', 'can_spam', 'positivos', 'objeciones',
+    'dias_aviso', 'origen_cuentas', 'origen_detalle', 'apify_tope_dia', 'enriquecimiento', 'llamado_accion', 'idioma', 'tono', 'links_permitidos', 'can_spam', 'positivos', 'objeciones',
     'responsable_positivos', 'responsable_email', 'derivacion', 'link_agenda', 'acepta_mails_extrapolados', 'acepta_mails_del_cliente']);
   for (const k of DE_CAMPANA_DESDE_024) assert.ok(!claves(CAMPOS_EMPRESA).includes(k) && claves(CAMPOS_CAMPANA).includes(k), k);
   assert.deepEqual(HEREDABLES, ['acepta_mails_extrapolados']);
@@ -143,6 +143,11 @@ test('ajustes: lo que falta para activar una campaña', () => {
 
   const evento = { ...lista, tipo: 'evento' };
   assert.deepEqual(faltantesParaActivar(evento, empresa).map((f) => f.clave), ['fin', 'links_permitidos']);
+  // Fuentes: si las cuentas no salen de ASCI, hace falta cómo se arman en su fuente (docs/29).
+  const hubspot = { ...lista, ajustes: { ...lista.ajustes, origen_cuentas: 'hubspot' } };
+  assert.deepEqual(faltantesParaActivar(hubspot, empresa).map((f) => f.clave), ['origen_detalle']);
+  assert.deepEqual(faltantesParaActivar({ ...hubspot, ajustes: { ...hubspot.ajustes, origen_detalle: 'Empresas con sdr_segmento = lending' } }, empresa), []);
+  assert.deepEqual(faltantesParaActivar({ ...lista, ajustes: { ...lista.ajustes, origen_cuentas: 'avisos_asci' } }, empresa), []);
   // Sin buzones, una campaña con su perfil de LinkedIn elegido va sólo por LinkedIn (docs/32 §6.4).
   assert.deepEqual(faltantesParaActivar({ ...lista, buzones: [] }, empresa).map((f) => f.clave), ['buzones']);
   assert.deepEqual(faltantesParaActivar({ ...lista, buzones: [], dripify_perfil: 'lara' }, empresa), []);

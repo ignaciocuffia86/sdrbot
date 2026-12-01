@@ -42,6 +42,17 @@ No lo hagas vos ni lo cambies: estos son los pasos y los textos que valen.
    Ask first before every other ASCI tool, including confirmar_cuenta, revertir_cuenta, guardar_contactos, guardar_hallazgos, radiografia, cargar_archivo, estado_carga, personas, personas_por_texto and any user, key, query or export administration tool.
    ```
 
+   Si alguna campaña trabaja cuentas desde HubSpot o desde Apify (sus «Fuentes») y la cuenta tiene
+   esos conectores, también:
+
+   ```
+   Allow the HubSpot connector tools that search or read records, lists and properties. Ask first before any HubSpot tool that creates, updates, deletes, merges or exports anything.
+   ```
+
+   ```
+   Allow the Apify connector tools that run an actor and read its dataset or run status. Ask first before any other Apify tool.
+   ```
+
    No propongas otras reglas: una herramienta que tus routines usan y queda en «Ask first» espera
    una aprobación que vence a los 30 minutos, y la tarea no sale.
 2. **Tus notificaciones:** en tu chat, clic en tu nombre en el encabezado → engranaje →

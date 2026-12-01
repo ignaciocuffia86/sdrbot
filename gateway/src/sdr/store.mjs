@@ -186,6 +186,12 @@ export function seccionesCliente(clientId, nombreCliente, cfg, extra = {}, { por
         `archivo: salen con \`registro_cuentas_de_lista(campana: "${k.clave}")\`, en su orden. Para trabajarlas, seguí la tarea ` +
         '`lista` del prospector (`reglas_manual(prospector, lista)`).');
     }
+    // Fuentes (docs/29): una prospección con cuentas que no salen de los avisos de ASCI.
+    if (k.tipo !== 'lista' && ['hubspot', 'apify'].includes(valores.origen_cuentas)) {
+      c.push('', `**Fuentes:** las cuentas de esta campaña salen de ${valores.origen_cuentas === 'hubspot' ? 'el HubSpot del cliente' : 'Apify'}, ` +
+        `no de los avisos de ASCI. Seguí la sección «Cuentas desde ${valores.origen_cuentas === 'hubspot' ? 'HubSpot' : 'Apify'}» de tus reglas ` +
+        '(`reglas_manual(prospector, diaria)`), con «Cómo se arman las cuentas en esa fuente» de abajo.');
+    }
     if (Object.keys(propios).length) c.push('', AVISO_DATOS_CLIENTE, ...lineasDeAjustes(propios, tituloCampana));
     out.push({ seccion: `campana-${k.clave}`, titulo: `Campaña: ${enCampana.citaNombre(k.nombre)}`,
       resumen: `Lo de la campaña ${enCampana.citaNombre(k.nombre)} (${k.estado}): propuesta, a quién, qué es positivo.`, contenido: c.join('\n') });

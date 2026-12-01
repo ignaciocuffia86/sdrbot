@@ -498,6 +498,11 @@ function campoInput(c, valor) {
   }
   if (c.tipo === 'url') return h('input', { name: c.clave, type: 'url', maxlength: c.max, value: valor ?? '', disabled: dis, placeholder: 'https://…' });
   if (c.tipo === 'email') return h('input', { name: c.clave, type: 'email', maxlength: c.max, value: valor ?? '', disabled: dis, placeholder: 'ana@empresa.com' });
+  if (c.tipo === 'opcion') {
+    return h('select', { name: c.clave, disabled: dis },
+      h('option', { value: '', selected: !valor }, '(sin elegir)'),
+      c.opciones.map((o) => h('option', { value: o, selected: o === valor }, c.etiquetas?.[o] ?? o)));
+  }
   return h('input', { name: c.clave, maxlength: c.max, value: valor ?? '', disabled: dis });
 }
 
@@ -510,6 +515,7 @@ function leerCampos(form, campos) {
     if (c.tipo === 'si_no') out[c.clave] = el.checked;
     else if (c.tipo === 'lista') out[c.clave] = el.value.split('\n').map((x) => x.trim()).filter(Boolean);
     else if (c.tipo === 'numero') out[c.clave] = el.value === '' ? null : Number(el.value);
+    else if (c.tipo === 'opcion') out[c.clave] = el.value || null;
     else out[c.clave] = el.value;
   }
   return out;
@@ -2632,6 +2638,8 @@ const PASOS_CAMPANA = [
     guia: 'Qué se busca con esta campaña: prospectar por una señal, invitar a un evento o reactivar contactos viejos. El nombre y, si tiene, las fechas.' },
   { clave: 'audiencia', titulo: 'Para quién', bloques: ['audiencia'],
     guia: 'A quién se le escribe: país, industrias, tamaño, los cargos y la señal que dispara el primer contacto. Qué tipos de empresa y cargos se evitan en esta campaña (las empresas puntuales van en «No contactar», en Empresa, y valen para todas).' },
+  { clave: 'fuentes', titulo: 'Fuentes', bloques: ['fuentes'],
+    guia: 'De dónde salen las cuentas (los avisos de empleo de ASCI, el HubSpot del cliente o un actor de Apify) y los contactos. El detalle va con los nombres del cliente: su lista, propiedad o valor en HubSpot, o el actor y la búsqueda de Apify. Lo carga Biguá.' },
   // Las cuentas que vienen de un archivo (docs/27): en una «Lista del cliente», las que se prospectan
   // (obligatorio); en las demás, las cuentas modelo del ICP (opcional).
   { clave: 'cuentas', titulo: 'Cuentas', bloques: ['lista'], archivo: true,
