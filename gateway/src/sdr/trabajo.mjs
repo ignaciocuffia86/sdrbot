@@ -16,6 +16,7 @@ import * as enCampana from './en_campana.mjs';
 import { PASOS, tomaDe, envioPorCanal } from './bots.mjs';
 import * as mensajes from './mensajes.mjs';
 import * as secuencia from './secuencia.mjs';
+import * as ncSync from './no_contactar_sync.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -335,7 +336,9 @@ export async function colas(clientId) {
     const { rows: bots } = await c.query(
       `select distinct on (bot) bot, tarea, inicio, fin, estado from sdr.corrida
         where client_id = $1 and inicio > now() - interval '7 days' order by bot, inicio desc`, [clientId]);
-    return { campanas: out, ultimas_corridas: bots };
+    // «No contactar» desde el CRM: si la sincronización está atrasada o quedó sospechosa, no se cargan personas nuevas.
+    const nc = await ncSync.estadoEn(c, clientId);
+    return { campanas: out, ultimas_corridas: bots, ...(nc.length ? { no_contactar: nc } : {}) };
   });
 }
 

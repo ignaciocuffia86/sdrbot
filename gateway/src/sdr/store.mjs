@@ -349,6 +349,11 @@ export async function aplicarEvento(c, clientId, e) {
        on conflict (client_id, email) do nothing`,
       [clientId, e.prospecto_id, e.tipo === 'baja' ? 'baja' : 'rebote', `evento ${e.tipo}`]);
   }
+  // Una baja entra también a «No contactar», con origen «baja» (docs/35 §8.1): por su mail o, si no
+  // lo tiene, por su perfil de LinkedIn. Ninguna sincronización la quita.
+  if (e.tipo === 'baja') {
+    await c.query(`select sdr.no_contactar_baja($1, $2)`, [clientId, e.prospecto_id]);
+  }
   // Freno cruzado: si responde por mail o pide la baja, LinkedIn no le sigue escribiendo. El
   // pedido a Dripify sale después de la transacción (dripify.frenarPendientes): acá sólo se marca.
   // Una respuesta por LinkedIn no hace falta: Dripify corta la secuencia solo.

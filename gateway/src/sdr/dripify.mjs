@@ -399,7 +399,7 @@ async function controlarCarga(c, clientId, items, cuenta, k) {
     const dominio = p.cuenta_id
       ? (await c.query(`select dominio from sdr.cuenta where client_id = $1 and id = $2`, [clientId, p.cuenta_id])).rows[0]?.dominio
       : null;
-    const nc = await noContactar.coincidencias(c, clientId, [p.email, dominio], { cuentas: [p.cuenta_id] });
+    const nc = await noContactar.coincidencias(c, clientId, [p.email, dominio], { cuentas: [p.cuenta_id], linkedin: [p.linkedin_url] });
     if (nc.length) { e(`está en la lista de no contactar del cliente: ${noContactar.describir(nc)}`); continue; }
     // Un perfil que invita sin nota: la nota no va (el texto por persona va en el mensaje 1).
     const v = textosDeLinkedin(cuenta, it);
@@ -678,7 +678,7 @@ export async function reanudar(clientId, prospectoId, meta) {
     const dominio = p.cuenta_id
       ? (await c.query(`select dominio from sdr.cuenta where client_id = $1 and id = $2`, [clientId, p.cuenta_id])).rows[0]?.dominio
       : null;
-    const nc = await noContactar.coincidencias(c, clientId, [p.email, dominio], { cuentas: [p.cuenta_id] });
+    const nc = await noContactar.coincidencias(c, clientId, [p.email, dominio], { cuentas: [p.cuenta_id], linkedin: [p.linkedin_url] });
     if (nc.length) throw no(`está en la lista de no contactar del cliente: ${noContactar.describir(nc)}.`);
     return p;
   });

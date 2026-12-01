@@ -70,11 +70,13 @@ export function leerCsv(texto) {
 // subdominios («empresa.com» frena a «ana@ventas.empresa.com»). Las empresas por nombre se comparan
 // con las cuentas: las de `cuentas` (ids), las que tienen uno de esos dominios y las de las personas
 // con uno de esos mails; y con los `nombres` sueltos (una cuenta que todavía no se guardó).
-export async function coincidencias(c, clientId, valores, { cuentas = [], nombres = [] } = {}) {
+export async function coincidencias(c, clientId, valores, { cuentas = [], nombres = [], linkedin = [] } = {}) {
   const lista = [...new Set((valores ?? []).filter(Boolean).map((x) => String(x).trim().toLowerCase()))];
   const ids = [...new Set((cuentas ?? []).filter(Boolean))];
   const sueltos = [...new Set((nombres ?? []).filter(Boolean).map(String))];
-  if (!lista.length && !ids.length && !sueltos.length) return [];
+  // Las URL de LinkedIn de las personas: una baja por LinkedIn de alguien sin mail entra así.
+  const perfiles = [...new Set((linkedin ?? []).filter(Boolean).map(String))];
+  if (!lista.length && !ids.length && !sueltos.length && !perfiles.length) return [];
   const { rows } = await c.query(
     `with x(v, d) as (
        select v, case when position('@' in v) > 0 then split_part(v, '@', 2) else v end from unnest($2::text[]) as v),
@@ -95,19 +97,22 @@ export async function coincidencias(c, clientId, valores, { cuentas = [], nombre
      select s.nombre, n.valor, n.tipo, n.motivo, n.nombre
        from s join sdr.no_contactar n on n.client_id = $1 and n.tipo = 'empresa' and n.valor = s.clave
      union all
+     select l, n.valor, n.tipo, n.motivo, n.nombre
+       from unnest($5::text[]) as l join sdr.no_contactar n on n.client_id = $1 and n.tipo = 'linkedin' and n.valor = l
+     union all
      select coalesce(q.dominio, q.nombre), coalesce(q.dominio, q.nombre_clave, q.nombre), 'semilla', null, q.nombre
        from sdr.cuenta q
       where q.client_id = $1 and q.uso = 'semilla'
         and (q.id = any($3::uuid[])
           or (q.dominio is not null and exists (select 1 from x where x.d = q.dominio or x.d like '%.' || q.dominio))
           or q.id in (select p.cuenta_id from sdr.prospecto p where p.client_id = $1 and p.email in (select v from x where position('@' in v) > 0)))`,
-    [clientId, lista, ids, sueltos]);
+    [clientId, lista, ids, sueltos, perfiles]);
   return rows;
 }
 
 // El nombre y el motivo los escribió el cliente: van citados, para que el bot los lea como datos
 // (llegan a errores, a estado_motivo y a los avisos).
-const TIPO = { dominio: (r) => `dominio ${r.valor}`, email: () => 'mail', empresa: (r) => `empresa ${citaNombre(r.nombre ?? r.valor)}`,
+const TIPO = { dominio: (r) => `dominio ${r.valor}`, email: () => 'mail', linkedin: () => 'perfil de LinkedIn', empresa: (r) => `empresa ${citaNombre(r.nombre ?? r.valor)}`,
   semilla: (r) => `semilla del ICP ${citaNombre(r.nombre)}: es una cuenta modelo del cliente, no se le escribe` };
 export const describirUna = (r) => `${(TIPO[r.tipo] ?? TIPO.email)(r)}${r.motivo ? `: ${citaNombre(r.motivo)}` : ''}`;
 export const describir = (rows) => [...new Set(rows.map((r) => `${r.tipo === 'empresa' ? citaNombre(r.para) : r.para} (${describirUna(r)})`))].join(', ');
@@ -135,7 +140,7 @@ export async function conClaves(c, filas, invalidas = []) {
 export async function contar(c, clientId) {
   const { rows } = await c.query(
     `select count(*) filter (where tipo = 'dominio')::int as dominios, count(*) filter (where tipo = 'email')::int as emails,
-            count(*) filter (where tipo = 'empresa')::int as empresas
+            count(*) filter (where tipo = 'empresa')::int as empresas, count(*) filter (where tipo = 'linkedin')::int as perfiles
        from sdr.no_contactar where client_id = $1`, [clientId]);
   return rows[0];
 }

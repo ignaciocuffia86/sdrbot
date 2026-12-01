@@ -34,7 +34,7 @@ export const CATALOGO = {
   // El equipo por canal (docs/35).
   senales: { etapa: 'senales', equipo: 'canal', sinReglas: true, origenes: ['apify'], toma: ['candidata'], deja: 'con_contactos',
     descripcion: 'Investiga la cuenta (Apify, la web) y elige a quién escribirle, con su mail o LinkedIn (ASCI).' },
-  guardian_crm: { etapa: 'crm', equipo: 'canal', sinReglas: true, origenes: ['hubspot'], toma: ['crm'],
+  guardian_crm: { etapa: 'crm', equipo: 'canal', sinReglas: true, origenes: ['hubspot'], toma: ['crm'], sincroniza: ['no_contactar'],
     descripcion: 'Trae las cuentas del segmento de HubSpot, sincroniza «No contactar» desde HubSpot y documenta allá lo que pasó.' },
   linkedin: { etapa: 'canal', equipo: 'canal', sinReglas: true, envia: ['linkedin'], atiende: ['linkedin'],
     descripcion: 'Carga en Dripify los textos ya escritos y atiende las respuestas de LinkedIn.' },

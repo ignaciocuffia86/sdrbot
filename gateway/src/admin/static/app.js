@@ -416,6 +416,10 @@ async function resumenView({ clientId, bigua, base }) {
     }
     if (r.crm?.con_problema) aviso('err', `${plural(r.crm.con_problema, 'positivo no se pudo', 'positivos no se pudieron')} cargar en el CRM.`, `${base}/canales`, 'Ver');
     if (r.whatsapp?.pausado) aviso('err', `WhatsApp en pausa: ${r.whatsapp.pausa_motivo ?? 'bloqueo'}.`, bigua ? `${base}/admin/integraciones` : `${base}/canales`, bigua ? 'Revisar y reanudar' : 'Ver');
+    for (const s of r.no_contactar_sync ?? []) {
+      if (s.estado === 'sospechosa') aviso('err', `La sincronización de «No contactar» desde ${s.origen} habría quitado demasiadas entradas de una vez y no quitó ninguna.`, `${base}/empresa#no-contactar`, 'Revisar');
+      else aviso('err', `«No contactar» no se sincroniza desde ${s.origen} hace más de 48 horas${s.ultima_at ? ` (última: ${fmtDate(s.ultima_at)})` : ''}: los bots no cargan personas nuevas.`, `${base}/empresa#no-contactar`, 'Ver');
+    }
     for (const [bot, d] of Object.entries(r.despertadores ?? {})) {
       if (!d) aviso('mute', `El despertador de ${bot} no está cargado: el bot corre sólo en su horario.`, `${base}/admin/bots`, 'Cargarlo');
       else if (d.fallas) aviso('err', `El despertador de ${bot} falla (${d.fallas})${d.ultimo_error ? `: ${d.ultimo_error}` : ''}.`, `${base}/admin/bots`, 'Ver');
@@ -1158,6 +1162,7 @@ function cargaArchivoDialog({ titulo, path, destino, ayuda, alTerminar }) {
 
 // ----- no contactar
 
+const ORIGEN_NC = { manual: 'a mano', archivo: 'archivo', hubspot: 'HubSpot', baja: 'pidió la baja' };
 async function noContactarCard(clientId) {
   const card = h('section', { class: 'card', id: 'no-contactar' });
   const path = `/clients/${enc(clientId)}/no-contactar`;
@@ -1173,20 +1178,36 @@ async function noContactarCard(clientId) {
       h('table', {}, h('thead', {}, h('tr', {}, ['Empresa, dominio o mail', 'Motivo', 'Cargado', ''].map((x) => h('th', {}, x)))),
         h('tbody', {}, muestra.map((x) => h('tr', {},
           h('td', {}, x.tipo === 'empresa' ? h('span', {}, x.nombre ?? x.valor) : h('span', { class: 'mono' }, x.valor),
-            h('div', { class: 'small muted' }, { dominio: 'dominio y sus subdominios', email: 'mail', empresa: 'empresa por nombre, con cualquier forma societaria' }[x.tipo] ?? x.tipo)),
+            h('div', { class: 'small muted' }, { dominio: 'dominio y sus subdominios', email: 'mail', empresa: 'empresa por nombre, con cualquier forma societaria', linkedin: 'perfil de LinkedIn' }[x.tipo] ?? x.tipo)),
           h('td', { class: 'small' }, x.motivo ?? '—'),
           h('td', { class: 'small' }, fmtDate(x.at), x.por_email ? h('div', { class: 'muted' }, x.por_email) : null,
-            x.lote_archivo ? h('div', { class: 'muted' }, `desde «${x.lote_archivo}»`) : null),
-          h('td', {}, h('button', { class: 'sm', type: 'button', onclick: async (ev) => {
+            x.lote_archivo ? h('div', { class: 'muted' }, `desde «${x.lote_archivo}»`) : null,
+            h('div', { class: 'muted' }, (x.origenes ?? ['manual']).map((o) => ORIGEN_NC[o] ?? o).join(' · '))),
+          // Lo que viene sólo del CRM o de una baja no se quita a mano: el CRM lo saca cuando deje de traerlo.
+          h('td', {}, (x.origenes ?? ['manual']).some((o) => o === 'manual' || o === 'archivo') ? h('button', { class: 'sm', type: 'button', onclick: async (ev) => {
             const r = await busy(ev.currentTarget, () => api('POST', `${path}/quitar`, { valores: [x.valor] }));
-            if (r) { pintar(r); toast(`${x.valor} salió de la lista.`); }
-          } }, 'Quitar')))))),
+            if (r) { pintar(r); toast(r.quitados ? `${x.valor} salió de la lista.` : `${x.valor} sigue en la lista por otro origen.`); }
+          } }, 'Quitar') : null))))),
       vistas.length > muestra.length ? h('p', { class: 'small muted' }, `Se muestran ${muestra.length} de ${vistas.length}: buscá para encontrar el resto.`) : null));
   };
   filtro.addEventListener('input', pintarLista);
   const totales = h('span', { class: 'badge b-mute' });
+  // La sincronización desde el CRM: cuándo fue la última y, si quedó sospechosa, las bajas que esperan.
+  const sync = h('div');
+  const pintarSync = (ss) => sync.replaceChildren(...(ss ?? []).map((s) => h('div', { class: s.estado === 'sospechosa' || s.atrasada ? 'note' : 'small muted' },
+    `Desde ${ORIGEN_NC[s.origen] ?? s.origen}: `, s.ultima_at ? `última sincronización el ${fmtDate(s.ultima_at)}` : 'todavía no terminó ninguna sincronización',
+    s.atrasada ? ' (hace más de 48 horas: los bots no cargan personas nuevas hasta que se sincronice)' : '', '. ',
+    s.estado === 'sospechosa' ? h('span', {}, `Habría quitado ${s.sospechosa?.quitaria ?? '?'} de ${s.sospechosa?.de ?? '?'} entradas de una vez y no quitó ninguna. `,
+      h('button', { class: 'sm', type: 'button', onclick: async (ev) => {
+        const v = await busy(ev.currentTarget, () => api('POST', `${path}/sincronizacion/aceptar`, { origen: s.origen, previa: true }));
+        if (!v) return;
+        if (!window.confirm(`Salen ${v.quitaria.length} entradas de la lista (${v.siguen_por_otro_origen} siguen por otro origen). ¿Aceptar las bajas?`)) return;
+        const r = await busy(ev.currentTarget, () => api('POST', `${path}/sincronizacion/aceptar`, { origen: s.origen }));
+        if (r) { pintar(r); toast(`${plural(r.quitadas, 'entrada salió', 'entradas salieron')} de la lista.`); }
+      } }, 'Ver y aceptar las bajas')) : null)));
   const pintar = (r) => {
     lista = r.no_contactar;
+    pintarSync(r.sincronizacion);
     totales.textContent = `${plural(r.totales.dominios, 'dominio', 'dominios')} · ${plural(r.totales.emails, 'mail', 'mails')} · ${plural(r.totales.empresas ?? 0, 'empresa', 'empresas')}`;
     filtro.hidden = lista.length < 15;
     pintarLista();
@@ -1236,6 +1257,7 @@ async function noContactarCard(clientId) {
   }) }, 'Pegar una lista');
   card.append(
     h('div', { class: 'row spread' }, h('h2', { class: 'first' }, 'No contactar'), totales),
+    sync,
     h('p', { class: 'small muted' }, 'Empresas y personas a las que el SDR no les escribe nunca, de ninguna campaña ni canal: clientes actuales, ' +
       'partners, competidores, quien pidió que no. El gateway la hace cumplir: una empresa de la lista queda excluida y nadie de ella ' +
       'recibe mails ni invitaciones de LinkedIn. Un dominio cubre también sus subdominios; una empresa por nombre vale con cualquier forma ' +

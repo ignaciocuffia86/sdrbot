@@ -277,7 +277,7 @@ test('no contactar por archivo: vista previa, confirmar con la misma huella, emp
   assert.equal(empresa.nombre, 'Agrícola Ortiz y Cía. Ltda.');
   assert.equal(empresa.motivo, 'Referido de Juan');
   assert.equal(empresa.lote_archivo, 'referidos.xlsx');
-  assert.deepEqual(ap.totales, { dominios: 2, emails: 1, empresas: 2 });
+  assert.deepEqual(ap.totales, { dominios: 2, emails: 1, empresas: 2, perfiles: 0 });
 
   // El registro: Ortiz excluida con su motivo; Copefruit sigue en contacto pero Ana se frena en Dripify.
   const k = (await q(`select estado, estado_motivo from sdr.cuenta where id = $1`, [ortiz.id])).rows[0];

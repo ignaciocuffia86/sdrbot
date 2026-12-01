@@ -120,6 +120,7 @@ route('GET', '/clients/:client/monitor', S.monitorVer);
 route('GET', '/clients/:client/no-contactar', S.noContactarListar);
 route('POST', '/clients/:client/no-contactar', S.noContactarAgregar);
 route('POST', '/clients/:client/no-contactar/quitar', S.noContactarQuitar);
+route('POST', '/clients/:client/no-contactar/sincronizacion/aceptar', S.noContactarSyncAceptar);
 route('POST', '/clients/:client/no-contactar/cargas/previa', S.noContactarCargaPrevia);
 route('POST', '/clients/:client/no-contactar/cargas', S.noContactarCargaAplicar);
 route('POST', '/clients/:client/sdr/campanas/:id/cargas/previa', S.campanaCargaPrevia);

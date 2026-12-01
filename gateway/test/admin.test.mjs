@@ -645,7 +645,7 @@ test('no contactar: el cliente carga dominios y mails, el gateway la hace cumpli
   assert.equal(carga.body.data.ya_estaban, 1);
   assert.equal(carga.body.data.invalidas.length, 1);
   assert.equal(carga.body.data.invalidas[0].renglon, 4);
-  assert.deepEqual(carga.body.data.totales, { dominios: 2, emails: 1, empresas: 0 });
+  assert.deepEqual(carga.body.data.totales, { dominios: 2, emails: 1, empresas: 0, perfiles: 0 });
 
   // Otro cliente no la ve, ni por el panel ni en la base.
   const otroCli = await usuarioDeOtroCliente();

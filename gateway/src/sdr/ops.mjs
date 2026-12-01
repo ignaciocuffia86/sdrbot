@@ -14,6 +14,7 @@ import * as crm from './crm.mjs';
 import * as trabajo from './trabajo.mjs';
 import * as mensajes from './mensajes.mjs';
 import * as secuencia from './secuencia.mjs';
+import * as ncSync from './no_contactar_sync.mjs';
 import { ETAPAS_TOMAR } from './bots.mjs';
 import { errors } from '../errors.mjs';
 
@@ -173,6 +174,31 @@ export const SDR_OPS = [
     }, ['bot']),
     handler: (ctx, a) => trabajo.fuenteCorrida(ctx.clientId, a, meta(a)),
     summary: (r) => ({ hoy: r.hoy, tope: r.tope }),
+  },
+  // ------------------------------------------------------------ «No contactar» desde el CRM (docs/35 §8.1)
+  {
+    op: 'no_contactar_sincronizar', mcp: 'no_contactar_sincronizar', scope: 'sdr',
+    description: 'El guardian_crm refresca «No contactar» con lo que leyó en el CRM del cliente: empresas (por dominio o por ' +
+      'nombre) y mails a los que no se les escribe. Cada ítem: tipo (dominio, email, empresa), valor, y si los hay nombre, ' +
+      'motivo y ref_externa (el id en el CRM). Lo que estaba cargado a mano, por archivo o por una baja no se toca. Con ' +
+      `completa: true, lo que venía del CRM y no vino esta vez se quita. Hasta ${ncSync.MAX_ITEMS} ítems por llamada: si ` +
+      'son más, mandalos en tandas con ultima: false y, desde la segunda, el «sincronizacion» que devolvió la primera; la ' +
+      'última lleva ultima: true (o nada) y cierra. Devuelve altas, bajas y sin_cambios. Si una sincronización completa ' +
+      'quitaría de una vez más de un tercio de lo que había, no quita nada y responde sincronizacion_sospechosa: revisá ' +
+      'que la lectura esté completa y avisale al orquestador. Lo que entra frena lo que ya estaba en marcha.',
+    schema: obj({
+      origen: { enum: ncSync.ORIGENES_SYNC, default: 'hubspot' },
+      items: { type: 'array', maxItems: ncSync.MAX_ITEMS, items: obj({
+        tipo: { enum: ['dominio', 'email', 'empresa'] }, valor: { type: 'string', minLength: 1, maxLength: 300 },
+        nombre: texto(200), motivo: texto(200), ref_externa: texto(200),
+      }, ['tipo', 'valor']) },
+      completa: { type: 'boolean', default: false, description: 'La lista entera del CRM: lo de ese origen que no venga se quita. Se fija en la primera tanda.' },
+      sincronizacion: { ...uuid, description: 'Desde la segunda tanda: el que devolvió la primera.' },
+      ultima: { type: 'boolean', default: true, description: 'false si quedan más tandas.' },
+      ...META, bot: META.bot,
+    }, ['items', 'bot']),
+    handler: (ctx, a) => ncSync.sincronizar(ctx.clientId, a, meta(a)),
+    summary: (r) => ({ altas: r.altas, bajas: r.bajas ?? null, cerrada: r.cerrada }),
   },
   // ------------------------------------------------------------ mensajes: uno escribe, otro envía (docs/35 §6)
   {

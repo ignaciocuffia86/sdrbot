@@ -126,7 +126,7 @@ export async function guardar(clientId, a, meta) {
     }
     const dominio = p.cuenta_id
       ? (await c.query(`select dominio from sdr.cuenta where client_id = $1 and id = $2`, [clientId, p.cuenta_id])).rows[0]?.dominio : null;
-    const nc = await noContactar.coincidencias(c, clientId, [p.email, dominio], { cuentas: [p.cuenta_id] });
+    const nc = await noContactar.coincidencias(c, clientId, [p.email, dominio], { cuentas: [p.cuenta_id], linkedin: [p.linkedin_url] });
     if (nc.length) throw err('no_contactar', `El cliente pidió no escribirle a ${noContactar.describir(nc)}.`);
 
     const canal = a.paso === 'linkedin' ? 'linkedin' : 'mail';

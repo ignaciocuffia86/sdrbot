@@ -265,11 +265,12 @@ const TOOLS = [
   {
     name: 'no_contactar_listar',
     description: 'La lista de no contactar del cliente: dominios, mails y empresas por nombre a los que el SDR no les escribe nunca, '
-      + 'con el motivo, quién y cuándo, y los totales.',
+      + 'con el motivo, quién y cuándo, de dónde viene cada entrada (origenes: manual, archivo, hubspot, baja) y los totales. '
+      + '«sincronizacion» dice cuándo fue la última desde el CRM, si está atrasada (más de 48 horas) y si quedó sospechosa.',
     inputSchema: obj({ cliente: CLIENTE }),
     run: async (user, a) => {
-      const { totales, no_contactar } = await S.noContactarListar(await ctxDe(user, a));
-      return { totales, ...externo({ no_contactar }) };
+      const { totales, no_contactar, sincronizacion } = await S.noContactarListar(await ctxDe(user, a));
+      return { totales, sincronizacion, ...externo({ no_contactar }) };
     },
   },
   {
@@ -294,13 +295,27 @@ const TOOLS = [
   },
   {
     name: 'no_contactar_quitar', escribe: true,
-    description: 'Saca valores de la lista de no contactar (el SDR vuelve a poder escribirles). Primero sin confirmar: dice cuáles estaban '
+    description: 'Saca valores de la lista de no contactar (el SDR vuelve a poder escribirles). Sale lo cargado a mano o por archivo; lo que '
+      + 'además viene del CRM o de una baja sigue en la lista por ese origen (siguen_por_otro_origen). Primero sin confirmar: dice cuáles estaban '
       + 'y salen y cuáles no estaban; con el OK de la persona, repetí con confirmar: true.',
     inputSchema: obj({ cliente: CLIENTE, valores: { type: 'array', minItems: 1, maxItems: MAX_FILAS_CHAT, items: texto(300) }, confirmar: CONFIRMAR }, ['valores']),
     run: async (user, a) => {
       const ctx = await ctxDe(user, a);
       const r = await S.noContactarQuitar({ ...ctx, body: { valores: a.valores ?? [] }, simular: !a.confirmar });
-      return r.vista_previa ? r : { quitados: r.quitados, totales: r.totales };
+      return r.vista_previa ? r : { quitados: r.quitados, siguen_por_otro_origen: r.siguen_por_otro_origen, totales: r.totales };
+    },
+  },
+  {
+    name: 'no_contactar_sincronizacion_aceptar', soloBigua: true, escribe: true,
+    description: 'Acepta las bajas de una sincronización de «No contactar» desde el CRM que quedó sospechosa: habría quitado de una vez más de '
+      + 'un tercio de lo que venía del CRM, así que el gateway no quitó nada (no_contactar_listar, «sincronizacion»). Primero sin confirmar: dice '
+      + 'qué entradas saldrían y cuántas siguen por otro origen, sin cambiar nada; si el cambio es real (no una lectura incompleta del CRM) y con '
+      + 'el OK de la persona, repetí con confirmar: true.',
+    inputSchema: obj({ cliente: CLIENTE, origen: { enum: ['hubspot'], default: 'hubspot' }, confirmar: CONFIRMAR }),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      const r = await S.noContactarSyncAceptar({ ...ctx, body: { origen: a.origen ?? 'hubspot' }, simular: !a.confirmar });
+      return r.vista_previa ? { ...r, ...externo({ quitaria: r.quitaria }) } : { origen: r.origen, quitadas: r.quitadas, siguen_por_otro_origen: r.siguen_por_otro_origen, totales: r.totales };
     },
   },
   {

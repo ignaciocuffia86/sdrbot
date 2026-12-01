@@ -33,6 +33,7 @@ import * as carga from '../sdr/carga.mjs';
 import { leerBuzones } from './buzones_csv.mjs';
 import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.mjs';
 import * as mensajes from '../sdr/mensajes.mjs';
+import * as ncSync from '../sdr/no_contactar_sync.mjs';
 import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena, rosterIncoherente, sinReglas } from '../sdr/bots.mjs';
 
 const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false });
@@ -1079,7 +1080,7 @@ const OPS_PANEL = {
   'admin.mailbox.check': 'prueba de buzón', 'admin.mailbox.pause': 'buzón pausado', 'admin.mailbox.activate': 'buzón reactivado',
   'admin.mailbox.delete': 'buzón eliminado', 'admin.sdr.ajustes': 'ajustes cambiados', 'admin.sdr.restaurar': 'ajustes vueltos atrás',
   'admin.sdr.config': 'configuración del SDR', 'admin.sdr.no_contactar': 'alta en no contactar',
-  'admin.sdr.no_contactar.quitar': 'baja de no contactar', 'admin.sdr.whatsapp': 'reglas de WhatsApp',
+  'admin.sdr.no_contactar.quitar': 'baja de no contactar', 'admin.sdr.no_contactar.sync': 'bajas de una sincronización aceptadas', 'admin.sdr.whatsapp': 'reglas de WhatsApp',
   'admin.sdr.whatsapp.reanudar': 'WhatsApp reanudado', 'admin.domain.check': 'dominio verificado',
   'admin.sdr.dripify': 'cuenta de Dripify', 'admin.sdr.despertador': 'despertador', 'admin.user.create': 'alta de usuario', 'admin.user.bot': 'alta del usuario bot',
   'admin.sdr.aprobacion': 'aprobación decidida en el panel',
@@ -1126,11 +1127,16 @@ async function clienteExiste(c, clientId) {
 
 async function listaNoContactar(c, clientId) {
   const { rows } = await c.query(
-    `select n.valor, n.tipo, n.nombre, n.motivo, n.por_email, n.at, n.lote_id, l.archivo as lote_archivo
+    `select n.valor, n.tipo, n.nombre, n.motivo, n.por_email, n.at, n.lote_id, l.archivo as lote_archivo, n.origenes, n.sincronizado_at
        from sdr.no_contactar n left join sdr.lote_carga l on l.id = n.lote_id and l.client_id = n.client_id
       where n.client_id = $1 order by n.at desc, n.valor limit $2`,
     [clientId, noContactar.MAX_FILAS]);
-  return { no_contactar: rows, totales: await noContactar.contar(c, clientId) };
+  // Con qué viene la sincronización desde el CRM, si el cliente la usa (docs/35 §8.1).
+  const { rows: sync } = await c.query(
+    `select origen, estado, cerrada_at as ultima_at, resultado, (cerrada_at is null or cerrada_at < now() - make_interval(hours => $2)) as atrasada
+       from sdr.no_contactar_sync where client_id = $1 order by origen`, [clientId, ncSync.HORAS_ATRASADA]);
+  return { no_contactar: rows, totales: await noContactar.contar(c, clientId),
+    sincronizacion: sync.map((s) => ({ origen: s.origen, estado: s.estado, ultima_at: s.ultima_at, atrasada: s.atrasada, ...s.resultado })) };
 }
 
 export const noContactarListar = async ({ user, params }) => scoped(user, params.client, async (c) => {
@@ -1140,15 +1146,19 @@ export const noContactarListar = async ({ user, params }) => scoped(user, params
 
 // Guarda filas en la lista (las que ya estaban no se tocan) y devuelve las nuevas. filas: { valor,
 // tipo, motivo, nombre? } con la clave ya puesta en las empresas (noContactar.conClaves).
+// Una que ya estaba sólo por otro origen (el CRM, una baja) suma el suyo, «manual» o «archivo»: así
+// no se va cuando el CRM deje de traerla (docs/35 §8.1). No cuenta como nueva: ya frenaba.
 export async function insertarNoContactar(c, clientId, filas, porEmail, loteId = null) {
   const { rows } = await c.query(
-    `insert into sdr.no_contactar (client_id, valor, tipo, motivo, nombre, por_email, lote_id)
-     select $1, f.valor, f.tipo, f.motivo, f.nombre, $6, $7
+    `insert into sdr.no_contactar (client_id, valor, tipo, motivo, nombre, por_email, lote_id, origenes)
+     select $1, f.valor, f.tipo, f.motivo, f.nombre, $6, $7, array[$8::text]
        from unnest($2::text[], $3::text[], $4::text[], $5::text[]) as f(valor, tipo, motivo, nombre)
-     on conflict (client_id, valor) do nothing returning valor, tipo`,
+     on conflict (client_id, valor) do update set origenes = sdr.no_contactar.origenes || $8::text
+       where not ($8 = any(sdr.no_contactar.origenes))
+     returning valor, tipo, (xmax = 0) as nueva`,
     [clientId, filas.map((f) => f.valor), filas.map((f) => f.tipo), filas.map((f) => f.motivo ?? null),
-      filas.map((f) => (f.tipo === 'empresa' ? f.nombre ?? null : null)), porEmail, loteId]);
-  return rows;
+      filas.map((f) => (f.tipo === 'empresa' ? f.nombre ?? null : null)), porEmail, loteId, loteId ? 'archivo' : 'manual']);
+  return rows.filter((r) => r.nueva).map(({ valor, tipo }) => ({ valor, tipo }));
 }
 
 // Lo que la lista nueva cambia en el registro (cuentas excluidas, Dripify frenado), y el aviso al
@@ -1215,18 +1225,42 @@ export const noContactarAgregar = async ({ user, params, body, simular = false }
 
 export const noContactarQuitar = async ({ user, params, body, simular = false }) => {
   const b = V.noContactarBaja(body);
-  const valores = b.valores.map((v) => noContactar.normalizar(v)?.valor ?? v.trim().toLowerCase());
+  const valores = b.valores.map((v) => (/linkedin\.com\/in\//i.test(v) ? v.trim().toLowerCase() : noContactar.normalizar(v)?.valor ?? v.trim().toLowerCase()));
   return simulable(scoped(user, params.client, async (c) => {
     await clienteExiste(c, params.client);
-    const { rowCount, rows } = await c.query(`delete from sdr.no_contactar where client_id = $1 and valor = any($2) returning valor, tipo, motivo`,
-      [params.client, valores]);
+    // Desde acá se quita lo cargado a mano o por archivo. Lo que además viene del CRM o de una baja
+    // sigue en la lista por ese origen (docs/35 §8.1): el CRM lo saca cuando deje de traerlo, y una
+    // baja no se saca.
+    const { rows: todas } = await c.query(
+      `with q as (select valor, tipo, motivo, origenes from sdr.no_contactar where client_id = $1 and valor = any($2) for update),
+            sale as (delete from sdr.no_contactar n using q where n.client_id = $1 and n.valor = q.valor and q.origenes <@ array['manual', 'archivo']::text[] returning n.valor),
+            sigue as (update sdr.no_contactar n set origenes = (select array_agg(o) from unnest(q.origenes) o where o not in ('manual', 'archivo')), lote_id = null
+                        from q where n.client_id = $1 and n.valor = q.valor and not (q.origenes <@ array['manual', 'archivo']::text[]) returning n.valor)
+       select q.valor, q.tipo, q.motivo, q.origenes, (q.valor in (select valor from sale)) as sale from q`, [params.client, valores]);
+    const rows = todas.filter((x) => x.sale).map(({ valor, tipo, motivo }) => ({ valor, tipo, motivo }));
+    const siguen = todas.filter((x) => !x.sale).map((x) => ({ valor: x.valor, tipo: x.tipo, sigue_por: x.origenes.filter((o) => !['manual', 'archivo'].includes(o)) }));
     if (simular) {
-      throw new Simulacion({ vista_previa: true, aviso: rowCount ? AVISO_CONFIRMAR : 'No quita nada: ninguno estaba en la lista.',
-        quitaria: rows, no_estaban: valores.filter((v) => !rows.some((x) => x.valor === v)) });
+      throw new Simulacion({ vista_previa: true, aviso: rows.length ? AVISO_CONFIRMAR : 'No quita nada: ninguno estaba en la lista, o siguen por otro origen.',
+        quitaria: rows, siguen_por_otro_origen: siguen, no_estaban: valores.filter((v) => !todas.some((x) => x.valor === v)) });
     }
-    await audit(c, user, params.client, 'admin.sdr.no_contactar.quitar', { quitados: rowCount });
-    return { quitados: rowCount, ...(await listaNoContactar(c, params.client)) };
+    await audit(c, user, params.client, 'admin.sdr.no_contactar.quitar', { quitados: rows.length, siguen_por_otro_origen: siguen.length });
+    return { quitados: rows.length, siguen_por_otro_origen: siguen, ...(await listaNoContactar(c, params.client)) };
   }));
+};
+
+// Una sincronización completa que habría quitado demasiado de una vez no quita nada (docs/35 §8.1):
+// un operador de Biguá mira qué saldría y lo acepta acá.
+V.noContactarSync = validator({ type: 'object', additionalProperties: false, properties: { origen: { enum: ncSync.ORIGENES_SYNC, default: 'hubspot' }, previa: { type: 'boolean' } } });
+export const noContactarSyncAceptar = async ({ user, params, body, simular = false }) => {
+  requireBigua(user);
+  const b = V.noContactarSync(body ?? {});
+  await scoped(user, params.client, (c) => clienteExiste(c, params.client));
+  // previa: la vista previa que pide el panel antes de confirmar (el MCP usa simular).
+  const sim = simular || b.previa === true;
+  const r = await ncSync.aceptarBajas(params.client, b.origen ?? 'hubspot', { simular: sim });
+  if (sim) return { ...r, aviso: AVISO_CONFIRMAR };
+  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.no_contactar.sync', r));
+  return { ...r, ...(await scoped(user, params.client, (c) => listaNoContactar(c, params.client))) };
 };
 
 // ----- carga por archivo (docs/27): la lista de no contactar o las semillas de una campaña
@@ -1577,6 +1611,9 @@ export const resumenVer = async ({ user, params }) => {
     }));
     out.whatsapp = await whatsapp.estado(params.client);
     out.crm = await crm.estado(params.client);
+    // «No contactar» desde el CRM (docs/35 §8.1): atrasada o con bajas esperando, necesita atención.
+    out.no_contactar_sync = (await ncSync.estado(params.client)).filter((s) => s.atrasada || s.estado === 'sospechosa')
+      .map((s) => ({ origen: s.origen, estado: s.estado, ultima_at: s.ultima_at, atrasada: s.atrasada }));
     if (isBigua(user)) {
       out.despertadores = await asOwner(async (c) => {
         const r = {};

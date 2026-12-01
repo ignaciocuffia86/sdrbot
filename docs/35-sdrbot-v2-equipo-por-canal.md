@@ -1,7 +1,7 @@
 # SDRBot v2: un canal activo por persona y un equipo de bots por canal
 
 Estado: **diseño del 01/12/2026, con las decisiones de §3 confirmadas por Biguá ese día. Entregas 1,
-2 y 5 construidas (§15 a §17); el resto, sin construir.** Sale de dos documentos de Biguá del mismo día,
+2, 5 y 6 construidas (§15 a §18); el resto, sin construir.** Sale de dos documentos de Biguá del mismo día,
 «Integraciones · Grok Bots, SDRBot y plataformas satélite» (a dónde hay que llegar) y «Requerimiento
 técnico para acomodar la plataforma al diseño del piloto Crombie» (el delta, cambios G1 a G10), y del
 tablero «Crombie · Equipo de Grok Bots». El requerimiento se escribió mirando la base y el playbook
@@ -269,7 +269,8 @@ Lo que el bot lee en la web de Dripify es texto de un tercero, como un mail.
   quitaría más del 30 %, no aplica las bajas y devuelve `sincronizacion_sospechosa`.
 - Una baja (evento `baja`) agrega la entrada con origen `baja`; ninguna sincronización la quita.
   `sdr.supresion` sigue igual.
-- Hoy `mailgw_app` sólo lee esa tabla: la migración le da escritura.
+- `mailgw_app` sigue sin escribir esa tabla (§18): la baja entra por una función acotada y la
+  sincronización la escribe el gateway con el rol dueño.
 - Lo que entra a la lista frena a las personas ya cargadas en Dripify, como hace hoy la carga por
   archivo (`aplicarNoContactar`).
 - Panel: el origen de cada entrada y la fecha de la última sincronización. Con más de 48 horas, el
@@ -498,3 +499,44 @@ Queda para después: que «mensaje 2» se detecte bien depende de lo que mande e
 (fase 0); y las reglas de los bots (entrega 4).
 
 Pruebas: `gateway/test/secuencia.test.mjs`.
+
+## 18. Lo construido en la entrega 6
+
+Migración `030_no_contactar_origen.sql` y `gateway/src/sdr/no_contactar_sync.mjs`.
+
+| Qué | Cómo quedó |
+|---|---|
+| Orígenes | Cada entrada de `sdr.no_contactar` tiene un conjunto: `manual`, `archivo`, `hubspot`, `baja`. Lo que ya estaba se migra como `manual`, o `archivo` si entró con un lote |
+| `no_contactar_sincronizar` (nueva, `guardian_crm`) | Ítems `dominio`, `email` o `empresa`, con `nombre`, `motivo` y `ref_externa`. Hasta 500 por llamada; más, en tandas (`ultima: false` y el `sincronizacion` que devuelve la primera). Devuelve altas, bajas, sin cambios e inválidas |
+| `completa: true` | Al cerrar, lo que venía del CRM y no vino pierde ese origen. Sale de la lista sólo si no le queda otro |
+| Protección | Si quitaría más del 30 % de lo que había (con 10 entradas o más), no quita nada, la sincronización queda `sospechosa` y la herramienta responde `sincronizacion_sospechosa`. Las altas sí entran |
+| Aceptar las bajas | Un operador de Biguá las mira y las acepta en Empresa → No contactar, o desde Claude con `no_contactar_sincronizacion_aceptar` (con vista previa) |
+| Bajas | El evento `baja` agrega la entrada con origen `baja`: por el mail o, sin mail, por la URL de LinkedIn (tipo nuevo `linkedin`). `sdr.supresion` sigue igual |
+| Lo que entra | Frena lo que ya estaba en marcha, como una carga a mano: cuentas en investigación excluidas y personas cargadas en Dripify frenadas |
+| Panel | La lista muestra el origen de cada entrada, la fecha de la última sincronización y, si quedó sospechosa, el botón para ver y aceptar las bajas. El Resumen avisa si pasaron más de 48 horas o si hay bajas esperando |
+| Para el Director | `trabajo_colas` trae `no_contactar` con el estado de la sincronización: atrasada o sospechosa, no se piden cargas nuevas |
+
+**Los bots siguen sin poder cambiar la lista por su cuenta.** El diseño decía darle escritura al
+rol de la aplicación; una prueba del repo exige lo contrario y tiene razón. Quedó así: ese rol sólo
+lee; la baja entra por `sdr.no_contactar_baja`, que sólo acepta al cliente de la sesión y toma el
+valor de la ficha de la persona; y la sincronización la escribe el gateway con el rol dueño,
+filtrando por el cliente del pedido.
+
+Lo que cambia para lo que ya estaba:
+
+- **Quitar a mano** saca lo cargado a mano o por archivo. Una entrada que además viene del CRM o de
+  una baja sigue en la lista por ese origen, y la respuesta lo dice (`siguen_por_otro_origen`).
+- **Agregar a mano** algo que sólo venía del CRM le suma el origen `manual`, para que no se vaya
+  cuando el CRM deje de traerlo. No cuenta como nueva: ya frenaba.
+- **Una baja ahora se ve en la lista.** Antes quedaba sólo en la supresión.
+- `noContactar.coincidencias` compara también el perfil de LinkedIn de la persona, en la carga a
+  Dripify, al reanudar, en `mensaje_guardar` y en WhatsApp.
+
+No se hizo: restaurar una cuenta que quedó `excluida` cuando su empresa sale de la lista. Hoy
+tampoco pasa al quitar una entrada a mano; la cuenta se vuelve a guardar si corresponde.
+
+Queda para la entrega 4: la regla del `guardian_crm` que lee HubSpot y llama a la herramienta, y
+la del Director de no pedir cargas con la lista atrasada. Qué listas o propiedades de HubSpot
+definen base instalada, pipeline abierto y «No contactar» se acuerda con Crombie.
+
+Pruebas: `gateway/test/no_contactar_sync.test.mjs`.

@@ -24,7 +24,7 @@ esté completa, el Resumen muestra «Alta: N de 14 pasos listos».
 | Cuenta | Activar el SDR | El SDR está activado | |
 | | Usuario del cliente | Tiene al menos un usuario | Sí |
 | La empresa | Quién es | Tiene nombre comercial y qué hace la empresa (y, si van, la dirección postal para EE.UU. y la firma por defecto) | |
-| | A quién no escribirle nunca | Se marca hecho: «No contactar» y si se aceptan mails deducidos | Sí |
+| | A quién no escribirle nunca | Se marca hecho: «No contactar» y si se aceptan mails deducidos. La lista dice de dónde viene cada entrada (a mano, archivo, HubSpot, una baja) y cuándo fue la última sincronización desde el CRM (`35` §18) | Sí |
 | Correo | Buzones | Hay un buzón activo que pasó la prueba | |
 | | Dominios | Los dominios de los buzones están verificados y sin errores | |
 | Canales | LinkedIn · Dripify | La API key está cargada y probada, sin error | Sí |
