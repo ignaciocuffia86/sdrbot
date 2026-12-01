@@ -394,7 +394,7 @@ test('SDR: Biguá lo activa; el cliente edita lo de su empresa y su firma, no lo
   assert.equal(act.status, 200, JSON.stringify(act.body));
   assert.equal(act.body.data.sdr.tecnico.calibracion_mails, 20);
   // El equipo sale del catálogo: un bot que no existe (los del equipo por etapa) o sin reglas publicadas no se activa.
-  for (const bots of [['orquestador', 'prospector', 'seguimiento'], [...['orquestador', 'senales', 'redactor', 'linkedin', 'correo'], 'vocero']]) {
+  for (const bots of [['orquestador', 'prospector', 'seguimiento'], ['orquestador', 'senales', 'redactor', 'linkedin', 'correo', 'vocero']]) {
     assert.equal((await ctx.bigua.call('PUT', '/clients/adm-b/sdr/config', { bots_activos: bots })).status, 400, bots.join(','));
   }
   assert.deepEqual((await ctx.bigua.call('GET', '/clients/adm-b/sdr')).body.data.tecnico.bots_activos, ['orquestador', 'senales', 'redactor', 'linkedin', 'correo']);
