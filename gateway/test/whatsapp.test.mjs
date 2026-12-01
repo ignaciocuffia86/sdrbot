@@ -224,7 +224,7 @@ test('monitor: los textos de cada línea y el modo de cada canal', () => {
   assert.equal(monitor.linea(fila('respuesta', {}, { canal: 'whatsapp' })).canal, 'whatsapp');
   assert.equal(monitor.linea(fila('pedido')), null);
   const c = monitor.canales({
-    cfg: { bots_activos: ['prospector', 'seguimiento', 'whatsapp'], ajustes: { cuentas_por_dia: 8 } },
+    cfg: { bots_activos: ['contactos_asci', 'redactor', 'seguimiento', 'whatsapp'], ajustes: { cuentas_por_dia: 8 } },
     calibracion: { usados: 14, total: 20 }, buzones: [{ status: 'active' }, { status: 'paused' }],
     dripify: null, wa: { activo: true, aprobar_primero: true, pausado: false, hoy: { enviados: 3, tope_dia: 60 } },
   });

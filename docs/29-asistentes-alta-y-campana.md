@@ -30,9 +30,12 @@ esté completa, el Resumen muestra «Alta: N de 14 pasos listos».
 | Canales | LinkedIn · Dripify | La API key está cargada y probada, sin error | Sí |
 | | WhatsApp | Está activado | Sí |
 | | CRM · HubSpot o planilla | La conexión está activa: HubSpot con token o una planilla de Google Sheets verificada (`23` §14) | Sí |
-| Bots | Usuario de ASCI | Se marca hecho (se hace fuera del panel) | |
+| Bots | Usuario de ASCI | Se marca hecho (se hace fuera del panel). Sólo si el combo usa ASCI (`buscador_avisos` o `contactos_asci`); si no, «no aplica» solo | |
+| | Conector de HubSpot en Grok | Se marca hecho al guardar «Cómo se documenta en el CRM» (Empresa), que dice propietario, propiedad de origen, ciclo de vida y negocios para el `documentador_crm`. Sólo si el combo tiene `segmentador_hubspot` o `documentador_crm` | |
+| | Conector de Apify en Grok | Se marca hecho. Sólo si el combo tiene `scraper_apify` | |
 | | Acceso de los bots al gateway | Los bots están conectados por OAuth con el usuario bot del cliente (`31` §3.1), o hay un token vigente con el permiso `sdr` | |
 | | Cuenta de Grok Bot | Se comprueba solo: cada bot activo leyó sus reglas en el gateway (`reglas_manual` o una corrida) | |
+| | Grupo «SDR · bots» en Grok | Se marca hecho: un grupo con todos los bots, por donde se despiertan (`34` §3) | |
 | | Routines | Se comprueba solo: cada routine de las reglas publicadas corrió una vez (su corrida con su bot y su tarea) | |
 | | Despertadores | Están los de los bots activos que los usan | |
 
@@ -57,7 +60,7 @@ campaña.
 |---|---|
 | Objetivo | Tipo, nombre y fechas |
 | Para quién | A quién se le escribe, cargos, tipos de empresa y cargos a evitar, y señal |
-| Fuentes | De dónde salen las cuentas («Origen de las cuentas»: los avisos de ASCI, el HubSpot del cliente o un actor de Apify), cómo se arman en esa fuente con los nombres del cliente (obligatorio si no es ASCI), las corridas de Apify por día y de dónde salen los contactos. Lo carga Biguá; el `prospector` lo sigue con sus secciones «Cuentas desde HubSpot» y «Cuentas desde Apify». Con bots modulares (`34`), el origen dice qué productor la alimenta: para activarla tienen que estar activos su productor, `contactos_asci` y el `redactor` (o el `prospector` de antes); si falta uno, «Revisar y activar» lo dice y se suma en Administración → Operación |
+| Fuentes | De dónde salen las cuentas («Origen de las cuentas»: los avisos de ASCI, el HubSpot del cliente o un actor de Apify), cómo se arman en esa fuente con los nombres del cliente (obligatorio si no es ASCI), las corridas de Apify por día y de dónde salen los contactos. Lo carga Biguá. El origen dice qué productor la alimenta (`34`): para activarla tienen que estar en el combo su productor, `contactos_asci` y el `redactor`; si falta uno, «Revisar y activar» lo dice y se suma en Administración → Operación |
 | Cuentas | En una «Lista del cliente», la lista de cuentas a prospectar (obligatoria); en las demás, las cuentas modelo del ICP (opcional). Se cargan por Excel o CSV (`27`) |
 | Qué ofrecemos | Propuesta y los casos y datos que se pueden citar, con su fuente |
 | Mensaje y llamado a la acción | Idioma (obligatorio para activarla) y tono, qué se le pide al prospecto, links y, si va a EE.UU., «Envíos a EE.UU. (CAN-SPAM)» (lo marca Biguá; pide la dirección postal de Empresa) |
@@ -101,18 +104,18 @@ Cada dato vive en un solo lugar, según quién lo carga y para qué:
 | Canales | Lo que el cliente conecta y ve: buzones con su firma, dominios, CRM y el estado de LinkedIn y WhatsApp | Los dos |
 | Actividad | El monitor y la auditoría | Los dos |
 | Alta | El asistente de alta | Biguá |
-| ⚙ Administración | Operación (los bots activos del catálogo de `34`, cada uno con qué hace; no se puede sacar uno que una campaña activa necesita), bots y despertadores, **LinkedIn y WhatsApp** (por cada perfil de LinkedIn: la API key, la campaña, si invita sin nota y el webhook de Dripify; las reglas del turno de WhatsApp), usuarios y tokens | Biguá |
+| ⚙ Administración | Operación (el combo de bots de `34`: «Señal en avisos de ASCI», «HubSpot y Apify, con CRM» o «Lista del cliente», más o menos bots sueltos; el panel avisa qué bots piden las campañas y no deja sacar uno que una campaña activa necesita), bots y despertadores, **LinkedIn y WhatsApp** (por cada perfil de LinkedIn: la API key, la campaña, si invita sin nota y el webhook de Dripify; las reglas del turno de WhatsApp), usuarios y tokens | Biguá |
 
 ## Desde Claude
 
 El alta también se carga desde Claude, con el MCP del panel (`docs/24` §4.4): `alta_cargar` recibe
 las respuestas de la llamada de inicio en una sola ficha y hace lo mismo que este asistente, con las
-mismas operaciones; `alta_ver` muestra los 14 pasos como acá. Sólo para Biguá.
+mismas operaciones; `alta_ver` muestra los 17 pasos como acá (los de conectores que el combo no usa, «no aplica»). Sólo para Biguá.
 
 | Cómo llega cada paso desde Claude | Pasos |
 |---|---|
-| Con la ficha | Activar el SDR, Usuario del cliente, Quién es, A quién no escribirle nunca (con No contactar), WhatsApp (las reglas del turno). El tono, el idioma, los casos, las objeciones, las exclusiones y quién toma a los interesados van en la `campana` de la ficha |
-| Se marca listo a mano | Usuario de ASCI, Cuenta de Grok Bot, Routines |
+| Con la ficha | Activar el SDR (con `combo` o `bots_activos`), Usuario del cliente, Quién es, A quién no escribirle nunca (con No contactar), WhatsApp (las reglas del turno). El tono, el idioma, los casos, las objeciones, las exclusiones y quién toma a los interesados van en la `campana` de la ficha |
+| Se marca listo a mano | Usuario de ASCI, Conector de HubSpot en Grok («Cómo se documenta en el CRM» llega con la ficha, en `empresa`), Conector de Apify en Grok, Grupo «SDR · bots» en Grok |
 | No pasa por el chat | Buzones (contraseña; de a uno o con «Importar archivo», la exportación del proveedor en CSV o Excel), Dominios (después de los buzones; después se verifican con `dominio_verificar`), LinkedIn (API key), CRM (token o planilla), Acceso de los bots (el enlace de activación del usuario bot, o el token), Despertadores (clave del webhook) |
 
 Cualquier paso se puede dejar «esperando una definición» o «no aplica», y cualquier campo de Empresa

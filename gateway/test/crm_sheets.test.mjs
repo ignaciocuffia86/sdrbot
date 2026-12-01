@@ -184,7 +184,7 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
   api = gw(base);
   await store.upsertClient(C, 'Cliente Planilla');
-  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'seguimiento'] });
+  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'seguimiento'] });
   const { token: t, hash } = newToken();
   await store.createToken(C, 'sheets sdr', hash, ['sdr'], null);
   tok = t;

@@ -184,7 +184,7 @@ before(async () => {
   api = gw(base);
   await store.upsertClient(C, 'Cliente CRM C');
   await store.upsertClient(D, 'Cliente CRM D');
-  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'seguimiento'] });
+  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'seguimiento'] });
   await sdr.setConfig(D, { calibracion_mails: 0, bots_activos: ['orquestador'] });
   tok.c = await token(C);
   tok.d = await token(D);

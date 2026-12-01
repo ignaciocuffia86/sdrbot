@@ -11,7 +11,7 @@ import { startServer } from '../src/server.mjs';
 import { gw } from './helpers.mjs';
 import { cargarPlaybooks } from '../src/sdr/playbooks.mjs';
 import path from 'node:path';
-import { faltanEnLaCadena, BOTS } from '../src/sdr/bots.mjs';
+import { faltanEnLaCadena, BOTS, COMBOS, comboDe, botsDelCombo, conectoresDe, botsSugeridos } from '../src/sdr/bots.mjs';
 import { faltantesParaActivar, TIPOS } from '../src/sdr/ajustes.mjs';
 import { sdrConfig } from '../src/admin/servicio.mjs';
 
@@ -93,7 +93,7 @@ test('candidata: lleva tesis, va a una campaña de su origen y anota de dónde s
   assert.equal(otraVez.creada, false);
   assert.match(otraVez.aviso, /ya está en curso/);
   // Sin etapa, como siempre: la cuenta no entra en la cola.
-  const comun = await ok(tok.a, 'registro_guardar_cuenta', { nombre: 'Suelta', dominio: 'suelta.test', campana: 'avisos', bot: 'prospector', tarea: 'diaria' });
+  const comun = await ok(tok.a, 'registro_guardar_cuenta', { nombre: 'Suelta', dominio: 'suelta.test', campana: 'avisos', bot: 'seguimiento', tarea: 'respuestas' });
   assert.equal(comun.cuenta.etapa, null);
 });
 
@@ -215,9 +215,15 @@ test('fuente_corrida: el tope de Apify por día de la campaña', async () => {
 });
 
 test('catálogo: la cadena de cada campaña y lo que falta para activarla', async () => {
-  assert.ok(BOTS.includes('redactor') && BOTS.includes('prospector'));
+  assert.ok(BOTS.includes('redactor') && !BOTS.includes('prospector'), 'el prospector ya no existe');
   const apify = { tipo: 'prospeccion', ajustes: { origen_cuentas: 'apify' } };
-  assert.deepEqual(faltanEnLaCadena(['orquestador', 'prospector'], apify, TIPOS.prospeccion), [], 'el prospector de antes hace todo');
+  assert.deepEqual(faltanEnLaCadena(COMBOS.hubspot_apify.bots, apify, TIPOS.prospeccion), []);
+  assert.equal(comboDe(COMBOS.senal_asci.bots), 'senal_asci');
+  assert.equal(comboDe(['orquestador', 'redactor']), null);
+  assert.deepEqual(botsDelCombo('lista_cliente', ['whatsapp']), ['orquestador', 'contactos_asci', 'redactor', 'seguimiento', 'whatsapp']);
+  assert.deepEqual(conectoresDe(COMBOS.hubspot_apify.bots).sort(), ['apify', 'asci', 'hubspot']);
+  assert.deepEqual(botsSugeridos([{ tipo: 'prospeccion', ajustes: { origen_cuentas: 'apify' } }, { tipo: 'lista', ajustes: {} }], TIPOS),
+    ['orquestador', 'scraper_apify', 'contactos_asci', 'redactor', 'seguimiento']);
   assert.deepEqual(faltanEnLaCadena(['orquestador'], apify, TIPOS.prospeccion).map((f) => f.bot), ['scraper_apify', 'contactos_asci', 'redactor']);
   assert.deepEqual(faltanEnLaCadena(['contactos_asci', 'redactor'], { tipo: 'lista' }, TIPOS.lista), [], 'una lista no tiene productor');
   assert.deepEqual(faltanEnLaCadena(['contactos_asci', 'redactor'], { tipo: 'prospeccion', ajustes: {} }, TIPOS.prospeccion).map((f) => f.bot), ['buscador_avisos']);

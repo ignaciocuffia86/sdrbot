@@ -10,6 +10,15 @@
 3. Tope de créditos de la corrida: **3 publicantes revelados** sin mail en caché (cada uno cuesta un
    crédito) y una persona revelada por cuenta para quien decide.
 
+## Lo que te pidieron
+
+> Pedidos de `seguimiento`: el reemplazo de quien se fue, otro mail para un rebote.
+
+`registro_pendientes(contactos_asci)`, antes que las candidatas. Para un reemplazo, buscá a quien
+decide en esa cuenta como en «Buscar y revelar» y pedile al `redactor` que le escriba
+(`registro_pedir`, con el `prospecto_id`). Para otro mail de la misma persona, `revelar_contacto`;
+si no hay otro, dejala sólo con LinkedIn. Cerralos con `registro_resolver_pedido`.
+
 ## Buscar y revelar
 
 > Quien publicó y quien decide, con mail o LinkedIn.

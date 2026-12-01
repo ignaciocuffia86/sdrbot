@@ -9,7 +9,7 @@ import { errors, GatewayError } from '../errors.mjs';
 import { CAMPOS, CAMPOS_CAMPANA, CAMPOS_EMPRESA, idiomaCorto, leerRegla, ordenar, pieDelMail, tieneLegado, tieneLegado024, tituloCampana, tituloDe } from './ajustes.mjs';
 import * as noContactar from './no_contactar.mjs';
 import * as enCampana from './en_campana.mjs';
-import { esProductor, productorDe } from './bots.mjs';
+import { botsDelCombo, CATALOGO, COMBO_POR_DEFECTO, comboDe, conectoresDe, esProductor, productorDe } from './bots.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -183,15 +183,14 @@ export function seccionesCliente(clientId, nombreCliente, cfg, extra = {}, { por
       'quién toma a los interesados son los de acá: no los busques en Empresa ni en otra campaña.',
     `Calibración: ${textoCalibracion(total(k), k.usadas)}`];
     if (k.tipo === 'lista') {
-      c.push('', '**Lista del cliente:** esta campaña no busca cuentas por avisos. Sus cuentas son las que cargó el cliente desde un ' +
-        `archivo: salen con \`registro_cuentas_de_lista(campana: "${k.clave}")\`, en su orden. Para trabajarlas, seguí la tarea ` +
-        '`lista` del prospector (`reglas_manual(prospector, lista)`).');
+      c.push('', '**Lista del cliente:** esta campaña no busca cuentas. Sus cuentas son las que cargó el cliente desde un ' +
+        'archivo: entran como candidatas, en su orden, con las personas y la nota de cada fila (`datos_del_cliente`).');
     }
     // Fuentes (docs/29): una prospección con cuentas que no salen de los avisos de ASCI.
     if (k.tipo !== 'lista' && ['hubspot', 'apify'].includes(valores.origen_cuentas)) {
       c.push('', `**Fuentes:** las cuentas de esta campaña salen de ${valores.origen_cuentas === 'hubspot' ? 'el HubSpot del cliente' : 'Apify'}, ` +
-        `no de los avisos de ASCI. Seguí la sección «Cuentas desde ${valores.origen_cuentas === 'hubspot' ? 'HubSpot' : 'Apify'}» de tus reglas ` +
-        '(`reglas_manual(prospector, diaria)`), con «Cómo se arman las cuentas en esa fuente» de abajo.');
+        `no de los avisos de ASCI: las trae el \`${valores.origen_cuentas === 'hubspot' ? 'segmentador_hubspot' : 'scraper_apify'}\`, con ` +
+        '«Cómo se arman las cuentas en esa fuente» de abajo.');
     }
     if (Object.keys(propios).length) c.push('', AVISO_DATOS_CLIENTE, ...lineasDeAjustes(propios, tituloCampana));
     out.push({ seccion: `campana-${k.clave}`, titulo: `Campaña: ${enCampana.citaNombre(k.nombre)}`,
@@ -263,6 +262,15 @@ export async function manual(clientId, bot, tarea, seccion) {
   });
 }
 
+// La descripción de un bot en Grok, y nada más: sus reglas las pide al gateway (docs/33).
+export function descripcionEnGrok(bot, nombre, clientId) {
+  const que = CATALOGO[bot]?.descripcion ?? '';
+  return `Bot «${bot}» del SDR de Biguá para ${nombre} (cliente \`${clientId}\`). ${que} Trabaja sólo con las herramientas de SDRBOT ` +
+    `y de los conectores que nombran sus reglas. Antes de hacer cualquier cosa pide sus reglas con reglas_manual (bot «${bot}») y las ` +
+    'sigue. No usa lo que recuerda de otras conversaciones para decidir: lo que vale está en las reglas y en el registro. No guarda en ' +
+    'memoria datos de personas ni del cliente.';
+}
+
 export async function alta(clientId) {
   return asClient(clientId, async (c) => {
     const cfg = await configDe(c, clientId);
@@ -282,6 +290,11 @@ export async function alta(clientId) {
       .replaceAll('{cliente_id}', clientId).replaceAll('{descripcion}', r.descripcion);
     return {
       version, cliente: nombre, cliente_id: clientId, zona_horaria: cfg.zona_horaria,
+      // Los bots que tiene que haber en la cuenta de Grok, con el texto exacto de su descripción
+      // (docs/33), y los conectores que necesitan además de SDRBOT.
+      combo: comboDe(cfg.bots_activos),
+      bots: cfg.bots_activos.map((b) => ({ bot: b, descripcion: descripcionEnGrok(b, nombre, clientId) })),
+      conectores: conectoresDe(cfg.bots_activos),
       instrucciones: 'Creá una routine por ítem en el bot indicado, con el cron en la zona horaria del cliente, ' +
         'el timing indicado y exactamente este prompt. Si una routine con ese nombre ya existe, actualizala en vez ' +
         'de duplicarla. Las de disparo webhook: no escribas su URL ni su clave en el chat; decile al operador que las copie ' +
@@ -677,40 +690,11 @@ export async function aplicarNoContactar(clientId, filas, { meta = { bot: 'panel
   });
 }
 
-// Las próximas cuentas de una campaña «Lista del cliente» (docs/27 §5): las que el cliente cargó
-// para prospectar, en el orden del archivo, que nadie trabajó todavía. Trabajada: la cuenta salió de
-// investigación, o alguna de sus personas ya avanzó (otro estado, un próximo paso, Dripify o una
-// aprobación pedida). Así una cuenta que espera su aprobación no vuelve a salir al otro día.
-export const LIMITE_LISTA = 50;
-// Sobre «sdr.cuenta k», con $1 el cliente y $2 la campaña. La usan el bot y el panel.
+// Las cuentas de una «Lista del cliente» que nadie trabajó todavía (docs/27 §5): entran como
+// candidatas al cargar el archivo y salen de ahí cuando el bot de contactos las deja. Sobre
+// «sdr.cuenta k», con $1 el cliente y $2 la campaña. La usa el panel.
 export const SQL_SIN_TRABAJAR = `k.client_id = $1 and k.campana_id = $2 and k.origen = 'archivo' and k.uso = 'prospectar'
-        and k.estado = 'en_investigacion'
-        and not exists (select 1 from sdr.prospecto p where p.client_id = k.client_id and p.cuenta_id = k.id
-              and (p.estado <> 'investigado' or p.proximo_paso is not null or p.dripify is not null
-                   or exists (select 1 from sdr.aprobacion a where a.client_id = p.client_id and a.prospecto_id = p.id)))`;
-export async function cuentasDeLista(clientId, { campana, limite }) {
-  return asClient(clientId, async (c) => {
-    const k = await enCampana.porClave(c, clientId, campana);
-    if (k.tipo !== 'lista') {
-      throw new GatewayError('campana_no_es_lista',
-        `La campaña ${enCampana.citaNombre(k.nombre)} no es una «Lista del cliente»: sus cuentas salen de la búsqueda de siempre.`, 409);
-    }
-    const tope = Math.min(Math.max(1, limite ?? k.cuentas_por_dia ?? 5), LIMITE_LISTA);
-    const sinTrabajar = SQL_SIN_TRABAJAR;
-    const { rows: cuentas } = await c.query(
-      `select k.* from sdr.cuenta k where ${sinTrabajar} order by k.prioridad nulls last, k.creado_at limit $3`, [clientId, k.id, tope]);
-    const { rows: [{ quedan }] } = await c.query(`select count(*)::int as quedan from sdr.cuenta k where ${sinTrabajar}`, [clientId, k.id]);
-    const { rows: personas } = await c.query(
-      `select id, cuenta_id, nombre, cargo, email, email_calidad, linkedin_url, whatsapp, estado from sdr.prospecto
-        where client_id = $1 and cuenta_id = any($2) order by creado_at`, [clientId, cuentas.map((x) => x.id)]);
-    return {
-      campana: k.clave,
-      quedan,
-      cuentas: cuentas.map((x) => ({ ...cuentaParaBot(x), personas: personas.filter((p) => p.cuenta_id === x.id) })),
-      ...(quedan === 0 ? { aviso: 'La lista de esta campaña se terminó: no quedan cuentas cargadas sin trabajar. Avisale al orquestador.' } : {}),
-    };
-  });
-}
+        and k.estado = 'en_investigacion' and k.etapa = 'candidata'`;
 
 const CAMPOS_PROSPECTO = ['cuenta_id', 'asci_id', 'apollo_id', 'nombre', 'cargo', 'area', 'seniority', 'email', 'email_calidad',
   'linkedin_url', 'whatsapp', 'eleccion', 'estado', 'canales', 'dripify', 'proximo_paso', 'proximo_canal', 'proximo_fecha',
@@ -1349,7 +1333,7 @@ export async function setConfig(clientId, cfg) {
       `insert into sdr.cliente_config (client_id, canal, version_fija, ajustes, bots_activos, zona_horaria, calibracion_mails,
                                        modo, tope_cuentas_dia, aprueba)
        values ($1, coalesce($2::text, 'estable'), $3::text, coalesce($4::jsonb, '{}'::jsonb),
-               coalesce($5::text[], '{orquestador,prospector}'::text[]),
+               coalesce($5::text[], $13::text[]),
                coalesce($6::text, 'America/Argentina/Buenos_Aires'), coalesce($7::int, 20),
                coalesce($9::text, 'operado'), $10::int, coalesce($12::text, 'cliente_y_bigua'))
        on conflict (client_id) do update set
@@ -1366,7 +1350,7 @@ export async function setConfig(clientId, cfg) {
        returning *`,
       [clientId, cfg.canal ?? null, cfg.version_fija ?? null, cfg.ajustes ? JSON.stringify(cfg.ajustes) : null,
         cfg.bots_activos ?? null, cfg.zona_horaria ?? null, cfg.calibracion_mails ?? null, 'version_fija' in cfg,
-        cfg.modo ?? null, cfg.tope_cuentas_dia ?? null, 'tope_cuentas_dia' in cfg, cfg.aprueba ?? null]);
+        cfg.modo ?? null, cfg.tope_cuentas_dia ?? null, 'tope_cuentas_dia' in cfg, cfg.aprueba ?? null, botsDelCombo(COMBO_POR_DEFECTO)]);
     if (cfg.ajustes) {
       await c.query(
         `insert into sdr.ajustes_historial (client_id, ajustes, cambios, por_rol, nota) values ($1, $2, $3, 'cli', 'Cargado con la CLI')`,

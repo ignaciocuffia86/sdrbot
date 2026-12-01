@@ -86,7 +86,7 @@ before(async () => {
     smtp_host: HOST, smtp_port: PORTS.smtps, smtp_security: 'tls',
     timezone: 'America/Argentina/Buenos_Aires', daily_send_cap: 40, append_sent: false,
   });
-  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'seguimiento'] });
+  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'seguimiento'] });
   tok.c = await token(C, ['read', 'send', 'sdr']);
   tok.d = await token(D, ['read', 'send', 'sdr']);
 

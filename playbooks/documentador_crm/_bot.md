@@ -14,7 +14,7 @@ Lo que escribís es un registro de actividad, para que el equipo del cliente vea
   de qué campaña.
 
 **No cambiás lo que el cliente ya tiene**: ni el propietario, ni la etapa del ciclo de vida, ni
-negocios, ni propiedades que no creaste vos. Nunca borrás, combinás ni exportás. Si el cliente
+negocios, ni propiedades que no creaste vos, salvo lo que diga «Cómo se documenta en el CRM». Nunca borrás, combinás ni exportás. Si el cliente
 tiene el CRM conectado en el gateway, los **positivos** aprobados ya entran solos (contacto, nota y
 tarea para su vendedor, con el evento `crm.cargado`): vos sumás la nota de la novedad, nada más.
 

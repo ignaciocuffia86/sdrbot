@@ -30,13 +30,10 @@ const err = (code, msg, status = 409) => new GatewayError(code, msg, status);
 const SQL_HOY = `(date_trunc('day', now() at time zone coalesce((select zona_horaria from sdr.cliente_config where client_id = $1), 'UTC'))
                   at time zone coalesce((select zona_horaria from sdr.cliente_config where client_id = $1), 'UTC'))`;
 
-// Una cuenta lista para una etapa. Las de una «Lista del cliente» que nadie trabajó son candidatas
-// aunque no tengan etapa: las cargó el gateway desde el archivo (docs/27).
+// Una cuenta lista para una etapa. Las de una «Lista del cliente» entran como candidatas al cargar
+// el archivo (docs/27).
 const SQL_EN_ETAPA = {
-  candidata: `k.estado = 'en_investigacion' and (k.etapa = 'candidata' or (k.etapa is null and k.origen = 'archivo' and k.uso = 'prospectar'
-      and not exists (select 1 from sdr.prospecto p where p.client_id = k.client_id and p.cuenta_id = k.id
-            and (p.estado <> 'investigado' or p.proximo_paso is not null or p.dripify is not null
-                 or exists (select 1 from sdr.aprobacion a where a.client_id = p.client_id and a.prospecto_id = p.id)))))`,
+  candidata: `k.estado = 'en_investigacion' and k.etapa = 'candidata'`,
   con_contactos: `k.etapa = 'con_contactos' and k.estado in ('en_investigacion', 'en_contacto')`,
 };
 

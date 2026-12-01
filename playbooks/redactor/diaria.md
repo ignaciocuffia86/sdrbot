@@ -5,6 +5,20 @@
 Si `registro_pendientes(redactor)` trae aprobaciones decididas, seguí primero la tarea
 `ejecutar_aprobados` (pedí `reglas_manual(redactor, ejecutar_aprobados)`).
 
+## Lo que te pidieron
+
+> Pedidos de otros bots: una persona derivada, alguien para cargar en LinkedIn, un día sin LinkedIn.
+
+`registro_pendientes(redactor)`: los pedidos van antes que las cuentas nuevas.
+
+- **Le escribís a una persona derivada** (lo pide `seguimiento`): el primer mail cita a quien la
+  derivó y lo que dijo; con calibración, igual que cualquier primer mail.
+- **La cargás en LinkedIn:** en la carga de esta corrida, con sus tres textos.
+- **Hoy no se carga a LinkedIn** (lo pide el `orquestador`): los mails salen igual; las cargas
+  quedan para mañana.
+
+Cerralos con `registro_resolver_pedido`.
+
 ## Tomar las cuentas
 
 > Las cuentas con contactos, reservadas para esta corrida.

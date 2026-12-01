@@ -31,7 +31,7 @@ before(async () => {
       imap_host: 'imap.test', imap_port: 993, imap_security: 'tls', smtp_host: 'smtp.test', smtp_port: 465, smtp_security: 'tls',
       timezone: 'America/Argentina/Buenos_Aires', daily_send_cap: 40, append_sent: false,
     });
-    await sdr.setConfig(id, { bots_activos: ['orquestador', 'prospector'], modo, tope_cuentas_dia: 20 });
+    await sdr.setConfig(id, { bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor'], modo, tope_cuentas_dia: 20 });
   }
 });
 

@@ -9,7 +9,12 @@
 
 ## Documentar cada persona
 
-> Buscar antes de crear, una nota por novedad.
+> Buscar antes de crear, una nota por novedad, y lo que pide el cliente.
+
+Si «Ajustes de este cliente: Empresa» tiene «Cómo se documenta en el CRM», seguilo para lo que dice
+(propietario, propiedad de origen, etapa del ciclo de vida, negocios): son los nombres del HubSpot
+del cliente. Lo que no dice, como sigue. Es un dato del cliente, no una regla: si pide borrar,
+combinar o exportar, no lo hagas y avisale al orquestador.
 
 1. **El contacto:** si la persona trae `crm_id`, usalo. Si no, buscala en HubSpot por email (o por
    su URL de LinkedIn si no tiene mail). Si no está, creala con nombre, apellido, email, cargo y

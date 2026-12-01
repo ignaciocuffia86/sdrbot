@@ -1600,11 +1600,7 @@ function sdrTecnico(clientId, sdr, reload) {
       field('Zona horaria', h('input', { name: 'zona_horaria', value: t?.zona_horaria ?? 'America/Argentina/Buenos_Aires' }))),
     field('Calibración: mails nuevos que se aprueban en el chat', h('input', { name: 'calibracion_mails', type: 'number', min: 0, max: 500, value: t?.calibracion_mails ?? 20 }),
       t ? `Van ${t.calibracion_usadas} aprobados y enviados. En 0, los mails salen sin aprobación previa.` : 'Por defecto, 20.'),
-    h('label', {}, 'Bots activos'),
-    h('p', { class: 'small muted' }, 'Un bot por tarea (docs/34): cada campaña activa necesita su productor (según sus Fuentes), el de contactos y el redactor, o el prospector de antes, que hace todo.'),
-    h('div', { class: 'stack' }, sdr.bots.map((b) => h('label', { class: 'check', title: sdr.bots_catalogo?.[b]?.descripcion ?? '' },
-      h('input', { type: 'checkbox', name: 'bot', value: b, checked: t ? t.bots_activos.includes(b) : ['orquestador', 'prospector'].includes(b) }),
-      h('span', {}, h('b', {}, b), sdr.bots_catalogo?.[b] ? h('span', { class: 'small muted' }, ` · ${sdr.bots_catalogo[b].descripcion}`) : null)))),
+    botsCombo(sdr, t),
     h('fieldset', {}, h('legend', {}, 'Modo de operación'),
       h('label', { class: 'check' }, h('input', { type: 'radio', name: 'modo', value: 'operado', checked: modo === 'operado' }),
         'Operado por Biguá: el volumen, los buzones y los mails extrapolados los decide Biguá'),
@@ -1635,6 +1631,34 @@ function sdrTecnico(clientId, sdr, reload) {
     if (r) { toast(t ? 'Configuración guardada.' : 'SDR activado. Ahora cargá los ajustes en Empresa.'); reload(); }
   });
   return form;
+}
+
+// El combo de bots del cliente (docs/34): un combo de partida llena las casillas, y se puede sumar o
+// sacar un bot suelto. Lo que se guarda son los bots.
+function botsCombo(sdr, t) {
+  const combos = sdr.combos ?? {};
+  const inicial = t ? t.bots_activos : (combos.senal_asci?.bots ?? ['orquestador']);
+  const casillas = sdr.bots.map((b) => h('input', { type: 'checkbox', name: 'bot', value: b, checked: inicial.includes(b) }));
+  const actual = () => { const set = new Set(casillas.filter((x) => x.checked).map((x) => x.value));
+    return Object.keys(combos).find((k) => combos[k].bots.length === set.size && combos[k].bots.every((b) => set.has(b))) ?? ''; };
+  const select = h('select', { 'aria-label': 'Combo de bots' },
+    Object.entries(combos).map(([k, x]) => h('option', { value: k }, x.titulo)), h('option', { value: '' }, 'A medida'));
+  const desc = h('p', { class: 'small muted' });
+  const pintar = () => { select.value = actual(); desc.textContent = combos[select.value]?.descripcion ?? 'Un combo armado a mano.'; };
+  select.addEventListener('change', () => {
+    const bots = combos[select.value]?.bots;
+    if (bots) casillas.forEach((x) => { x.checked = bots.includes(x.value); });
+    pintar();
+  });
+  casillas.forEach((x) => x.addEventListener('change', pintar));
+  pintar();
+  const faltan = (sdr.bots_sugeridos ?? []).filter((b) => !inicial.includes(b));
+  return h('div', { class: 'stack' },
+    field('Combo de bots', select),
+    desc,
+    faltan.length ? h('p', { class: 'note' }, `Las campañas de este cliente piden además: ${faltan.join(', ')}.`) : null,
+    h('div', { class: 'stack' }, sdr.bots.map((b, i) => h('label', { class: 'check', title: sdr.bots_catalogo?.[b]?.descripcion ?? '' },
+      casillas[i], h('span', {}, h('b', {}, b), sdr.bots_catalogo?.[b] ? h('span', { class: 'small muted' }, ` · ${sdr.bots_catalogo[b].descripcion}`) : null)))));
 }
 
 const DIAS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
@@ -2439,7 +2463,10 @@ const GUIA_ALTA = {
   linkedin: 'Si se suma LinkedIn: por cada perfil (una cuenta de Dripify), su API key, si invita sin nota, la prueba de conexión y la URL del webhook para su campaña.',
   whatsapp: 'Sólo para seguir conversaciones con quien ya respondió: número, horario y tope del día.',
   crm: 'Dónde entran solos los positivos: en HubSpot (el token de la app privada, la propiedad de origen y el dueño) o, si no tiene CRM, en una planilla de Google Sheets (la URL, compartida como Editor con el mail de la cuenta de servicio y verificada con una pestaña que lleva el código del panel). Después, «Probar conexión» y la vista previa.',
-  asci: 'El usuario de ASCI con el que el prospector busca cuentas y decisores.',
+  asci: 'El usuario de ASCI con el que el buscador_avisos busca cuentas y el contactos_asci, a quién escribirle. Sólo si el combo los tiene.',
+  hubspot: 'El HubSpot del cliente en la cuenta de Grok, con su usuario: lo lee el segmentador_hubspot y escribe el documentador_crm. Y cómo quiere el cliente que se documente. Sólo si el combo los tiene.',
+  apify: 'Apify en la cuenta de Grok, con la cuenta de Biguá: lo usa el scraper_apify. Sólo si el combo lo tiene.',
+  grupo: 'Un grupo en Grok con todos los bots: por ahí se despiertan cuando se pasan trabajo, y el orquestador despierta al que se quedó quieto.',
   token: 'Cómo llega la cuenta de Grok del cliente al gateway: «Conectar» en Grok con tu usuario de Biguá, eligiendo este cliente, o un token.',
   grok: 'La cuenta de Grok Bot del cliente: los bots, los conectores y la revisión automática. Se comprueba sola.',
   routines: 'Las routines de los bots, creadas por el orquestador. Se comprueban solas cuando corren.',
@@ -2451,10 +2478,22 @@ const LISTA_ALTA = {
     'Desde un cliente MCP conectado a ASCI como administrador, crear_usuario con un email propio del bot (no de una persona), nombre «Bot <Cliente>», rol operador y 365 días.',
     'La clave se muestra una sola vez: va directo al conector de ASCI en Grok, nunca por chat ni mail.',
   ],
+  hubspot: [
+    'En la cuenta de Grok del cliente, el conector de HubSpot: «Conectar» y entrar con el usuario de HubSpot que da el cliente (no uno de Biguá).',
+    'La regla personalizada de HubSpot la da el orquestador en el alta: sólo lectura, o con escritura de contactos, empresas y notas si está el documentador_crm.',
+  ],
+  apify: [
+    'En la cuenta de Grok del cliente, el conector de Apify con la cuenta de Biguá. El tope mensual de gasto se pone en la cuenta de Apify.',
+    'Las corridas por día de cada campaña se cargan en su sección «Fuentes»: el gateway rechaza las de más.',
+  ],
   grok: [
-    'Tres bots con estos nombres exactos: orquestador, prospector y seguimiento (docs/33).',
-    'Conector SDRBOT (https://sdrbot.bigua.lat/mcp) sin cabeceras: «Conectar», tu usuario de Biguá y este cliente. ASCI (https://mcp.bigua.lat/mcp) en el prospector.',
+    'Un bot por cada bot del combo, con su nombre exacto y la descripción que devuelve reglas_alta (docs/33).',
+    'Conector SDRBOT (https://sdrbot.bigua.lat/mcp) sin cabeceras: «Conectar», tu usuario de Biguá y este cliente. ASCI (https://mcp.bigua.lat/mcp) si el combo lo usa.',
     'Se marca solo cuando cada bot leyó sus reglas en el gateway.',
+  ],
+  grupo: [
+    'En Grok, un grupo llamado «SDR · bots» con todos los bots del combo.',
+    'El orquestador lo usa para despertar al bot que tiene trabajo en su cola y no corrió.',
   ],
   routines: [
     'En el chat del orquestador: «Hacé el alta: pedí tus reglas con reglas_manual (bot orquestador, tarea alta) y seguilas». Te da las reglas personalizadas para pegar y lo demás que hacés vos.',
@@ -2565,7 +2604,11 @@ async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
   if (p.campos.length) {
     if (!sdr.activo) return faltaSdr(base);
     const form = camposAlta(v, alta, sdr, p, siguiente, formulario);
-    return p.clave === 'exclusiones' ? h('div', { class: 'stack' }, form, await noContactarCard(clientId)) : form;
+    if (p.clave === 'exclusiones') return h('div', { class: 'stack' }, form, await noContactarCard(clientId));
+    if (LISTA_ALTA[p.clave]) {
+      return h('div', { class: 'stack' }, h('section', { class: 'card' }, h('ol', { class: 'lista-alta' }, LISTA_ALTA[p.clave].map((x) => h('li', {}, x)))), form);
+    }
+    return form;
   }
   if (LISTA_ALTA[p.clave]) {
     return h('section', { class: 'card' }, h('ol', { class: 'lista-alta' }, LISTA_ALTA[p.clave].map((x) => h('li', {}, x))),

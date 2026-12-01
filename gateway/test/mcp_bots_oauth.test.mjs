@@ -27,7 +27,7 @@ before(async () => {
   await store.asOwner(async (c) => {
     for (const id of [A, B]) await c.query(`insert into mailgw.client (id, name) values ($1, $2) on conflict do nothing`, [id, `Cliente ${id}`]);
   });
-  await sdr.setConfig(A, { bots_activos: ['orquestador', 'prospector', 'seguimiento'] });
+  await sdr.setConfig(A, { bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'seguimiento'] });
   const op = await createUser({ email: 'op@mcpb-bigua.test', name: 'Operador', role: 'bigua_admin' });
   await activate(op.setupToken, PW);
   u.op = op.user;

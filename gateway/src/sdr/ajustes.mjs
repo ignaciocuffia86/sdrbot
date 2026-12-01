@@ -53,7 +53,7 @@ const DEF = {
   dias_aviso: { titulo: 'Antigüedad máxima del aviso (días)', tipo: 'numero', min: 3, max: 60, autogestion: true,
     ayuda: 'Sólo se prospecta una cuenta con un aviso publicado en estos últimos días. Vacío: 14.' },
   senal_avisos: { titulo: 'Señal en los avisos', tipo: 'parrafo', max: 500, cliente: false,
-    ayuda: 'Cómo le pide el prospector los avisos a ASCI (avisos_recientes). Por ejemplo: «texto: qa | tester | testing, solo_titulo: sí» o «fabricante: SAP». Vacío: lo arma con la oferta.' },
+    ayuda: 'Cómo le pide el buscador_avisos los avisos a ASCI (avisos_recientes). Por ejemplo: «texto: qa | tester | testing, solo_titulo: sí» o «fabricante: SAP». Vacío: lo arma con la oferta.' },
   llamado_accion: { titulo: 'Qué le pedimos al prospecto', tipo: 'parrafo', max: 300, cliente: true,
     ayuda: 'El pedido del final del primer mail, por ejemplo «una charla de 20 minutos esta semana». Vacío: una pregunta que se conteste en una línea.' },
   links_permitidos: { titulo: 'Links que pueden ir en los mails', tipo: 'urls', max: 300, maxItems: 3, cliente: true,
@@ -71,9 +71,11 @@ const DEF = {
   link_agenda: { titulo: 'Link de agenda', tipo: 'url', max: 300, cliente: true,
     ayuda: 'Para que un interesado elija horario (Calendly, HubSpot Meetings). Va sólo en la respuesta a un positivo, que siempre se aprueba antes.' },
   cuentas_por_dia: { titulo: 'Cuentas nuevas por día', tipo: 'numero', min: 0, max: 100, autogestion: true,
-    ayuda: 'Lo que el orquestador le pide al prospector cada día.' },
+    ayuda: 'El cupo de cada etapa de la cadena de bots por día.' },
   buzones: { titulo: 'Qué buzón usar para qué', tipo: 'parrafo', max: 600, autogestion: true,
     ayuda: 'Por ejemplo: «ventas@ para Argentina, info@ para Chile».' },
+  crm_documentar: { titulo: 'Cómo se documenta en el CRM', tipo: 'parrafo', max: 1500, cliente: false,
+    ayuda: 'Para el documentador_crm, con los nombres del HubSpot del cliente: a qué propietario se asignan los contactos que crea, qué propiedad marca que vienen del SDR, en qué etapa del ciclo de vida entran, si se crean negocios y en qué pipeline. Vacío: crea contacto, empresa y una nota, sin cambiar nada más.' },
   acepta_mails_extrapolados: { titulo: 'Acepta mails extrapolados', tipo: 'si_no', autogestion: true,
     ayuda: 'Si se le escribe a un mail deducido del patrón de la empresa y no verificado.' },
   can_spam: { titulo: 'Envíos a EE.UU. (CAN-SPAM)', tipo: 'si_no', cliente: false,
@@ -112,6 +114,7 @@ export const CAMPOS_EMPRESA = armar([
   ['direccion_postal', 'identidad'],
   ['firma', 'voz'],
   ['acepta_mails_extrapolados', 'operacion'],
+  ['crm_documentar', 'operacion'],
 ]);
 
 // Lo que era de Empresa y desde la migración 024 es sólo de la campaña. Si llega a Empresa por otro
@@ -145,7 +148,7 @@ export const CAMPOS_CAMPANA = armar([
   ['icp', 'audiencia'],
   ['roles_objetivo', 'audiencia'],
   ['excluir', 'audiencia'],
-  ['senal_avisos', 'audiencia', { ayuda: 'Cómo le pide el prospector los avisos a ASCI (avisos_recientes). Por ejemplo: «texto: qa | tester | testing, solo_titulo: sí» o «fabricante: SAP». Vacío: lo arma con la propuesta.' }],
+  ['senal_avisos', 'audiencia', { ayuda: 'Cómo le pide el buscador_avisos los avisos a ASCI (avisos_recientes). Por ejemplo: «texto: qa | tester | testing, solo_titulo: sí» o «fabricante: SAP». Vacío: lo arma con la propuesta.' }],
   ['dias_aviso', 'audiencia'],
   ['origen_cuentas', 'fuentes'],
   ['origen_detalle', 'fuentes'],
@@ -515,7 +518,7 @@ export function faltantesParaActivar(campana, empresa = {}, bots) {
   if (bots) {
     const faltanBots = faltanEnLaCadena(bots, campana, tipo);
     if (faltanBots.length) {
-      falta('fuentes', 'bots_activos', `Faltan bots activos en el cliente (Administración → Operación): ${faltanBots.map((b) => `${b.bot}, que ${b.motivo}`).join('; ')}.`);
+      falta('fuentes', 'bots_activos', `Faltan bots en el combo del cliente (Administración → Operación): ${faltanBots.map((b) => `${b.bot}, que ${b.motivo}`).join('; ')}.`);
     }
   }
   // Un interesado se deriva en copia a quien lo toma (docs/26): sin su nombre y su mail, la respuesta

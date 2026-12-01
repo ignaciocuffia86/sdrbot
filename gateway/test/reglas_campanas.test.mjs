@@ -8,7 +8,7 @@ import { seccionesCliente, renderAjustes } from '../src/sdr/store.mjs';
 import { efectivos, cuentasPorDia } from '../src/sdr/en_campana.mjs';
 
 const cfg = {
-  bots_activos: ['orquestador', 'prospector', 'seguimiento'], zona_horaria: 'America/Argentina/Buenos_Aires',
+  bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'seguimiento'], zona_horaria: 'America/Argentina/Buenos_Aires',
   calibracion_mails: 20,
   ajustes: { nombre_comercial: 'Cliente R', firma: 'Equipo R', acepta_mails_extrapolados: false },
 };

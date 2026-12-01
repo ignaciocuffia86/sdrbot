@@ -152,8 +152,8 @@ before(async () => {
   api = gw(base);
   await store.upsertClient(C, 'Cliente Dripify C');
   await store.upsertClient(D, 'Cliente Dripify D');
-  await sdr.setConfig(C, { calibracion_mails: 1, bots_activos: ['orquestador', 'prospector', 'seguimiento'] });
-  await sdr.setConfig(D, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector'] });
+  await sdr.setConfig(C, { calibracion_mails: 1, bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'seguimiento'] });
+  await sdr.setConfig(D, { calibracion_mails: 0, bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor'] });
   tok.c = await token(C, ['sdr']);
   tok.d = await token(D, ['sdr']);
   for (const [k, nombre, li] of [['ana', 'Ana', 'ana-qa'], ['beto', 'Beto', 'beto-ti'], ['caro', 'Caro', 'caro-cto'], ['sin', 'Sin LinkedIn', null]]) {

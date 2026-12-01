@@ -16,8 +16,8 @@ sola cosa, igual en todos los clientes:
 - `seguimiento`: respuestas y lo que sigue con cada una.
 - `whatsapp`: seguimientos por WhatsApp Web.
 - `documentador_crm`: deja en el CRM del cliente lo que pasó.
-- `prospector`: el de antes, que hace de punta a punta lo de los productores, `contactos_asci` y
-  el `redactor`. Un cliente lo usa a él o a ellos.
+
+Cada cliente tiene su combo: no todos los bots están en todas las cuentas.
 
 Lo que vale está en tres lugares, y en ningún otro:
 
@@ -107,7 +107,7 @@ corridas de una hora.
 
 > Cómo se pasan las cuentas los bots de tarea única: por etapas del registro.
 
-Si tu regla dice que tomás trabajo de una etapa, el trabajo te llega así, no por pedidos:
+Si tu regla dice que tomás trabajo de una etapa, el trabajo te llega así:
 
     candidata ──(contactos_asci)──▶ con_contactos ──(redactor)──▶ en_contacto
                          └──── o descartada, con su motivo ────┘

@@ -58,7 +58,7 @@ before(async () => {
   });
   // Quién toma a los interesados es de la campaña (migración 024): si la CLI lo carga en Empresa,
   // pasa a las campañas, acá la «principal».
-  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'prospector', 'seguimiento'], ajustes: AJUSTES });
+  await sdr.setConfig(C, { calibracion_mails: 0, bots_activos: ['orquestador', 'buscador_avisos', 'contactos_asci', 'redactor', 'seguimiento'], ajustes: AJUSTES });
   const principal = (await store.asOwner((c) => c.query(`select ajustes from sdr.campana where client_id = $1 and clave = 'principal'`, [C]))).rows[0];
   assert.equal(principal.ajustes.responsable_email, RESPONSABLE);
   assert.equal((await sdr.config(C)).ajustes.responsable_email, undefined);

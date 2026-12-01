@@ -32,7 +32,7 @@ import * as campanas from '../sdr/campanas.mjs';
 import * as carga from '../sdr/carga.mjs';
 import { leerBuzones } from './buzones_csv.mjs';
 import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.mjs';
-import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena } from '../sdr/bots.mjs';
+import { BOTS as BOTS_CATALOGO, CATALOGO as CATALOGO_BOTS, COMBOS, botsDelCombo, botsSugeridos, comboDe, conectoresDe, faltanEnLaCadena } from '../sdr/bots.mjs';
 
 const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false });
 const forbidden = () => new GatewayError('forbidden', 'No tenés permiso para esto.', 403);
@@ -129,6 +129,7 @@ const V = {
     properties: {
       canal: { enum: ['estable', 'canario'] },
       calibracion_mails: { type: 'integer', minimum: 0, maximum: 500 },
+      combo: { enum: Object.keys(COMBOS) },
       bots_activos: { type: 'array', uniqueItems: true, minItems: 1, items: { enum: BOTS_CATALOGO } },
       zona_horaria: { type: 'string', maxLength: 64 },
       modo: { enum: ['operado', 'autogestionado'] },
@@ -634,6 +635,11 @@ async function leerSdr(c, user, clientId) {
     } : null;
     out.bots = BOTS;
     // Qué hace cada bot (docs/34), para el panel.
+    // Los combos de partida, el que coincide con los bots de hoy y los que piden las campañas (docs/34).
+    out.combos = Object.fromEntries(Object.entries(COMBOS).map(([k, x]) => [k, { titulo: x.titulo, descripcion: x.descripcion, bots: x.bots }]));
+    out.combo = cfg ? comboDe(cfg.bots_activos) : null;
+    out.bots_sugeridos = botsSugeridos((await c.query(
+      `select tipo, ajustes from sdr.campana where client_id = $1 and estado in ('activa', 'borrador')`, [clientId])).rows, TIPOS);
     out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { etapa: CATALOGO_BOTS[b].etapa, descripcion: CATALOGO_BOTS[b].descripcion, legado: Boolean(CATALOGO_BOTS[b].legado) }]));
     out.despertador = await verDespertador(c, clientId, 'seguimiento');
     out.despertadores = {};
@@ -722,6 +728,13 @@ export const ajustesRestaurar = async ({ user, params, simular = false }) => {
   return { ...r, sdr: await scoped(user, params.client, (c) => leerSdr(c, user, params.client)) };
 };
 
+// Un combo (docs/34) se guarda como sus bots, más los sueltos que se pasen en bots_activos.
+function conCombo(b) {
+  if (!b.combo) return b;
+  const { combo, ...resto } = b;
+  return { ...resto, bots_activos: botsDelCombo(combo, b.bots_activos ?? []) };
+}
+
 // Sacar un bot que una campaña activa necesita la dejaría sin trabajar (docs/34 §5): no se puede.
 async function controlarCadenas(clientId, bots) {
   const activas = (await asOwner((c) => c.query(
@@ -736,7 +749,7 @@ async function controlarCadenas(clientId, bots) {
 
 export const sdrConfig = async ({ user, params, body }) => {
   requireBigua(user);
-  const b = V.sdrConfig(body);
+  const b = conCombo(V.sdrConfig(body));
   if (b.zona_horaria !== undefined) checkTimezone(b.zona_horaria);
   const exists = await asOwner((c) => c.query(`select 1 from mailgw.client where id = $1`, [params.client]));
   if (!exists.rowCount) throw notFound('No existe ese cliente.');
@@ -1390,7 +1403,7 @@ export const campanaCargaAplicar = async ({ user, params, body }) => {
   await avisarCampana(user, params.client, r.campana.id,
     `El cliente cargó un archivo en la campaña ${citaCliente(r.campana.nombre)}: ${x.prospectar} cuenta(s) para prospectar, ` +
     `${x.semillas} semilla(s) del ICP y ${x.personas} persona(s).` +
-    (x.prospectar ? ' Las cuentas para prospectar salen con registro_cuentas_de_lista.' : ' Las semillas no reciben nada.'));
+    (x.prospectar ? ' Las cuentas para prospectar entraron como candidatas para el bot de contactos.' : ' Las semillas no reciben nada.'));
   return { lote: r.lote };
 };
 
@@ -1766,7 +1779,9 @@ export const aprobacionDecidir = async ({ user, params, body, via = 'panel' }) =
 // una definición, un paso que no aplica o uno que se hace fuera del panel (la cuenta de Grok).
 
 // Los pasos del alta, por etapa. campos/requeridos: ajustes de Empresa que se cargan en el paso;
-// manual: se marca hecho a mano (no hay un dato que lo compruebe).
+// manual: se marca hecho a mano (no hay un dato que lo compruebe). para(bots): el paso sólo va con
+// esos bots activos (docs/34); con otro combo queda «no aplica» solo.
+const conConector = (x) => (bots) => conectoresDe(bots).includes(x);
 export const PASOS_ALTA = [
   { etapa: 'Cuenta', clave: 'sdr', titulo: 'Activar el SDR' },
   { etapa: 'Cuenta', clave: 'usuario', titulo: 'Usuario del cliente' },
@@ -1780,9 +1795,12 @@ export const PASOS_ALTA = [
   { etapa: 'Canales', clave: 'linkedin', titulo: 'LinkedIn · Dripify' },
   { etapa: 'Canales', clave: 'whatsapp', titulo: 'WhatsApp' },
   { etapa: 'Canales', clave: 'crm', titulo: 'CRM · HubSpot o planilla' },
-  { etapa: 'Bots', clave: 'asci', titulo: 'Usuario de ASCI', manual: true },
+  { etapa: 'Bots', clave: 'asci', titulo: 'Usuario de ASCI', manual: true, para: conConector('asci') },
+  { etapa: 'Bots', clave: 'hubspot', titulo: 'Conector de HubSpot en Grok', manual: true, campos: ['crm_documentar'], para: conConector('hubspot') },
+  { etapa: 'Bots', clave: 'apify', titulo: 'Conector de Apify en Grok', manual: true, para: conConector('apify') },
   { etapa: 'Bots', clave: 'token', titulo: 'Acceso de los bots al gateway' },
   { etapa: 'Bots', clave: 'grok', titulo: 'Cuenta de Grok Bot' },
+  { etapa: 'Bots', clave: 'grupo', titulo: 'Grupo «SDR · bots» en Grok', manual: true },
   { etapa: 'Bots', clave: 'routines', titulo: 'Routines' },
   { etapa: 'Bots', clave: 'despertadores', titulo: 'Despertadores' },
 ];
@@ -1879,14 +1897,14 @@ async function datosDelAlta(c, user, clientId) {
   out.despertadores = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
     : sinDespertador.length ? { hecho: false, falta: `Falta el de ${sinDespertador.join(' y ')}.` } : { hecho: true };
   for (const p of PASOS_ALTA.filter((x) => x.manual && !x.campos)) out[p.clave] = { hecho: false };
-  return { datos: out, titulos };
+  return { datos: out, titulos, bots: activos };
 }
 
 export const altaVer = async ({ user, params }) => {
   requireBigua(user);
   return asOwner(async (c) => {
     await clienteExiste(c, params.client);
-    const { datos, titulos } = await datosDelAlta(c, user, params.client);
+    const { datos, titulos, bots } = await datosDelAlta(c, user, params.client);
     const filas = await filasAsistente(c, params.client, 'alta');
     const fila = Object.fromEntries(filas.map((r) => [r.paso, r]));
     const campos = filas.filter((r) => r.paso.startsWith('campo:'))
@@ -1894,9 +1912,11 @@ export const altaVer = async ({ user, params }) => {
     const pasos = PASOS_ALTA.map((p) => {
       const r = fila[p.clave];
       const pendientes = campos.filter((x) => p.campos?.includes(x.clave));
-      const d = datos[p.clave];
+      // Un paso de otro combo de bots no aplica (docs/34): se ve igual, pero no queda pendiente.
+      const fueraDelCombo = p.para && bots.length && !p.para(bots);
+      const d = fueraDelCombo ? { hecho: false, falta: 'No aplica con el combo de bots de este cliente.' } : datos[p.clave];
       let estado = 'por_hacer';
-      if (r?.estado === 'no_aplica') estado = 'no_aplica';
+      if (fueraDelCombo || r?.estado === 'no_aplica') estado = 'no_aplica';
       else if (r?.estado === 'esperando' || pendientes.length) estado = 'esperando';
       else if (d.hecho || (p.manual && r?.estado === 'listo')) estado = 'listo';
       return { clave: p.clave, etapa: p.etapa, titulo: p.titulo, campos: p.campos ?? [], manual: Boolean(p.manual),
@@ -1986,6 +2006,9 @@ export const ALTA_DESDE_CLAUDE = {
   whatsapp: { como: 'datos', con: 'whatsapp' },
   crm: { como: 'fuera', motivo: 'El token de HubSpot es un secreto, y la planilla se verifica en el panel: Canales → CRM.' },
   asci: { como: 'marcar' },
+  hubspot: { como: 'marcar', nota: '«Cómo se documenta en el CRM» llega con la ficha (empresa.crm_documentar); el conector se conecta en Grok con el usuario del cliente.' },
+  apify: { como: 'marcar', nota: 'El conector de Apify se conecta en Grok con la cuenta de Biguá.' },
+  grupo: { como: 'marcar' },
   token: { como: 'fuera', motivo: 'Se hace en Grok: «Conectar» en el conector SDRBOT, entrando con un usuario de Biguá y eligiendo ' +
     'el cliente (o con un token mgw_, que se ve una sola vez).' },
   grok: { como: 'fuera', motivo: 'Se hace en Grok y se comprueba solo: queda listo cuando cada bot activo leyó sus reglas en el gateway.' },
@@ -2053,6 +2076,7 @@ export function esquemaFichaAlta() {
 const V_SDR_PROPS = {
   canal: { enum: ['estable', 'canario'] },
   calibracion_mails: { type: 'integer', minimum: 0, maximum: 500 },
+  combo: { enum: Object.keys(COMBOS), description: `El combo de bots (docs/34): ${Object.entries(COMBOS).map(([k, x]) => `${k} (${x.titulo}: ${x.bots.join(', ')})`).join('; ')}. Con bots_activos, esos se suman al combo.` },
   bots_activos: { type: 'array', uniqueItems: true, minItems: 1, items: { enum: BOTS_CATALOGO } },
   zona_horaria: { type: 'string', maxLength: 64 },
   modo: { enum: ['operado', 'autogestionado'] },
@@ -2083,7 +2107,7 @@ async function planDelAlta(user, f) {
   else plan.push({ paso: 'cliente', que: 'Ya existe.', sin_cambios: true });
 
   if (f.sdr || !cfg) {
-    const b = prueba('Activar el SDR', () => { const x = V.sdrConfig(f.sdr && Object.keys(f.sdr).length ? f.sdr : { canal: 'estable' }); if (x.zona_horaria) checkTimezone(x.zona_horaria); return x; });
+    const b = prueba('Activar el SDR', () => { const x = conCombo(V.sdrConfig(f.sdr && Object.keys(f.sdr).length ? f.sdr : { canal: 'estable' })); if (x.zona_horaria) checkTimezone(x.zona_horaria); return x; });
     if (b?.bots_activos) {
       try { await controlarCadenas(id, b.bots_activos); } catch (e) { errores.push(`Activar el SDR: ${e.message}`); }
     }
