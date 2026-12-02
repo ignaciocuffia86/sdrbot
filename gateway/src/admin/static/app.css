@@ -38,6 +38,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 64px; }
 .client-card:hover { border-color: var(--accent); }
 .muted { color: var(--muted); }
 .small { font-size: .85rem; }
+.pre-wrap { white-space: pre-wrap; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; }
 label { display: block; font-size: .85rem; color: var(--muted); margin: 10px 0 4px; }
 input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;

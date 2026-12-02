@@ -1569,7 +1569,7 @@ async function mensajesCard(path) {
         h('td', {}, h('span', { class: `badge ${ESTADO_MENSAJE[m.estado]?.[1] ?? 'b-mute'}` }, ESTADO_MENSAJE[m.estado]?.[0] ?? m.estado),
           m.enviado_at ? h('div', { class: 'small muted' }, fmtDate(m.enviado_at)) : null,
           m.descartado_motivo ? h('div', { class: 'small muted' }, m.descartado_motivo) : null),
-        h('td', {}, h('details', {}, h('summary', { class: 'small' }, 'Ver'), h('pre', { class: 'small', style: 'white-space: pre-wrap' }, texto(m)))))))),
+        h('td', {}, h('details', {}, h('summary', { class: 'small' }, 'Ver'), h('pre', { class: 'small pre-wrap' }, texto(m)))))))),
     mensajes.length >= 50 ? h('p', { class: 'small muted' }, 'Se muestran los últimos 50.') : null);
 }
 
