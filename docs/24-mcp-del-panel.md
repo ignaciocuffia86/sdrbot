@@ -278,6 +278,12 @@ cambia nada (§4.1).
 | `resumen` | El Resumen del panel: la semana, por campaña (mails, LinkedIn, respuestas, positivos, calibración) | Sí | Sí |
 | `actividad` | El monitor: canales con su modo y lo que pasó hoy | Sí | Sí |
 | `registro_buscar` | Buscar una cuenta o un prospecto | Sí | Sí |
+| `prospectos_listar` | Los leads de un cliente con filtros (campaña, estado, canal, cuenta, «respondió y nadie atendió», «sin respuesta hace N días», texto), el embudo por estado y de a 50 (`38` §5.1) | Sí | Sí |
+| `prospecto_ver`, `cuenta_ver` | Un lead entero (datos, eventos, mensajes, respuestas, aprobaciones y pedidos) y una cuenta con sus personas y su historia | Sí | Sí |
+| `bots_estado`, `pedidos_listar` | Cada bot: activo, última corrida, errores, cola y routines; los pedidos abiertos y los últimos resueltos (`38` §5.2 y §5.3) | Sí | Sí |
+| `campana_informe` | Una campaña de punta a punta en una llamada: faltantes, embudo, por canal, respuestas de 7 días, calibración, aprobaciones y lo que viene | Sí | Sí |
+| `calibracion_correcciones` | Lo que el operador corrigió o rechazó con nota en una campaña, para afinar el tono (`37` §8) | Sí | Sí |
+| `tablero` | Lo que pide atención hoy en todos los clientes (`38` §5.3) | — | Sí |
 | `aprobaciones_listar`, `aprobacion_decidir` | Pendientes con el mensaje completo; aprobar o rechazar con correcciones, con vista previa (§5) | Sí, si su cliente lo permite | Sí |
 | `campanas_listar`, `campana_ver` | Campañas con su estado, sus números, lo que puede editar cada uno y su historial | Sí | Sí |
 | `no_contactar_sincronizacion_aceptar` | Aceptar las bajas de una sincronización de «No contactar» desde el CRM que quedó sospechosa (`35` §18), con vista previa | — | Sí |

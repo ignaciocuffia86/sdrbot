@@ -243,7 +243,25 @@ async function renderClients() {
     h('div', { class: 'row spread' },
       h('div', {}, h('h1', {}, 'Clientes'), h('p', { class: 'sub' }, 'Cada cliente tiene sus buzones, sus usuarios y sus tokens; nada se cruza entre clientes.')),
       h('button', { class: 'primary', onclick: newClientDialog }, 'Nuevo cliente')),
+    await tableroCard(),
     list);
+}
+
+// Lo que pide atención hoy en todos los clientes (docs/38, G1): lo mismo que tablero en Claude.
+const DESTINO_ATENCION = { aprobaciones: 'aprobaciones', correo_sin_atender: 'prospectos', linkedin_sin_atender: 'prospectos',
+  bots_con_error: 'actividad', bots_sin_correr: 'actividad', buzones: 'canales', dominios: 'canales', campana_lista: 'campanas',
+  campana_trabada: 'campanas', campana_quieta: 'campanas', no_contactar_sync: 'canales', pedidos_escalados: 'actividad' };
+async function tableroCard() {
+  let t;
+  try { t = await api('GET', '/tablero'); } catch (e) { return h('p', { class: 'err' }, e.message); }
+  if (!t.clientes.length) return h('section', { class: 'card' }, h('h2', { class: 'first' }, 'Para hoy'), h('p', { class: 'muted' }, 'Nada pide atención.'));
+  return h('section', { class: 'card' }, h('h2', { class: 'first' }, 'Para hoy'),
+    t.clientes.map((c) => h('div', { class: 'stack-sm' },
+      h('strong', {}, h('a', { href: `#/c/${enc(c.cliente)}` }, c.nombre)),
+      h('ul', { class: 'avisos' }, c.atencion.map((a) => h('li', {},
+        h('span', {}, a.detalle),
+        h('a', { class: 'small', href: `#/c/${enc(c.cliente)}/${DESTINO_ATENCION[a.que] ?? 'resumen'}` }, 'Ver')))))),
+    t.sin_novedades.length ? h('p', { class: 'small muted' }, `Sin novedades: ${t.sin_novedades.join(', ')}.`) : null);
 }
 
 function newClientDialog() {
@@ -264,7 +282,8 @@ function newClientDialog() {
 // La ficha de un cliente (docs/21 §3): Resumen, Empresa, Canales y Actividad; Administración
 // aparte, sólo para Biguá. Las direcciones de las pestañas viejas llevan a su lugar nuevo.
 const VIEJAS = { sdr: ['empresa'], buzones: ['canales'], dominios: ['canales'], usuarios: ['admin', 'usuarios'], tokens: ['admin', 'tokens'] };
-const TABS = [['resumen', 'Resumen'], ['aprobaciones', 'Aprobaciones'], ['campanas', 'Campañas'], ['empresa', 'Empresa'], ['canales', 'Canales'], ['actividad', 'Actividad']];
+const TABS = [['resumen', 'Resumen'], ['aprobaciones', 'Aprobaciones'], ['campanas', 'Campañas'], ['prospectos', 'Prospectos'], ['empresa', 'Empresa'],
+  ['canales', 'Canales'], ['actividad', 'Actividad']];
 
 // La pestaña Campañas la ven también los clientes desde que las reglas leen la campaña (docs/21
 // §7.2, paso 5). Qué puede tocar cada uno lo decide el gateway (ajustes.mjs).
@@ -292,6 +311,10 @@ async function renderClient(clientId, tab, sub, resto = []) {
   if (tab === 'aprobaciones') body.append(await aprobacionesView(v));
   if (tab === 'campanas') {
     body.append(await (!sub ? campanasView(v) : resto[0] === 'asistente' ? campanaAsistenteView(v, sub, resto[1]) : campanaView(v, sub)));
+  }
+  if (tab === 'prospectos') {
+    body.append(await (sub === 'p' ? prospectoView(v, resto[0]) : sub === 'cuenta' ? cuentaView(v, resto[0])
+      : prospectosView(v, sub === 'campana' ? resto[0] : undefined)));
   }
   if (tab === 'alta') body.append(await altaView(v, sub));
   if (tab === 'empresa') body.append(await empresaView(v));
@@ -369,6 +392,153 @@ async function aprobacionesView(v) {
     a.puede && !a.puede.aprobar && a.puede.motivo ? h('p', { class: 'small muted' }, a.puede.motivo) : null))
     : [h('div', { class: 'card empty' }, 'No hay aprobaciones pendientes.')];
   return h('div', {}, h('p', { class: 'sub' }, QUIEN_APRUEBA[aprueba] ?? ''), ...lista);
+}
+
+// ----- prospectos (docs/38, G1): los leads del cliente con su embudo, cada persona con lo que le
+// mandamos y lo que contestó, y cada cuenta con sus personas. Sólo lectura: corregir, descartar o
+// pausar un lead llega con G2. Lo que escribió un prospecto se muestra como texto, nunca como HTML.
+
+const ESTADO_PROSPECTO = {
+  investigado: ['Investigado', 'b-mute'], en_contacto: ['En contacto', 'b-mute'], sin_respuesta: ['Sin respuesta', 'b-mute'],
+  respondio: ['Respondió', 'b-warn'], positivo: ['Positivo', 'b-ok'], derivo: ['Derivó', 'b-ok'], negativo: ['Negativo', 'b-mute'],
+  en_pausa: ['En pausa', 'b-mute'], baja: ['Baja', 'b-err'], descartado: ['Descartado', 'b-mute'],
+};
+const estadoProspecto = (e) => { const [t, c] = ESTADO_PROSPECTO[e] ?? [e, 'b-mute']; return h('span', { class: `badge ${c}` }, t); };
+const CANAL = { mail: 'Mail', linkedin: 'LinkedIn' };
+const CLASIFICADA = { positivo: 'positiva', pregunta: 'pregunta', objecion: 'objeción', mas_adelante: 'más adelante', derivo: 'derivó',
+  no_interesa: 'no le interesa', baja: 'pidió la baja', fuera_de_oficina: 'fuera de oficina', rebote: 'rebote', otro: 'otra' };
+// Los filtros de la lista, por cliente, mientras dure la sesión del panel.
+const filtrosProspectos = new Map();
+
+async function prospectosView({ clientId, base }, campanaDeLaRuta) {
+  const previos = filtrosProspectos.get(clientId) ?? {};
+  const f = campanaDeLaRuta ? { campana: campanaDeLaRuta } : { ...previos };
+  filtrosProspectos.set(clientId, f);
+  const { campanas } = await api('GET', `/clients/${enc(clientId)}/sdr/campanas`);
+  const resultado = h('div', { class: 'stack' });
+  const sel = (name, opciones, valor) => h('select', { name },
+    opciones.map(([v, t]) => h('option', { value: v, ...(String(valor ?? '') === v ? { selected: true } : {}) }, t)));
+  const form = h('form', { class: 'card row filtros', onsubmit: (ev) => { ev.preventDefault(); leerFiltros(); cargar(1); } },
+    sel('campana', [['', 'Todas las campañas'], ...campanas.filter((k) => k.estado !== 'borrador').map((k) => [k.id, k.nombre])], f.campana),
+    sel('estado', [['', 'Todos los estados'], ...Object.entries(ESTADO_PROSPECTO).map(([k, [t]]) => [k, t])], f.estado),
+    sel('canal', [['', 'Todos los canales'], ['mail', 'Mail'], ['linkedin', 'LinkedIn']], f.canal),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'sin_atender', ...(f.sin_atender ? { checked: true } : {}) }),
+      ' Respondieron y nadie atendió'),
+    h('input', { name: 'texto', type: 'search', maxlength: 120, placeholder: 'Nombre, mail, cargo, empresa', value: f.texto ?? '' }),
+    h('button', { type: 'submit', class: 'primary' }, 'Buscar'));
+  function leerFiltros() {
+    const fd = new FormData(form);
+    for (const k of ['campana', 'estado', 'canal', 'texto']) {
+      const val = String(fd.get(k) ?? '').trim();
+      if (val) f[k] = val; else delete f[k];
+    }
+    if (fd.get('sin_atender')) f.sin_atender = true; else delete f.sin_atender;
+  }
+  async function cargar(pagina) {
+    resultado.replaceChildren(h('p', { class: 'muted' }, 'Cargando…'));
+    try {
+      const r = await api('POST', `/clients/${enc(clientId)}/sdr/prospectos`, { ...f, pagina });
+      resultado.replaceChildren(...listaProspectos(r, base, (estado) => {
+        if (f.estado === estado) delete f.estado; else f.estado = estado;
+        form.elements.estado.value = f.estado ?? '';
+        cargar(1);
+      }, cargar));
+    } catch (e) {
+      resultado.replaceChildren(h('p', { class: 'err' }, e.message));
+    }
+  }
+  await cargar(1);
+  return h('div', { class: 'stack' },
+    h('p', { class: 'sub' }, 'Cada persona que el SDR investigó o contactó, con su estado. Desde Claude: prospectos_listar y prospecto_ver.'),
+    form, resultado);
+}
+
+function listaProspectos(r, base, porEstado, cargar) {
+  const embudo = h('div', { class: 'stats' }, r.embudo.map((e) => h('button', { type: 'button', class: 'stat stat-boton',
+    title: 'Filtrar por este estado', onclick: () => porEstado(e.estado) }, h('strong', {}, String(e.n)), h('span', {}, e.titulo))));
+  if (!r.prospectos.length) return [r.embudo.length ? embudo : null, h('div', { class: 'card empty' }, 'No hay personas con estos filtros.')];
+  const tabla = h('table', {},
+    h('thead', {}, h('tr', {}, ['Persona', 'Cuenta', 'Campaña', 'Estado', 'Canal', 'Última interacción'].map((x) => h('th', {}, x)))),
+    h('tbody', {}, r.prospectos.map((p) => h('tr', {},
+      h('td', {}, h('a', { href: `${base}/prospectos/p/${p.id}` }, p.nombre ?? '—'), p.cargo ? h('div', { class: 'small muted' }, p.cargo) : null),
+      h('td', {}, p.cuenta_id ? h('a', { href: `${base}/prospectos/cuenta/${p.cuenta_id}` }, p.cuenta ?? p.dominio ?? '—') : '—'),
+      h('td', { class: 'small' }, p.campana_nombre ?? '—'),
+      h('td', {}, estadoProspecto(p.estado), p.sin_atender ? h('div', {}, h('span', { class: 'badge b-err' }, 'sin atender')) : null),
+      h('td', { class: 'small' }, CANAL[p.canal_activo] ?? '—'),
+      h('td', { class: 'small' }, fmtDate(p.ultima_interaccion_at))))));
+  const desde = (r.pagina - 1) * r.por_pagina + 1;
+  const pie = h('div', { class: 'row spread small muted' },
+    h('span', {}, `${desde}–${desde + r.prospectos.length - 1} de ${r.total}`),
+    h('div', { class: 'row' },
+      r.pagina > 1 ? h('button', { type: 'button', onclick: () => cargar(r.pagina - 1) }, 'Anterior') : null,
+      r.hay_mas ? h('button', { type: 'button', onclick: () => cargar(r.pagina + 1) }, 'Siguiente') : null));
+  return [embudo, h('div', { class: 'card' }, tabla, pie)];
+}
+
+// Lo que escribió otra persona: texto, marcado como suyo.
+const textoDeTercero = (t) => (t ? h('pre', { class: 'nota' }, t) : h('p', { class: 'small muted' }, 'Sin el texto.'));
+
+async function prospectoView({ clientId, base }, id) {
+  const d = await api('GET', `/clients/${enc(clientId)}/sdr/prospectos/${enc(id)}`);
+  const p = d.prospecto;
+  const dato = (titulo, valor) => (valor ? h('div', {}, h('span', { class: 'small muted' }, `${titulo}: `), valor) : null);
+  const seccion = (titulo, contenido, vacio) => h('section', { class: 'card' }, h('h2', { class: 'first' }, titulo),
+    ...(contenido.length ? contenido : [h('p', { class: 'small muted' }, vacio)]));
+  return h('div', { class: 'stack' },
+    h('a', { href: `${base}/prospectos`, class: 'small' }, '← Prospectos'),
+    h('div', { class: 'row spread' },
+      h('div', {}, h('h2', { class: 'first' }, p.nombre ?? '—', ' ', estadoProspecto(p.estado)),
+        h('div', { class: 'small muted' }, [p.cargo, d.cuenta?.nombre].filter(Boolean).join(' · ')))),
+    h('section', { class: 'card bloque' },
+      dato('Mail', p.email ? h('span', { class: 'mono' }, p.email) : null),
+      dato('LinkedIn', p.linkedin_url ? h('a', { href: p.linkedin_url, target: '_blank', rel: 'noopener noreferrer' }, p.linkedin_url) : null),
+      dato('Cuenta', d.cuenta ? h('a', { href: `${base}/prospectos/cuenta/${d.cuenta.id}` }, d.cuenta.nombre ?? d.cuenta.dominio) : null),
+      dato('Campaña', d.campana ? h('a', { href: `${base}/campanas/${d.campana.id}` }, d.campana.nombre) : null),
+      dato('Canal', CANAL[p.canal_activo] ?? null),
+      dato('Próximo paso', p.proximo_paso ? `${p.proximo_paso}${p.proximo_fecha ? ` · ${String(p.proximo_fecha).slice(0, 10)}` : ''}` : null),
+      dato('Derivado a', p.derivado_a ? h('span', { class: 'mono' }, p.derivado_a) : null)),
+    seccion('Lo que respondió', d.respuestas.map((r) => h('div', { class: 'stack-sm' },
+      h('div', { class: 'small muted' }, `${CANAL[r.canal]} · ${fmtDate(r.at)}${r.clasificacion ? ` · ${CLASIFICADA[r.clasificacion] ?? r.clasificacion}` : ''}`,
+        r.estado === 'nuevo' ? [' ', h('span', { class: 'badge b-err' }, 'sin atender')] : null),
+      r.asunto ? h('strong', {}, r.asunto) : null, textoDeTercero(r.texto))), 'Todavía no respondió.'),
+    seccion('Lo que le mandamos', d.mensajes.map((m) => h('div', { class: 'stack-sm' },
+      h('div', { class: 'small muted' }, `${CANAL[m.canal]} · ${m.paso} · ${m.estado}${m.enviado_at ? ` · ${fmtDate(m.enviado_at)}` : ''}`),
+      m.asunto ? h('strong', {}, m.asunto) : null,
+      h('pre', { class: 'nota' }, m.texto ?? [m.linkedin?.nota && `Nota: ${m.linkedin.nota}`, m.linkedin?.mensaje1, m.linkedin?.mensaje2]
+        .filter(Boolean).join('\n\n')))), 'No hay mensajes guardados.'),
+    seccion('Historia', d.eventos.length ? [h('table', {}, h('tbody', {}, d.eventos.map((e) => h('tr', {},
+      h('td', { class: 'small' }, fmtDate(e.at)), h('td', {}, e.tipo), h('td', { class: 'small muted' }, [e.canal, e.bot].filter(Boolean).join(' · '))))))] : [],
+    'Sin eventos.'),
+    d.aprobaciones.length || d.pedidos.length ? seccion('Aprobaciones y pedidos', [
+      ...d.aprobaciones.map((a) => h('div', { class: 'small' }, `${TIPO_APROBACION[a.tipo] ?? a.tipo} · ${a.estado} · ${fmtDate(a.creado_at)}`,
+        a.decision_nota ? h('div', { class: 'muted' }, `Nota: ${a.decision_nota}`) : null)),
+      ...d.pedidos.map((x) => h('div', { class: 'small' }, `Pedido de ${x.de_bot} a ${x.para_bot} · ${x.estado}: ${x.que}`)),
+    ], '') : null);
+}
+
+async function cuentaView({ clientId, base }, id) {
+  const d = await api('GET', `/clients/${enc(clientId)}/sdr/cuentas/${enc(id)}`);
+  const k = d.cuenta;
+  const delCliente = k.datos_del_cliente;
+  return h('div', { class: 'stack' },
+    h('a', { href: `${base}/prospectos`, class: 'small' }, '← Prospectos'),
+    h('h2', { class: 'first' }, k.nombre ?? k.dominio ?? '—'),
+    h('section', { class: 'card bloque' },
+      k.dominio ? h('div', { class: 'mono' }, k.dominio) : null,
+      d.campana ? h('div', {}, h('span', { class: 'small muted' }, 'Campaña: '), h('a', { href: `${base}/campanas/${d.campana.id}` }, d.campana.nombre)) : null,
+      h('div', {}, h('span', { class: 'small muted' }, 'Etapa: '), k.etapa ?? k.estado ?? '—'),
+      k.origen ? h('div', {}, h('span', { class: 'small muted' }, 'De dónde salió: '), k.origen) : null,
+      k.tesis ? h('div', {}, h('span', { class: 'small muted' }, 'Por qué: '), k.tesis) : null,
+      delCliente?.nota ? h('div', {}, h('span', { class: 'small muted' }, 'Nota del archivo del cliente: '), delCliente.nota) : null),
+    h('section', { class: 'card' }, h('h2', { class: 'first' }, 'Personas'),
+      d.prospectos.length ? h('table', {}, h('tbody', {}, d.prospectos.map((p) => h('tr', {},
+        h('td', {}, h('a', { href: `${base}/prospectos/p/${p.id}` }, p.nombre ?? '—'), p.cargo ? h('div', { class: 'small muted' }, p.cargo) : null),
+        h('td', {}, estadoProspecto(p.estado)), h('td', { class: 'small' }, fmtDate(p.ultima_interaccion_at))))))
+        : h('p', { class: 'small muted' }, 'Todavía sin personas.')),
+    h('section', { class: 'card' }, h('h2', { class: 'first' }, 'Historia'),
+      d.eventos.length ? h('table', {}, h('tbody', {}, d.eventos.map((e) => h('tr', {},
+        h('td', { class: 'small' }, fmtDate(e.at)), h('td', {}, e.tipo), h('td', { class: 'small muted' }, e.bot ?? '')))))
+        : h('p', { class: 'small muted' }, 'Sin eventos.')));
 }
 
 // ----- resumen
@@ -905,6 +1075,7 @@ async function campanaView({ clientId, bigua, base, reload }, id) {
     }) }, 'Terminar'));
   }
   if (k.estado !== 'terminada') acciones.unshift(h('a', { class: 'btn', href: `${base}/campanas/${k.id}/asistente` }, 'Asistente'));
+  if (k.estado !== 'borrador') acciones.unshift(h('a', { class: 'btn', href: `${base}/prospectos/campana/${k.id}` }, 'Prospectos'));
   acciones.push(h('button', { onclick: () => {
     const nombre = h('input', { name: 'nombre', maxlength: 120, value: `${k.nombre} (copia)` });
     openDialog('Duplicar la campaña', h('div', {}, field('Nombre de la copia', nombre),
