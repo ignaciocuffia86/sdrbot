@@ -205,3 +205,16 @@ function armarZip(archivos) {
   eocd.writeUInt32LE(cd.length, 12); eocd.writeUInt32LE(pos, 16);
   return Buffer.concat([...locales, cd, eocd]);
 }
+
+test('ejemplos: un texto enorme o una tira de espacios se rechaza rápido, sin trabajo cuadrático (Vercel #39)', () => {
+  const permiso = { esBigua: false };
+  const espacios = ' '.repeat(500_000);
+  const t0 = performance.now();
+  assert.throws(() => aplicarCambiosCampana({}, { ejemplos_mensajes: [espacios + 'x'] }, permiso), /500001 caracteres/);
+  assert.throws(() => aplicarCambiosCampana({}, { ejemplos_mensajes: espacios + 'x' }, permiso), /demasiado largo/);
+  assert.throws(() => aplicarCambiosCampana({}, { ejemplos_mensajes: Array(1000).fill('a') }, permiso), /1000 ejemplos/);
+  // Por debajo del tope en bruto, la normalización es lineal.
+  assert.deepEqual(partirTextos('-'.repeat(20_000) + ' '.repeat(20_000) + 'x'), ['-'.repeat(20_000) + ' '.repeat(20_000) + 'x']);
+  assert.deepEqual(aplicarCambiosCampana({}, { ejemplos_mensajes: ['hola   \n\n\n\nchau \t'] }, permiso).ejemplos_mensajes, ['hola\n\nchau']);
+  assert.ok(performance.now() - t0 < 500, 'tardó demasiado');
+});

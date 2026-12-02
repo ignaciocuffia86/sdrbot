@@ -218,7 +218,30 @@ function renglones(c, v) {
 }
 
 // Los ejemplos escritos en el panel: separados por una línea que es sólo «---».
-export const partirTextos = (t) => String(t).replace(/\r\n?/g, '\n').split(/^[ \t]*-{3,}[ \t]*$/m).map((x) => x.trim()).filter(Boolean);
+// Sin expresiones que vuelvan atrás sobre un renglón largo (Vercel Security Review #39): se recorre
+// renglón por renglón, en tiempo lineal.
+const renglonesDe = (t) => String(t).replace(/\r\n?/g, '\n').split('\n');
+const esSeparador = (r) => { const x = r.trim(); return x.length >= 3 && !x.replaceAll('-', ''); };
+export function partirTextos(t) {
+  const out = [];
+  let actual = [];
+  for (const r of renglonesDe(t)) {
+    if (esSeparador(r)) { out.push(actual.join('\n')); actual = []; } else actual.push(r);
+  }
+  out.push(actual.join('\n'));
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+// Un ejemplo prolijo: sin espacios al final de cada renglón y sin más de un renglón vacío seguido.
+function normalizarTexto(x) {
+  const out = [];
+  let vacios = 0;
+  for (const r of renglonesDe(x)) {
+    const limpio = r.trimEnd();
+    vacios = limpio ? 0 : vacios + 1;
+    if (vacios < 2) out.push(limpio);
+  }
+  return out.join('\n').trim();
+}
 
 function limpiarValor(c, v) {
   if (v === null || v === undefined) return undefined;
@@ -243,13 +266,18 @@ function limpiarValor(c, v) {
     case 'textos': {
       // Textos de varios renglones (docs/37): una lista, o un texto con los ejemplos separados por
       // una línea con «---» (como se escriben en el panel).
+      // Los topes en bruto van antes de cualquier otro trabajo: lo que pasa de esto no se mira.
+      const topeBruto = c.max * 2;
+      if (typeof v === 'string' && v.length > topeBruto * c.maxItems) throw invalido(`«${c.titulo}» es demasiado largo.`);
       const lista = Array.isArray(v) ? v : typeof v === 'string' ? partirTextos(v) : null;
       if (!lista) throw invalido(`«${c.titulo}» tiene que ser una lista de textos.`);
+      if (lista.length > c.maxItems * 2) throw invalido(`«${c.titulo}» tiene ${lista.length} ejemplos; el máximo es ${c.maxItems}.`);
       const items = lista.map((x) => {
         if (typeof x !== 'string') throw invalido(`«${c.titulo}» tiene que ser una lista de textos.`);
-        const t = x.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+        if (x.length > topeBruto) throw invalido(`Un ejemplo de «${c.titulo}» tiene ${x.length} caracteres; el máximo es ${c.max}.`);
+        const t = normalizarTexto(x);
         if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(t)) throw invalido(`Un ejemplo de «${c.titulo}» tiene caracteres de control.`);
-        if (/^-{3,}$/m.test(t)) throw invalido(`Un ejemplo de «${c.titulo}» tiene una línea «---» adentro: es lo que separa un ejemplo del otro.`);
+        if (renglonesDe(t).some(esSeparador)) throw invalido(`Un ejemplo de «${c.titulo}» tiene una línea «---» adentro: es lo que separa un ejemplo del otro.`);
         if (t.length > c.max) throw invalido(`Un ejemplo de «${c.titulo}» tiene ${t.length} caracteres; el máximo es ${c.max}.`);
         return t;
       }).filter(Boolean);
