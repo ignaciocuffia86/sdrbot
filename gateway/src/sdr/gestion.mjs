@@ -183,7 +183,8 @@ export async function pedidos(clientId, { bot, campana_id } = {}) {
   return asClient(clientId, async (c) => {
     const args = [clientId, bot ?? null, campana_id ?? null];
     const filtro = `client_id = $1 and ($2::text is null or para_bot = $2) and ($3::uuid is null or campana_id = $3)`;
-    const cols = `id, de_bot, para_bot, prospecto_id, campana_id, que, por_que, para_cuando, idas, escalado, estado, resultado, creado_at, actualizado_at`;
+    const cols = `id, origen, de_bot, por_email, por_rol, via, para_bot, prospecto_id, cuenta_id, campana_id, que, por_que, para_cuando, idas, escalado,
+                  estado, resultado, creado_at, actualizado_at`;
     const abiertos = (await c.query(
       `select ${cols} from sdr.pedido where ${filtro} and estado in ('pendiente', 'en_curso')
         order by escalado desc, coalesce(para_cuando, creado_at)`, args)).rows;

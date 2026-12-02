@@ -322,7 +322,8 @@ export const SDR_OPS = [
   },
   {
     op: 'registro_pendientes', mcp: 'registro_pendientes', scope: 'sdr',
-    description: 'Lo que tiene pendiente un bot: pedidos de otros bots, aprobaciones ya aprobadas para ejecutar y ' +
+    description: 'Lo que tiene pendiente un bot: pedidos (de otros bots, avisos del panel y pedidos de una persona, según su ' +
+      'origen), aprobaciones ya aprobadas para ejecutar y ' +
       'rechazadas recientes. Al orquestador además le trae las aprobaciones por decidir. Llamalo al empezar y al ' +
       'terminar cada corrida.',
     schema: obj({ ...META, bot: META.bot }, ['bot']),
@@ -331,7 +332,8 @@ export const SDR_OPS = [
   },
   {
     op: 'registro_resolver_pedido', mcp: 'registro_resolver_pedido', scope: 'sdr',
-    description: 'Marca un pedido como en curso, hecho o descartado, con el resultado.',
+    description: 'Marca un pedido como en curso, hecho o descartado, con el resultado. En un pedido de una persona (origen ' +
+      'persona), el resultado es tu respuesta: la lee en el panel, así que tiene que entenderse sola.',
     schema: obj({ id: uuid, estado: { enum: ['en_curso', 'hecho', 'descartado'] }, resultado: texto(2000), ...META }, ['id', 'estado']),
     handler: (ctx, a) => sdr.resolverPedido(ctx.clientId, a),
     summary: (r) => ({ estado: r.pedido.estado }),

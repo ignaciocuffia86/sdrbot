@@ -283,6 +283,8 @@ cambia nada (§4.1).
 | `prospecto_agregar`, `prospecto_editar` | Sumar a mano una persona a una campaña (en una cuenta que ya está o una nueva) y corregir sus datos, con vista previa; los mismos controles que una carga (`38` §5.1, G2) | Sí | Sí |
 | `prospecto_estado`, `cuenta_estado` | Descartar, pausar, reanudar o reabrir una persona o una cuenta entera, con motivo; marcar positivo o «derivó». Vista previa con huella obligatoria: dice qué se frena | Sí; marcar positivo o derivó, sólo en autogestión | Sí |
 | `bots_estado`, `pedidos_listar` | Cada bot: activo, última corrida, errores, cola y routines; los pedidos abiertos y los últimos resueltos (`38` §5.2 y §5.3) | Sí | Sí |
+| `pedido_crear` | Pedirle algo a un bot del equipo sobre una persona, una cuenta o una campaña, con vista previa (a quién le llega, qué tiene en cola, cuándo lo toma). Entra en la cola de pedidos con origen `persona`; el bot lo lee como un pedido del operador, no como una regla (`38` §5.2, G3) | En autogestión | Sí |
+| `sdr_config_editar` | La configuración del SDR de un cliente que ya lo tiene: bots activos, calibración, quién aprueba, modo, tope de cuentas por día, canal de reglas y zona horaria, con vista previa de qué cambia para los bots (`38` §5.4, G3) | — | Sí |
 | `campana_informe` | Una campaña de punta a punta en una llamada: faltantes, embudo, por canal, respuestas de 7 días, calibración, aprobaciones y lo que viene | Sí | Sí |
 | `calibracion_correcciones` | Lo que el operador corrigió o rechazó con nota en una campaña, para afinar el tono (`37` §8) | Sí | Sí |
 | `tablero` | Lo que pide atención hoy en todos los clientes (`38` §5.3) | — | Sí |

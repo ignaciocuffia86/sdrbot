@@ -124,6 +124,7 @@ const V = {
       modo: { enum: ['operado', 'autogestionado'] },
       tope_cuentas_dia: { type: ['integer', 'null'], minimum: 0, maximum: 100 },
       aprueba: { enum: ['bigua', 'cliente_y_bigua', 'cliente'] },
+      previa: { type: 'boolean' },
     } }),
   aprobacionesListar: validator({ type: 'object', additionalProperties: false,
     properties: {
@@ -715,16 +716,96 @@ async function controlarCadenas(clientId, bots) {
   }
 }
 
-export const sdrConfig = async ({ user, params, body }) => {
+// Lo que cambia para los bots con una configuración nueva (docs/38 §5.4): campo por campo, antes,
+// después y qué implica. antes: la fila de sdr.cliente_config, o null si se activa el SDR.
+const TITULO_SDR = {
+  canal: 'Canal de reglas', calibracion_mails: 'Calibración (mails con aprobación)', bots_activos: 'Bots activos',
+  zona_horaria: 'Zona horaria', modo: 'Modo de operación', tope_cuentas_dia: 'Tope de cuentas nuevas por día', aprueba: 'Quién aprueba los mensajes',
+};
+const QUIEN_APRUEBA = { bigua: 'Biguá', cliente_y_bigua: 'el cliente o Biguá (vale la primera decisión)', cliente: 'sólo el cliente' };
+
+async function efectoSdrConfig(c, clientId, antes, b) {
+  const cambios = [];
+  const igual = (x, y) => JSON.stringify(x ?? null) === JSON.stringify(y ?? null);
+  for (const campo of Object.keys(TITULO_SDR)) {
+    if (!(campo in b)) continue;
+    const prev = antes?.[campo] ?? null;
+    const sig = b[campo];
+    if (antes && (campo === 'bots_activos' ? igual([...prev].sort(), [...sig].sort()) : igual(prev, sig))) continue;
+    const que = [];
+    if (!antes) {
+      que.push('Se activa con este valor.');
+    } else if (campo === 'canal') {
+      const ver = async (canal) => (await c.query(`select version from sdr.playbook_canal where canal = $1`, [canal])).rows[0]?.version ?? 'ninguna';
+      que.push(antes.version_fija
+        ? `No cambia lo que leen los bots: el cliente está fijado a la versión ${antes.version_fija} de las reglas.`
+        : `Los bots pasan a leer las reglas de la versión ${await ver(sig)} (hoy, ${await ver(prev)}) en su próxima corrida.`);
+    } else if (campo === 'calibracion_mails') {
+      const usadas = (await c.query(
+        `select count(*)::int as n from sdr.aprobacion where client_id = $1 and tipo = 'calibracion_mail' and estado = 'usada'`, [clientId])).rows[0].n;
+      que.push(sig === 0
+        ? 'Los mails nuevos de la campaña principal salen sin aprobación previa.'
+        : `Los primeros ${sig} mails nuevos de la campaña principal pasan por aprobación antes de salir (van ${usadas}). Las demás campañas tienen la suya.`);
+    } else if (campo === 'bots_activos') {
+      const entran = sig.filter((x) => !prev.includes(x));
+      const salen = prev.filter((x) => !sig.includes(x));
+      if (entran.length) {
+        que.push(`Entran ${entran.join(', ')}: no corren hasta tener sus routines en Grok (alta_kit_grok da el archivo; las routines por ` +
+          'consulta se crean desde el chat de cada bot).');
+      }
+      if (salen.length) {
+        const abiertos = (await c.query(
+          `select para_bot, count(*)::int as n from sdr.pedido where client_id = $1 and para_bot = any($2) and estado in ('pendiente', 'en_curso')
+            group by para_bot`, [clientId, salen])).rows;
+        que.push(`Salen ${salen.join(', ')}: el gateway deja de darles eventos y conviene pausar sus routines en Grok.` +
+          (abiertos.length ? ` Quedan sin atender sus pedidos abiertos (${abiertos.map((x) => `${x.para_bot}: ${x.n}`).join(', ')}).` : ''));
+      }
+    } else if (campo === 'modo') {
+      que.push(sig === 'autogestionado'
+        ? 'El cliente pasa a decidir: activar, pausar y terminar campañas, el volumen y los buzones, marcar positivos y pedirle cosas a los bots.'
+        : 'Esas decisiones vuelven a Biguá: el cliente arma, edita y gestiona sus leads, pero no activa campañas, no marca positivos ni les pide a los bots.');
+    } else if (campo === 'tope_cuentas_dia') {
+      const suma = (await c.query(
+        `select coalesce(sum(cuentas_por_dia), 0)::int as n from sdr.campana where client_id = $1 and estado = 'activa'`, [clientId])).rows[0].n;
+      que.push(sig === null ? 'Sin tope: el cliente puede poner hasta 100 cuentas por día a sus campañas.'
+        : `El cliente no puede pasar de ${sig} cuentas nuevas por día entre sus campañas activas (hoy suman ${suma}).`);
+      if (sig !== null && suma > sig) que.push('Las campañas activas ya pasan ese tope: no se recortan solas, pero no se les puede subir el volumen.');
+      if ((b.modo ?? antes.modo) !== 'autogestionado') que.push('Sólo cuenta en modo autogestionado.');
+    } else if (campo === 'aprueba') {
+      const pendientes = (await c.query(
+        `select count(*)::int as n from sdr.aprobacion where client_id = $1 and estado = 'pendiente' and tipo in ('calibracion_mail', 'respuesta_positivo')`,
+        [clientId])).rows[0].n;
+      que.push(`Los mails de primer contacto y las respuestas a positivos los aprueba ${QUIEN_APRUEBA[sig]} (hoy, ${QUIEN_APRUEBA[prev] ?? prev}).` +
+        (pendientes ? ` Vale también para los ${pendientes} que esperan.` : ''));
+    } else if (campo === 'zona_horaria') {
+      que.push(`Las routines corren y los topes del día se cuentan en ${sig}.`);
+    }
+    cambios.push({ campo, titulo: TITULO_SDR[campo], antes: antes ? prev : null, despues: sig, que_cambia: que });
+  }
+  return cambios;
+}
+
+export const sdrConfig = async ({ user, params, body, simular = false, via = 'panel', soloEditar = false }) => {
   requireBigua(user);
-  const b = V.sdrConfig(body);
+  const { previa, ...b } = V.sdrConfig(body);
+  if (!Object.keys(b).length) throw errors.invalid('No hay nada para cambiar.');
   if (b.zona_horaria !== undefined) checkTimezone(b.zona_horaria);
   const exists = await asOwner((c) => c.query(`select 1 from mailgw.client where id = $1`, [params.client]));
   if (!exists.rowCount) throw notFound('No existe ese cliente.');
+  const antes = (await asOwner((c) => c.query(`select * from sdr.cliente_config where client_id = $1`, [params.client]))).rows[0] ?? null;
+  if (!antes && soloEditar) {
+    throw new GatewayError('sdr_inactivo', 'Este cliente todavía no tiene el SDR activo: se activa con alta_cargar (la parte «sdr» de la ficha) o en el panel.', 409);
+  }
   if (b.bots_activos) await controlarCadenas(params.client, b.bots_activos);
+  const cambios = await asOwner((c) => efectoSdrConfig(c, params.client, antes, b));
+  if (simular || previa === true) {
+    return { vista_previa: true, activa: !antes, cambios,
+      aviso: cambios.length ? 'Vista previa: no se cambió nada. Mostrásela a la persona y, con su OK, repetí la llamada con confirmar: true.'
+        : 'No cambia nada: la configuración ya es esa.' };
+  }
   await setConfig(params.client, b);
-  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.config', b));
-  return { sdr: await asOwner((c) => leerSdr(c, user, params.client)) };
+  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.config', { ...b, via }));
+  return { cambios, sdr: await asOwner((c) => leerSdr(c, user, params.client)) };
 };
 
 // LinkedIn por Dripify: la API key (no se muestra nunca), la campaña esqueleto y el webhook.
@@ -840,6 +921,7 @@ export const campanaCrear = async ({ user, params, body, simular = false }) => {
 export const campanaVer = async ({ user, params }) => scoped(user, params.client, async (c) => {
   await clienteExiste(c, params.client);
   const out = await campanas.ver(c, params.client, params.id, { esBigua: isBigua(user) });
+  out.pedir_a = paraPedir(user, (await c.query(`select modo, bots_activos from sdr.cliente_config where client_id = $1`, [params.client])).rows[0]);
   // La campaña de Dripify por defecto (la de la cuenta), para mostrar cuál usa la campaña si no elige
   // una propia. Sólo Biguá: es la que la edita, y el portal no lee la cuenta de Dripify.
   if (isBigua(user)) {
@@ -1502,13 +1584,13 @@ export const prospectosListar = async ({ user, params, body }) => {
 export const prospectoVer = async ({ user, params }) => {
   const { puedeMarcar } = await permisoLeads(user, params.client, { exigir: false });
   const r = await gestion.prospecto(params.client, params.id);
-  return { ...r, acciones: leads.accionesPersona(r.prospecto.estado, puedeMarcar) };
+  return { ...r, acciones: leads.accionesPersona(r.prospecto.estado, puedeMarcar), pedir_a: await botsParaPedir(user, params.client) };
 };
 
 export const cuentaVer = async ({ user, params }) => {
   await verCliente(user, params.client);
   const r = await gestion.cuenta(params.client, params.id);
-  return { ...r, acciones: leads.accionesCuenta(r.cuenta) };
+  return { ...r, acciones: leads.accionesCuenta(r.cuenta), pedir_a: await botsParaPedir(user, params.client) };
 };
 
 // ----- gestionar leads a mano (docs/38, G2): sumar una persona, corregirla y cambiar su estado o el
@@ -1669,6 +1751,106 @@ export const pedidosListar = async ({ user, params, body }) => {
   const b = V.pedidosListar(body ?? {});
   await verCliente(user, params.client);
   return gestion.pedidos(params.client, { bot: b.bot, campana_id: b.campana });
+};
+
+// ----- pedidos de una persona a un bot (docs/38, G3)
+
+// Entran en la misma cola que los pedidos entre bots (sdr.pedido) con origen «persona», quién y por
+// dónde. El bot lo lee como un pedido del operador, no como una regla: no saltea calibración,
+// aprobaciones ni controles del gateway (playbooks/comun.md, «Pedidos entre bots»).
+V.pedidoCrear = validator({ type: 'object', additionalProperties: false, required: ['para_bot', 'que'], properties: {
+  para_bot: { enum: BOTS_CATALOGO }, que: { type: 'string', minLength: 3, maxLength: 2000 }, por_que: { type: 'string', maxLength: 1000 },
+  prospecto: uuidOpcional, cuenta: uuidOpcional, campana: uuidOpcional, previa: { type: 'boolean' } } });
+
+// Biguá siempre; el cliente, sólo en autogestión y en su cliente (docs/38, decisión 2).
+async function permisoPedido(user, clientId) {
+  const modo = await scoped(user, clientId, async (c) => {
+    await clienteExiste(c, clientId);
+    return (await c.query(`select modo from sdr.cliente_config where client_id = $1`, [clientId])).rows[0]?.modo ?? null;
+  });
+  if (!modo) throw new GatewayError('sdr_inactivo', 'Este cliente todavía no tiene el SDR activo.', 409);
+  if (!isBigua(user) && modo !== 'autogestionado') {
+    throw new GatewayError('forbidden', 'En modo operado los pedidos a los bots los hace Biguá: contáselo al operador y se lo pide él.', 403);
+  }
+}
+
+// Sobre qué es el pedido: una persona (y con ella su cuenta y su campaña), una cuenta o una campaña.
+async function sobreDelPedido(c, clientId, b) {
+  const una = async (sql, id, que) => {
+    if (!id) return null;
+    const r = (await c.query(sql, [clientId, id])).rows[0];
+    if (!r) throw notFound(`No existe ${que} en este cliente.`);
+    return r;
+  };
+  const p = await una(`select id, nombre, cargo, estado, cuenta_id, campana_id from sdr.prospecto where client_id = $1 and id = $2`, b.prospecto, 'esa persona');
+  const cu = await una(`select id, nombre, dominio, estado, campana_id from sdr.cuenta where client_id = $1 and id = $2`, b.cuenta ?? p?.cuenta_id, 'esa cuenta');
+  if (p && b.cuenta && p.cuenta_id !== b.cuenta) throw errors.invalid('Esa persona no es de esa cuenta.');
+  const campanaId = b.campana ?? p?.campana_id ?? cu?.campana_id ?? null;
+  if (b.campana && p?.campana_id && p.campana_id !== b.campana) throw errors.invalid('Esa persona es de otra campaña.');
+  const k = await una(`select id, clave, nombre, estado from sdr.campana where client_id = $1 and id = $2`, campanaId, 'esa campaña');
+  return {
+    ...(p ? { persona: { id: p.id, nombre: p.nombre, cargo: p.cargo, estado: p.estado } } : {}),
+    ...(cu ? { cuenta: { id: cu.id, nombre: cu.nombre, dominio: cu.dominio, estado: cu.estado } } : {}),
+    ...(k ? { campana: { id: k.id, clave: k.clave, nombre: k.nombre, estado: k.estado } } : {}),
+  };
+}
+
+// A quién le llega: el bot, lo que tiene en cola y si una routine lo despierta por pedidos.
+async function destinoDelPedido(c, clientId, cfg, bot) {
+  const cola = (await c.query(
+    `select count(*)::int as n, count(*) filter (where origen = 'persona')::int as de_personas, min(creado_at) as desde
+       from sdr.pedido where client_id = $1 and para_bot = $2 and estado in ('pendiente', 'en_curso')`, [clientId, bot])).rows[0];
+  const r = (await rutinasConsulta(c, clientId, cfg)).find((x) => x.bot === bot && x.eventos.includes(EVENTOS.pedidos.texto));
+  const despierta = !r
+    ? 'No tiene una routine que se despierte por pedidos: lo toma en su próxima corrida por horario.'
+    : r.estado === 'ok'
+      ? `Lo despierta su routine «${r.nombre}» cuando consulta eventos_nuevos, dentro de su franja (${r.franja}).`
+      : `Su routine «${r.nombre}» se despierta por pedidos pero ${r.estado === 'nunca' ? 'todavía no consultó nunca' : 'no está consultando'}: ` +
+        'lo toma en su próxima corrida por horario.';
+  return {
+    a_quien: { bot, que_hace: CATALOGO_BOTS[bot]?.descripcion ?? null },
+    en_cola: { abiertos: cola.n, de_personas: cola.de_personas, desde: cola.desde },
+    despierta,
+  };
+}
+
+// A qué bots les puede pedir algo esta persona (pedido_crear), para el panel y las fichas; null si no
+// puede (un cliente en modo operado) o el SDR no está activo.
+const paraPedir = (user, cfg) => (!cfg || (!isBigua(user) && cfg.modo !== 'autogestionado') ? null
+  : (cfg.bots_activos ?? []).filter((b) => CATALOGO_BOTS[b] && !CATALOGO_BOTS[b].sinReglas)
+    .map((b) => ({ bot: b, que_hace: CATALOGO_BOTS[b].descripcion })));
+const botsParaPedir = async (user, clientId) => paraPedir(user, await scoped(user, clientId, async (c) => (await c.query(
+  `select modo, bots_activos from sdr.cliente_config where client_id = $1`, [clientId])).rows[0]));
+
+const COMO_LO_LEE = 'El bot lo lee como un pedido del operador, no como una regla: no saltea la calibración, las aprobaciones ni los ' +
+  'controles del gateway. Contesta en el pedido (pedidos_listar, o la ficha de la persona en el panel).';
+
+export const pedidoCrear = async ({ user, params, body, simular = false, via = 'panel' }) => {
+  const { previa, ...b } = V.pedidoCrear(body ?? {});
+  await permisoPedido(user, params.client);
+  const { sobre, destino } = await asOwner(async (c) => {
+    const cfg = (await c.query(`select * from sdr.cliente_config where client_id = $1`, [params.client])).rows[0];
+    if (CATALOGO_BOTS[b.para_bot]?.sinReglas) throw errors.invalid(`${b.para_bot} no toma pedidos del equipo: vive en otra cuenta de Grok.`);
+    if (!(cfg.bots_activos ?? []).includes(b.para_bot)) {
+      throw errors.invalid(`${b.para_bot} no está activo en este cliente. Los activos: ${(cfg.bots_activos ?? []).join(', ')}.`);
+    }
+    return { cfg, sobre: await sobreDelPedido(c, params.client, b), destino: await destinoDelPedido(c, params.client, cfg, b.para_bot) };
+  });
+  const que = b.que.trim();
+  if (simular || previa === true) {
+    return { vista_previa: true, ...destino, sobre, que, ...(b.por_que ? { por_que: b.por_que } : {}), como_lo_lee: COMO_LO_LEE,
+      aviso: 'Vista previa: no se pidió nada. Mostrásela a la persona y, con su OK, repetí la llamada con confirmar: true.' };
+  }
+  const r = await pedirABot(params.client, {
+    para_bot: b.para_bot, que, ...(b.por_que ? { por_que: b.por_que } : {}),
+    ...(sobre.persona ? { prospecto_id: sobre.persona.id } : {}), ...(sobre.cuenta ? { cuenta_id: sobre.cuenta.id } : {}),
+    ...(sobre.campana ? { campana_id: sobre.campana.id } : {}),
+  }, { bot: 'panel', tarea: via, persona: { email: user.email, rol: rolDe(user), via } });
+  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.pedido', { pedido: r.pedido.id, para_bot: b.para_bot, via }));
+  return {
+    pedido: { id: r.pedido.id, para_bot: r.pedido.para_bot, estado: r.pedido.estado, creado_at: r.pedido.creado_at },
+    ...destino, sobre, como_lo_lee: COMO_LO_LEE,
+  };
 };
 
 V.correcciones = validator({ type: 'object', additionalProperties: false, properties: {

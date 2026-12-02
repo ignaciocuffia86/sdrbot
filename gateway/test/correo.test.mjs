@@ -322,7 +322,7 @@ test('eventos_nuevos del orquestador: las aprobaciones que decide Biguá y los p
   assert.equal(r.total, antes.total + 3);
   const nuevos = r.items.filter((x) => !antes.items.some((y) => y.id === x.id));
   assert.deepEqual(nuevos.map((x) => x.evento), ['pedidos', 'aprobaciones', 'aprobaciones'], 'del más nuevo al más viejo');
-  assert.deepEqual(nuevos[0], { id: `pedidos:${pedido.id}`, evento: 'pedidos', at: nuevos[0].at, pedido_id: pedido.id, de_bot: 'linkedin' });
+  assert.deepEqual(nuevos[0], { id: `pedidos:${pedido.id}`, evento: 'pedidos', at: nuevos[0].at, pedido_id: pedido.id, de_bot: 'linkedin', origen: 'bot' });
   assert.deepEqual(nuevos.slice(1).map((x) => x.tipo), ['respuesta_positivo', 'calibracion_mail']);
 
   // El pedido al correo despierta a su routine de respuestas, no a la del orquestador.

@@ -35,7 +35,9 @@ empezar y sus comprobaciones una por una (listo o falta, y qué falta).
 **Activar el SDR pide dos cosas**: la zona horaria del cliente y quién aprueba los mensajes. Lo demás
 arranca con lo recomendado (el equipo `orquestador, senales, redactor, linkedin, correo`, calibración
 de 20 mails, canal de reglas estable, operado por Biguá) y se cambia en «Opciones avanzadas», que es
-el mismo formulario de Administración → Operación.
+el mismo formulario de Administración → Operación. Para un cliente que ya tiene el SDR, ese
+formulario muestra antes de guardar qué cambia para los bots (`38` §5.4); desde Claude es
+`sdr_config_editar`, con la misma vista previa.
 
 Los pasos que se comprueban con datos no se pueden marcar listos a mano. El usuario de ASCI del bot
 dejó de ser un paso: es una línea del archivo para Grok, junto al conector que lo usa.

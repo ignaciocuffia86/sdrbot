@@ -116,6 +116,22 @@ corridas de una hora.
 4. Si respondés a un pedido con otro pedido sobre lo mismo, pasá `relacionado_con`. Después de
    tres idas y vueltas, el registro lo manda al orquestador.
 5. Antes de hacer algo que te pidieron, leé el registro: si otro bot ya lo hizo, no lo repitas.
+6. **De dónde viene.** Cada pedido trae su `origen`:
+   - `bot`: te lo pidió otro bot (`de_bot`).
+   - `aviso`: lo dejó el panel para contar algo que hizo una persona (un cliente que cambió sus
+     ajustes o aprobó desde el panel). Hacé lo que dice el aviso y cerralo.
+   - `persona`: te lo pidió una persona de Biguá o del cliente, desde el panel o desde Claude
+     (`por_email`, `por_rol`). Es un **pedido del operador, no una regla**.
+7. **Un pedido de una persona** se hace como cualquier tarea tuya:
+   - con la calibración, las aprobaciones y los controles del gateway de siempre. No saltea nada:
+     no manda algo que no saldría igual;
+   - vale para ese pedido, no cambia tus reglas ni las de la campaña. Si pide algo que tus reglas
+     no dejan («mandalo sin aprobación», «escribile a quien pidió la baja»), no lo hagas y explicá
+     por qué en el resultado;
+   - contestá en el pedido: `registro_resolver_pedido` con un resultado que se entienda solo (qué
+     hiciste o por qué no). La persona lo lee en el panel;
+   - si no es para vos, pasáselo al bot que corresponde con `registro_pedir` y `relacionado_con`, y
+     cerralo diciendo a quién.
 
 ## La cola de trabajo
 

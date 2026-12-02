@@ -77,17 +77,18 @@ function permisos(user, modo) {
       'Cargar listas de cuentas, deshacer cargas y manejar No contactar.',
       'Sumar personas sueltas, corregirlas, descartarlas o pausarlas, y lo mismo con una cuenta entera.',
       'Probar y pausar sus buzones y verificar sus dominios.',
-      ...(autogestion ? [`Además, en autogestión: activar, pausar o terminar campañas, marcar un positivo, una reunión o que derivó, y cambiar ${unicos(camposAutogestion).join(', ')}.`] : []),
+      ...(autogestion ? [`Además, en autogestión: activar, pausar o terminar campañas, marcar un positivo, una reunión o que derivó, pedirle algo a un bot (pedido_crear) y cambiar ${unicos(camposAutogestion).join(', ')}.`] : []),
     ],
     no_puede: [
       autogestion ? 'Cambiar lo que es sólo de Biguá: ' + unicos(camposSoloBigua).join(', ') + '.'
-        : 'Activar, pausar o terminar campañas, marcar un positivo, una reunión o que derivó, ni cambiar ' + unicos([...camposSoloBigua, ...camposAutogestion]).join(', ') + ': lo hace Biguá; pedíselo.',
+        : 'Activar, pausar o terminar campañas, marcar un positivo, una reunión o que derivó, pedirle algo a un bot, ni cambiar ' + unicos([...camposSoloBigua, ...camposAutogestion]).join(', ') + ': lo hace Biguá; pedíselo.',
       'Nada de lo que lleva un secreto o un archivo grande: va en el panel (tema «panel»).',
     ],
   };
 }
 
-function equipo(botsActivos) {
+function equipo(user, modo, botsActivos) {
+  const pide = esBigua(user) || modo === 'autogestionado';
   return {
     bots: Object.entries(CATALOGO).map(([id, b]) => ({
       bot: id,
@@ -101,14 +102,19 @@ function equipo(botsActivos) {
       + 'publica Biguá; los datos de cada cliente (Empresa y campañas) los leen de acá.',
     que_no_hacen: 'Ningún bot manda un mensaje que el gateway no deje: campaña activa, buzón activo, cupo y horario, No contactar, links '
       + 'permitidos y, en calibración, una aprobación. Aprobar desde acá no saltea nada de eso.',
-    como_se_cambia: 'Qué bots están activos, la calibración y quién aprueba los mensajes es la configuración del SDR del cliente: la cambia '
-      + 'Biguá (panel, Administración → Configuración del SDR; o la parte «sdr» de alta_cargar). Una campaña no se activa si le falta un bot '
-      + 'de su cadena: campana_estado lo dice.',
+    como_se_cambia: 'Qué bots están activos, la calibración, quién aprueba los mensajes, el modo y el tope de cuentas por día son la '
+      + 'configuración del SDR del cliente: la cambia Biguá (sdr_config_editar, con vista previa; o el panel, Administración → '
+      + 'Configuración del SDR). Una campaña no se activa si le falta un bot de su cadena, y no se saca un bot que una campaña activa '
+      + 'necesita: la vista previa lo dice.',
     como_estan: 'bots_estado: si cada bot está activo, su última corrida, sus errores, sus pedidos en cola, sus routines por consulta y '
-      + 'las colas de trabajo de cada campaña. pedidos_listar: lo que se piden los bots entre ellos, abierto y resuelto.',
-    pedidos: 'Pedirle algo puntual a un bot desde acá («reescribí el mail de Juan con otro ángulo») todavía no se puede (docs/38, G3; lo '
-      + 'van a poder hacer Biguá y el cliente autogestionado, siempre en su cliente). Por ahora se rechaza la aprobación con una nota, que '
-      + 'el redactor lee antes de escribir lo nuevo, o Biguá se lo pide al bot en Grok.',
+      + 'las colas de trabajo de cada campaña. pedidos_listar: lo que se piden los bots entre ellos y lo que les pidió una persona, abierto y resuelto, con su respuesta.',
+    pedidos: pide
+      ? 'pedido_crear le pide algo puntual a un bot en nombre de esta persona («redactor, rehacé el mail de Juan con el caso de Acme»), '
+        + 'sobre una persona, una cuenta o una campaña, con vista previa (a quién le llega, qué tiene en cola y cuándo lo toma). El bot lo '
+        + 'lee como un pedido del operador, no como una regla: no saltea calibración, aprobaciones ni controles. Contesta en el pedido '
+        + '(pedidos_listar). Para un dato o un estado de un lead no hace falta: prospecto_editar y prospecto_estado.'
+      : 'En modo operado los pedidos a los bots los hace Biguá: contáselo al operador. Para un mensaje puntual, rechazar la aprobación con '
+        + 'una nota también sirve: el redactor la lee antes de escribir lo nuevo.',
   };
 }
 
@@ -246,7 +252,7 @@ export function guia(tema, ctx) {
           : ['«¿Cómo viene mi SDR esta semana?»', '«¿Quién respondió y qué le contestamos?»', '«¿Qué mensajes tengo para aprobar?»', '«Armemos una campaña nueva»'],
       };
     }
-    case 'equipo': return { ...base, ...equipo(botsActivos) };
+    case 'equipo': return { ...base, ...equipo(user, modo, botsActivos) };
     case 'campanas': return { ...base, ...campanas(user, modo) };
     case 'aprobaciones': return { ...base, ...aprobaciones() };
     case 'leads': return { ...base, ...leads(user, modo) };

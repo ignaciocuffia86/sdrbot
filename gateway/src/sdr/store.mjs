@@ -958,15 +958,22 @@ export async function pedir(clientId, a, meta) {
       const p = a.prospecto_id ? await prospectoDe(c, clientId, a.prospecto_id) : null;
       campanaId = (await enCampana.resolver(c, clientId, { clave: a.campana, prospecto: p })).id;
     }
+    // De dónde viene (docs/38, G3): otro bot, un aviso del gateway (lo que manda el panel) o una persona,
+    // que lo pide con su mail y su rol desde el panel o desde Claude (meta.persona; sólo el gateway).
+    const persona = meta.persona ?? null;
+    const origen = persona ? 'persona' : meta.bot === 'panel' ? 'aviso' : 'bot';
+    const de = persona ? 'persona' : meta.bot;
     const { rows } = await c.query(
       `insert into sdr.pedido (client_id, de_bot, para_bot, prospecto_id, que, por_que, para_cuando, relacionado_con, idas, escalado,
-                               campana_id)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning *`,
-      [clientId, meta.bot, para, a.prospecto_id ?? null, a.que, a.por_que ?? null, a.para_cuando ?? null,
-        a.relacionado_con ?? null, idas, escalado, campanaId]);
+                               campana_id, origen, por_email, por_rol, via, cuenta_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning *`,
+      [clientId, de, para, a.prospecto_id ?? null, a.que, a.por_que ?? null, a.para_cuando ?? null,
+        a.relacionado_con ?? null, idas, escalado, campanaId, origen, persona?.email ?? null, persona?.rol ?? null,
+        persona?.via ?? null, a.cuenta_id ?? null]);
     if (a.prospecto_id) {
       await insertarEvento(c, clientId, { tipo: 'pedido', prospecto_id: a.prospecto_id,
-        datos: { pedido: rows[0].id, de: meta.bot, para, que: a.que, escalado } }, { ...meta, version: await versionActual(c, clientId) });
+        datos: { pedido: rows[0].id, de, para, que: a.que, escalado, ...(persona ? { origen, por: persona.email, rol: persona.rol } : {}) } },
+      { ...meta, version: await versionActual(c, clientId) });
     }
     return {
       pedido: rows[0],
