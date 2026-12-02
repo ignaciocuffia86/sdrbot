@@ -677,6 +677,12 @@ export async function reanudar(clientId, prospectoId, meta) {
     const p = await prospectoEn(c, clientId, prospectoId);
     const no = (msg) => new GatewayError('prospecto_cerrado', `No se reanuda: ${msg}`, 409);
     if (!ESTADOS_REANUDABLES.includes(p.estado)) throw no(`la persona está en estado ${p.estado}.`);
+    // Una secuencia vuelve a correr sólo si su campaña está activa: con la campaña en borrador,
+    // pausada o terminada, LinkedIn queda frenado (Vercel Security Review, hallazgo 40). Activar una
+    // campaña es de Biguá en modo operado; reanudar a una persona no puede saltearlo.
+    if (!p.campana_id) throw no('la persona no está en ninguna campaña.');
+    const { rows: [k] } = await c.query(`select nombre, estado from sdr.campana where client_id = $1 and id = $2`, [clientId, p.campana_id]);
+    if (k?.estado !== 'activa') throw no(`su campaña${k ? ` «${k.nombre}»` : ''} no está activa${k ? ` (está ${k.estado})` : ''}: LinkedIn sigue frenado hasta que se active.`);
     // Una baja registrada vale aunque el estado haya cambiado después, y por cualquier canal.
     const { rowCount: baja } = await c.query(
       `select 1 from sdr.evento where client_id = $1 and prospecto_id = $2 and tipo = 'baja' limit 1`, [clientId, p.id]);

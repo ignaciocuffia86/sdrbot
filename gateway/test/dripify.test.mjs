@@ -498,6 +498,15 @@ test('freno cruzado: si responde por mail o pide la baja, sale de la campaña de
   // No se vuelve a frenar.
   assert.deepEqual(await dripify.frenarPendientes(C), []);
 
+  // Con su campaña pausada no se reanuda: LinkedIn sigue frenado hasta que se active (hallazgo 40).
+  const { rows: [kb] } = await sql(`select campana_id from sdr.prospecto where id = $1`, [P.beto.id]);
+  await sql(`update sdr.campana set estado = 'pausada' where id = $1`, [kb.campana_id]);
+  const pausada = await call(tok.c, 'dripify_reanudar', { prospecto_id: P.beto.id, bot: 'linkedin', tarea: 'respuestas' });
+  assert.equal(pausada.status, 409);
+  assert.match(pausada.error.message, /no está activa/);
+  assert.ok(mock.s.blacklist.has(mock.s.leads.get('beto-ti').id), 'sigue en la lista negra de Dripify');
+  await sql(`update sdr.campana set estado = 'activa' where id = $1`, [kb.campana_id]);
+
   // Reanudar lo saca de la lista negra.
   await ok(tok.c, 'dripify_reanudar', { prospecto_id: P.beto.id, bot: 'linkedin', tarea: 'respuestas' });
   assert.ok(!mock.s.blacklist.has(mock.s.leads.get('beto-ti').id));
