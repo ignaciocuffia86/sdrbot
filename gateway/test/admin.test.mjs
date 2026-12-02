@@ -934,8 +934,11 @@ test('alta: el paso de los bots se marca solo con lo que hacen los bots en el ga
   assert.equal(kit.version, 'adm-grok-1');
   assert.match(kit.markdown, /SDR · plan del día/);
   assert.match(kit.markdown, /\| `redactor` \| SDR · textos \| `15 9 \* \* 1-5` \| respaldo de la routine por consulta \|/);
-  assert.match(kit.markdown, /\| `redactor` \| SDR · textos · evento \| `bot: redactor, tarea: diaria` \| una cuenta quedó con contactos; otro bot o el panel le dejó un pedido \| `\* 8-17 \* \* 1-5` \|/);
-  assert.match(kit.markdown, /En el chat de cada uno de estos bots \(Redactor\)/);
+  // Un mensaje por bot, con sus routines por consulta, sus argumentos y su franja, para pegar en su chat.
+  assert.match(kit.markdown, /### En el chat de Redactor · `redactor`/);
+  assert.match(kit.markdown, /- \*\*SDR · textos · evento\*\*: se despierta cuando una cuenta quedó con contactos, o cuando otro bot o el panel le dejó un pedido\. Argumentos `bot: redactor, tarea: diaria`; franja `\* 8-17 \* \* 1-5`\./);
+  assert.match(kit.markdown, /```\nCreá tus routines del SDR por consulta\.[^`]*\n- SDR · textos · evento: argumentos bot redactor, tarea diaria; franja \* 8-17 \* \* 1-5\.\n[^`]*Probalas desde este chat[^`]*```/);
+  assert.doesNotMatch(kit.markdown, /En el chat de Director/, 'el orquestador no tiene routines por consulta en esta versión');
   assert.match(kit.markdown, /Con estos 2 bots quedan 4 lugares/);
   assert.doesNotMatch(kit.markdown, /despertador|webhook/i, 'ya no hay despertadores');
   assert.doesNotMatch(kit.markdown, /mgw_[A-Za-z0-9]/);

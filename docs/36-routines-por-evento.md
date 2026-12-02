@@ -141,8 +141,8 @@ Dripify; ya no despierta a nadie.
 
 `kit_grok.mjs`: sin notas de trabajo; un solo nombre por bot; el grupo con el límite de 6 (cuántos
 lugares quedan); las routines de horario («Hacé el alta», con la zona del cliente); las routines por
-consulta, con el mensaje que el operador escribe en el chat de cada bot y la tabla de argumentos,
-eventos y franjas; y la comprobación.
+consulta, con un apartado por bot: qué lo despierta, sus argumentos y su franja, y el mensaje listo
+para pegar en su chat, que nombra sus routines; y la comprobación.
 
 `playbooks/orquestador/alta.md`, `playbooks/comun.md` («Tus routines»): el Director crea sus
 routines de horario y les pide a los demás las suyas, con la zona del cliente; las de consulta van

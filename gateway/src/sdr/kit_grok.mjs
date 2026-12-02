@@ -96,9 +96,18 @@ export const MAX_GRUPO = 6;
 // Los mensajes que el operador (o el Director) le escribe a cada bot para crear sus routines.
 export const mensajeHorario = (zona) => 'Creá tus routines del SDR de horario: llamá reglas_alta y creá o actualizá sólo las tuyas ' +
   `con disparo horario, con el cron, el timing y el prompt tal cual. Guardalas en la zona ${zona}, no en la del operador. Avisame cuando estén.`;
-export const mensajeConsulta = (zona) => 'Creá tus routines del SDR de consulta: llamá reglas_alta y creá o actualizá sólo las tuyas ' +
-  'con disparo consulta, como consulta automática (event source) de la herramienta eventos_nuevos con sus argumentos, la franja ' +
-  `(wakeAt), el timing y el prompt tal cual. Guardalas en la zona ${zona}, no en la del operador. Probalas desde este chat y avisame cuando estén.`;
+// El de consulta es uno por bot y nombra sus routines, con sus argumentos y su franja: se pega tal cual
+// en el chat de ese bot (Grok sólo deja crearlas desde ahí).
+export const mensajeConsulta = (zona, rutinas) => [
+  'Creá tus routines del SDR por consulta. Llamá reglas_alta y, de las tuyas con disparo consulta, creá o actualizá estas como ' +
+  'consulta automática (event source) de la herramienta eventos_nuevos del conector SDRBOT, con los argumentos, la franja (wakeAt), ' +
+  'el timing y el prompt tal cual:',
+  '',
+  ...rutinas.map((r) => `- ${r.nombre}: argumentos bot ${r.bot}, tarea ${r.tarea}; franja ${r.franja}.`),
+  '',
+  `Guardalas en la zona ${zona}, no en la del operador. No les pongas horario: el horario va en otra routine. ` +
+  'Probalas desde este chat y contame qué devolvió la prueba.',
+].join('\n');
 
 // d: { cliente, cliente_id, zona_horaria, version, bots: [ids activos], rutinas: las routines de Grok
 //      (rutinasDeGrok, eventos.mjs), operador: el texto de «Lo que hace el operador» de las reglas
@@ -184,10 +193,15 @@ export function armarKit(d) {
       '(`wakeAt`) y despierta al bot cuando aparece algo nuevo. Fuera de la franja no consulta; al abrirla, trae lo que se juntó (hasta 20 ítems). ' +
       'El horario de respaldo del paso 5 cubre lo que se pierda.', '',
       '**Sólo se crean y se prueban desde el chat del operador con cada bot**: no las crea el Director ni se piden por el grupo. ' +
-      `En el chat de cada uno de estos bots (${conConsulta.map(nombre).join(', ')}), el operador escribe:`, '', ...bloque(mensajeConsulta(zona)), '',
-      `Tienen que quedar estas (franjas en la zona ${zona}). Cada una consulta \`eventos_nuevos\` con su bot y su tarea:`, '',
-      '| Bot | Routine | Argumentos | Se despierta cuando | Franja (`wakeAt`) |', '|---|---|---|---|---|',
-      ...consulta.map((r) => `| \`${r.bot}\` | ${r.nombre} | \`bot: ${r.bot}, tarea: ${r.tarea}\` | ${r.cuando.join('; ')} | \`${r.franja}\` |`), '',
+      'Entrá al chat de cada bot de esta lista y pegale su mensaje, tal cual. Cuando conteste, revisá que la prueba no haya dado error ' +
+      `y que la routine haya quedado en la zona ${zona}.`, '');
+    for (const b of conConsulta) {
+      const suyas = consulta.filter((r) => r.bot === b);
+      L.push(`### En el chat de ${nombre(b)} · \`${b}\``, '',
+        ...suyas.map((r) => `- **${r.nombre}**: se despierta cuando ${r.cuando.join(', o cuando ')}. Argumentos \`bot: ${r.bot}, tarea: ${r.tarea}\`; franja \`${r.franja}\`.`), '',
+        ...bloque(mensajeConsulta(zona, suyas)), '');
+    }
+    L.push(
       'Hasta que estén, cada bot corre sólo con su horario.', '');
   } else {
     L.push('Ninguna routine de estos bots se despierta por consulta.', '');
