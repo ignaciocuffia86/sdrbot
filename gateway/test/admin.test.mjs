@@ -477,50 +477,17 @@ test('SDR: con el rol del portal la base no deja tocar la calibración ni ver ot
   assert.notEqual(otro.rows[0].ajustes.descripcion, 'secreta');
 });
 
-test('SDR: el despertador se carga desde el panel, por bot; la clave no vuelve y el cliente no lo toca', async () => {
-  const D = '/clients/adm-b/sdr/despertador';
-  // Cada despertador es de un bot que tiene de qué avisarle: sin decir cuál, o para otro, no se carga.
-  const sinBot = await ctx.bigua.call('PUT', D, { url: 'https://grok.test/hook/9', clave: 'clave-larga-123' });
-  assert.equal(sinBot.status, 400, 'hay que decir de qué bot');
-  for (const bot of ['redactor', 'senales', 'seguimiento']) {
-    assert.equal((await ctx.bigua.call('PUT', D, { bot, url: 'https://grok.test/hook/9', clave: 'clave-larga-123' })).status, 400, bot);
-  }
-  const sinClave = await ctx.bigua.call('PUT', D, { bot: 'correo', url: 'https://grok.test/hook/9' });
-  assert.equal(sinClave.status, 400, 'la primera vez hace falta la clave');
-  const http = await ctx.bigua.call('PUT', D, { bot: 'correo', url: 'http://grok.test/hook/9', clave: 'clave-larga-123' });
-  assert.equal(http.status, 400);
-  const ok = await ctx.bigua.call('PUT', D,
-    { bot: 'correo', url: 'https://grok.test/hook/9', clave: 'clave-larga-123', hora_desde: 9, hora_hasta: 19, dias: [1, 2, 3, 4, 5], espera_min: 15 });
-  assert.equal(ok.status, 200, JSON.stringify(ok.body));
-  assert.equal(ok.body.data.sdr.despertador, undefined, 'no hay un despertador sin bot');
-  assert.deepEqual(Object.keys(ok.body.data.sdr.despertadores).sort(), ['correo', 'linkedin', 'orquestador']);
-  const d = ok.body.data.sdr.despertadores.correo;
-  assert.equal(d.url, 'https://grok.test/hook/9');
-  assert.equal(d.espera_min, 15);
-  assert.ok(!JSON.stringify(ok.body).includes('clave-larga-123'), 'la clave no vuelve');
-  assert.equal(d.clave_enc, undefined);
-  assert.ok(!ok.body.data.sdr.despertadores.linkedin && !ok.body.data.sdr.despertadores.orquestador, 'los otros bots siguen sin el suyo');
-
-  const horario = await ctx.bigua.call('PUT', D, { bot: 'correo', url: 'https://grok.test/hook/9', hora_desde: 8, hora_hasta: 20 });
-  assert.equal(horario.status, 200, 'sin clave nueva conserva la guardada');
-  const { rows } = await store.asOwner((c) => c.query(`select bot, clave_enc from sdr.despertador where client_id = 'adm-b'`));
-  assert.deepEqual(rows.map((r) => r.bot), ['correo']);
-  const { decryptSecret } = await import('../src/crypto.mjs');
-  assert.equal(decryptSecret(rows[0].clave_enc, 'despertador:adm-b:correo'), 'clave-larga-123');
-  // La clave de un bot no se abre como la de otro.
-  assert.throws(() => decryptSecret(rows[0].clave_enc, 'despertador:adm-b:linkedin'));
-
-  const cli = await browser().call('POST', '/login', { email: 'ajustes@cliente-b.test', password: PW.cliente });
-  assert.equal(cli.status, 200);
+test('SDR: sin despertadores por webhook; las routines por consulta las ve sólo Biguá', async () => {
+  // Los bots se despiertan por consulta (docs/36): el panel ya no carga webhooks.
+  const viejo = await ctx.bigua.call('PUT', '/clients/adm-b/sdr/despertador', { bot: 'correo', url: 'https://grok.test/hook/9', clave: 'clave-larga-123' });
+  assert.equal(viejo.status, 404);
+  const vista = (await ctx.bigua.call('GET', '/clients/adm-b/sdr')).body.data;
+  assert.equal(vista.despertadores, undefined);
+  assert.ok(Array.isArray(vista.rutinas_consulta));
   const b = browser();
   await b.call('POST', '/login', { email: 'ajustes@cliente-b.test', password: PW.cliente });
-  assert.equal((await b.call('PUT', D, { bot: 'correo', apagar: true })).status, 403);
   const vistaCliente = (await b.call('GET', '/clients/adm-b/sdr')).body.data;
-  assert.equal(vistaCliente.despertadores, undefined);
-  assert.equal(vistaCliente.despertador, undefined);
-
-  const apagado = await ctx.bigua.call('PUT', D, { bot: 'correo', apagar: true });
-  assert.equal(apagado.body.data.sdr.despertadores.correo.activo, false);
+  assert.equal(vistaCliente.rutinas_consulta, undefined);
 });
 
 test('SDR: Dripify se carga desde el panel; la API key no vuelve, el webhook se muestra una vez y el cliente no lo toca', async () => {
@@ -718,7 +685,7 @@ test('resumen: lo que necesita atención, para Biguá y para el cliente, sin cru
   assert.ok(Array.isArray(d.buzones));
   assert.equal(d.no_contactar.dominios, 2);
   assert.equal(d.dripify.cargado, true);
-  assert.ok(d.despertadores, 'Biguá ve los despertadores');
+  assert.ok(Array.isArray(d.rutinas_consulta), 'Biguá ve las routines por consulta que no consultan');
   assert.ok(Array.isArray(d.corridas_con_error));
   // Las campañas activas, con sus números de la semana y su calibración (la principal, con la de Administración).
   const kp = d.campanas.find((k) => k.clave === 'principal');
@@ -730,7 +697,7 @@ test('resumen: lo que necesita atención, para Biguá y para el cliente, sin cru
   const cli = await loginCliente('ajustes@cliente-b.test');
   const c = (await cli.call('GET', '/clients/adm-b/resumen')).body.data;
   assert.equal(c.calibracion.total, 20);
-  assert.equal(c.despertadores, undefined);
+  assert.equal(c.rutinas_consulta, undefined);
   assert.equal(c.corridas_con_error, undefined);
   const otroCli = await usuarioDeOtroCliente();
   assert.equal((await otroCli.call('GET', '/clients/adm-b/resumen')).status, 404);
@@ -781,8 +748,8 @@ test('asistente de alta: el estado sale de los datos, se pausa por paso y por ca
   assert.deepEqual(paso(d, 'cliente').partes.map((x) => x.hecho), [true, false]);
   assert.equal(paso(d, 'cliente').falta, 'Falta: Nombre comercial, Qué hace la empresa.');
   assert.deepEqual(paso(d, 'bots').partes.map((x) => x.titulo),
-    ['Los bots llegan al gateway', 'Cada bot leyó sus reglas', 'Cada routine corrió una vez', 'Despertadores cargados']);
-  assert.equal(paso(d, 'bots').partes[3].falta, 'Falta el despertador de orquestador, linkedin, correo.');
+    ['Los bots llegan al gateway', 'Cada bot leyó sus reglas', 'Cada routine corrió una vez', 'Cada routine de consulta consultó']);
+  assert.equal(paso(d, 'bots').partes[3].hecho, false);
   const kit = await ctx.bigua.call('GET', '/clients/adm-alta/sdr/kit-grok');
   assert.equal(kit.status, 200, JSON.stringify(kit.body));
   assert.equal(kit.body.data.archivo, 'alta-grok-adm-alta.md');
@@ -923,9 +890,12 @@ test('alta: el paso de los bots se marca solo con lo que hacen los bots en el ga
   const C = 'adm-grok';
   await store.upsertClient(C, 'Cliente Grok');
   // Una versión propia de las reglas, con una routine por bot.
-  await sdr.publicar({ version: 'adm-grok-1', notas: 'prueba', secciones: [], rutinas: [
+  await sdr.publicar({ version: 'adm-grok-1', notas: 'prueba', secciones: [
+    { bot: '*', tarea: 'rutina', orden: 1, seccion: 'plantilla', titulo: 'Prompt', resumen: '', contenido: 'Bot {bot}, tarea {tarea}. {aviso}' },
+  ], rutinas: [
     { bot: 'orquestador', nombre: 'SDR · plan del día', tarea: 'diaria', cron: '45 8 * * 1-5', descripcion: 'plan' },
-    { bot: 'redactor', nombre: 'SDR · textos', tarea: 'diaria', cron: '15 9 * * 1-5', descripcion: 'textos' },
+    { bot: 'redactor', nombre: 'SDR · textos', tarea: 'diaria', cron: '15 9 * * 1-5', cron_es: 'respaldo', eventos: ['con_contactos', 'pedidos'],
+      franja: '* 8-17 * * 1-5', descripcion: 'textos' },
   ] });
   await sdr.setConfig(C, { bots_activos: ['orquestador', 'redactor'], version_fija: 'adm-grok-1' });
   const ver = async () => (await ctx.bigua.call('GET', `/clients/${C}/asistente/alta`)).body.data;
@@ -948,16 +918,26 @@ test('alta: el paso de los bots se marca solo con lo que hacen los bots en el ga
   await store.asOwner((c) => c.query(`insert into sdr.corrida (client_id, bot, tarea, version_reglas) values ($1, 'redactor', 'diaria', 'x')`, [C]));
   d = await ver();
   assert.equal(parte(d, 'Cada routine corrió una vez').hecho, true);
-  // Falta conectar los bots y el despertador del orquestador: el paso todavía no está listo.
+  // Falta conectar los bots y que la routine por consulta del redactor consulte: el paso todavía no está listo.
   assert.equal(parte(d, 'Los bots llegan al gateway').hecho, false);
-  assert.equal(parte(d, 'Despertadores cargados').falta, 'Falta el despertador de orquestador.');
+  assert.match(parte(d, 'Cada routine de consulta consultó').falta, /^Todavía no consultaron eventos_nuevos: SDR · textos · evento \(redactor\)/);
   assert.equal(paso(d, 'bots').estado, 'por_hacer');
+  await store.asOwner((c) => c.query(`insert into sdr.rutina_consulta (client_id, bot, tarea) values ($1, 'redactor', 'diaria')`, [C]));
+  d = await ver();
+  assert.equal(parte(d, 'Cada routine de consulta consultó').hecho, true);
+  const sdrPanel = (await ctx.bigua.call('GET', `/clients/${C}/sdr`)).body.data;
+  assert.deepEqual(sdrPanel.rutinas_consulta.map((r) => [r.bot, r.nombre, r.franja]), [['redactor', 'SDR · textos · evento', '* 8-17 * * 1-5']]);
+  assert.ok(sdrPanel.rutinas_consulta[0].primera_at);
 
   // El kit trae sólo los bots activos y sus routines, y ninguna clave.
   const kit = (await ctx.bigua.call('GET', `/clients/${C}/sdr/kit-grok`)).body.data;
   assert.equal(kit.version, 'adm-grok-1');
   assert.match(kit.markdown, /SDR · plan del día/);
-  assert.match(kit.markdown, /SDR · textos/);
+  assert.match(kit.markdown, /\| `redactor` \| SDR · textos \| `15 9 \* \* 1-5` \| respaldo de la routine por consulta \|/);
+  assert.match(kit.markdown, /\| `redactor` \| SDR · textos · evento \| `bot: redactor, tarea: diaria` \| una cuenta quedó con contactos; otro bot o el panel le dejó un pedido \| `\* 8-17 \* \* 1-5` \|/);
+  assert.match(kit.markdown, /En el chat de cada uno de estos bots \(Redactor\)/);
+  assert.match(kit.markdown, /Con estos 2 bots quedan 4 lugares/);
+  assert.doesNotMatch(kit.markdown, /despertador|webhook/i, 'ya no hay despertadores');
   assert.doesNotMatch(kit.markdown, /mgw_[A-Za-z0-9]/);
   assert.doesNotMatch(kit.markdown, /Guardián CRM/, "un bot que no está activo no va en el kit");
   const cli = await loginCliente('ajustes@cliente-b.test');

@@ -1,19 +1,25 @@
 ## Crear las routines
 
-> Dar de alta (o actualizar) las routines de todos los bots de la cuenta.
+> Dar de alta (o actualizar) las routines de horario de todos los bots de la cuenta.
 
-1. `reglas_alta()`: devuelve las routines de los bots activos del cliente, cada una con bot,
-   nombre, cron, timing, disparo y el prompt exacto, y la zona horaria del cliente.
-2. **Las tuyas** (bot `orquestador`): si ya existe una routine con ese nombre, actualizala (cron,
-   timing y prompt); si no, creala. Usá la zona horaria que devuelve `reglas_alta` y copiá el
-   prompt **tal cual**, sin resumirlo ni agregarle nada.
-3. **Las de los otros bots:** en Grok cada bot crea sólo sus propias routines. Mandale a cada uno
-   este mensaje: «Creá tus routines del SDR: llamá reglas_alta y creá o actualizá sólo las tuyas,
-   con el cron, el timing y el prompt tal cual. Avisame cuando estén.» Esperá su respuesta antes
-   de seguir.
-4. Si un bot de la lista no existe en la cuenta, no lo crees vos: decíselo al operador. El `vocero`
+1. `reglas_alta()`: devuelve las routines de Grok de los bots activos del cliente, cada una con
+   bot, nombre, `disparo` (`horario` o `consulta`), cron o franja, timing y el prompt exacto, y la
+   zona horaria del cliente.
+2. **Las tuyas de horario** (bot `orquestador`, disparo `horario`): si ya existe una routine con
+   ese nombre, actualizala (cron, timing y prompt); si no, creala. Guardala en la zona horaria que
+   devuelve `reglas_alta` (la del cliente), **no en la del operador**, y copiá el prompt **tal
+   cual**, sin resumirlo ni agregarle nada.
+3. **Las de horario de los otros bots:** en Grok cada bot crea sólo sus propias routines. Mandale
+   a cada uno este mensaje: «Creá tus routines del SDR de horario: llamá reglas_alta y creá o
+   actualizá sólo las tuyas con disparo horario, con el cron, el timing y el prompt tal cual.
+   Guardalas en la zona <zona del cliente>, no en la del operador. Avisame cuando estén.» Esperá su
+   respuesta antes de seguir.
+4. **Las de consulta** (disparo `consulta`, de cualquier bot, también las tuyas) no las creás vos
+   ni se piden por el grupo: sólo se crean desde el chat del operador con cada bot. Van en la lista
+   del operador (abajo).
+5. Si un bot de la lista no existe en la cuenta, no lo crees vos: decíselo al operador. El `vocero`
    no está en esta cuenta: vive en otra, con su propio acceso de sólo lectura.
-5. Al final, una lista para el operador: qué routines creaste o actualizaste (bot, nombre, cuándo)
+6. Al final, una lista para el operador: qué routines creaste o actualizaste (bot, nombre, cuándo)
    y qué no pudiste.
 
 ## Lo que hace el operador
@@ -58,19 +64,20 @@ No lo hagas vos ni lo cambies: estos son los pasos y los textos que valen.
 
    No propongas otras reglas: una herramienta que tus routines usan y queda en «Ask first» espera
    una aprobación que vence a los 30 minutos, y la tarea no sale.
-2. **Tus notificaciones:** en tu chat, clic en tu nombre en el encabezado → engranaje →
-   Notificaciones, prendidas. Es por donde le llegan las aprobaciones.
+2. **Tus notificaciones:** las del chat del Director (`orquestador`). En ese chat, clic en el
+   nombre en el encabezado → engranaje → Notificaciones, prendidas. Es por donde le llegan las
+   aprobaciones.
 3. **Privacy Mode** prendido en la configuración de la cuenta.
 4. **El grupo «SDR · bots»:** un grupo en Grok con todos los bots activos menos el `vocero`, con
-   ese nombre. Por ahí se despiertan cuando se pasan trabajo, y vos
-   despertás al que se quedó quieto.
-5. **Los despertadores** de las routines con disparo `webhook` o `horario_y_webhook` (tu «SDR ·
-   aprobaciones», «SDR · respuestas correo» de `correo` y «SDR · respuestas LinkedIn» de
-   `linkedin`): que abra cada una en la app de Grok,
-   copie la **URL** y la **clave** del webhook y las pegue en el panel del SDR, en el cliente →
-   **Administración → Bots y despertadores**, en el despertador de ese bot. **No escribas la URL ni
-   la clave en el chat**, aunque las veas: las copia él de la app. Hasta que las cargue, el bot
-   corre sólo en su horario.
+   ese nombre. Las routines de consulta despiertan a cada bot cuando le dejan un pedido; el grupo
+   queda de respaldo, y vos despertás por ahí al que se quedó quieto. En Grok un grupo admite como
+   mucho 6 miembros.
+5. **Las routines de consulta** (las de disparo `consulta` en `reglas_alta`): en el chat de cada
+   bot que tenga alguna, que le escriba: «Creá tus routines del SDR de consulta: llamá reglas_alta
+   y creá o actualizá sólo las tuyas con disparo consulta, con la herramienta eventos_nuevos y sus
+   argumentos, la franja, el timing y el prompt tal cual. Guardalas en la zona <zona del cliente>,
+   no en la del operador. Probalas desde este chat y avisame cuando estén.» Grok sólo deja crearlas
+   y probarlas desde ese chat. Hasta que estén, el bot corre sólo con su horario.
 
 ## Comprobar
 
@@ -79,6 +86,6 @@ No lo hagas vos ni lo cambies: estos son los pasos y los textos que valen.
 - Pedile a cada bot que llame `reglas_manual` con su bot y su tarea y te diga el título de la
   primera sección. Si todos contestan, la conexión con el gateway anda.
 - En el panel, el paso «Bots en Grok» del alta marca solas sus partes: los bots llegan al gateway,
-  cada bot leyó sus reglas y cada routine corrió una vez (las que corren sólo los viernes quedan
-  pendientes hasta el viernes). Los despertadores quedan listos cuando el operador cargó el de
-  cada bot que tiene uno. No hace falta marcar nada a mano.
+  cada bot leyó sus reglas, cada routine corrió una vez (las que corren sólo los viernes quedan
+  pendientes hasta el viernes) y cada routine de consulta consultó `eventos_nuevos`. No hace falta
+  marcar nada a mano.

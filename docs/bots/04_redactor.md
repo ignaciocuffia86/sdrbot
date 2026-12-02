@@ -66,7 +66,8 @@ Lo que se mide: en calibración, cuántos textos aprueba el operador sin editar;
 
 | Nombre | Tarea | Cuándo |
 |---|---|---|
-| SDR · textos | `diaria` | 9:15, lunes a viernes |
+| SDR · textos | `diaria` | 9:15, lunes a viernes (respaldo) |
+| SDR · textos · evento | `diaria` | Una cuenta queda con contactos, o un pedido, 8 a 17 (consulta) |
 
 ### Tarea `diaria`
 

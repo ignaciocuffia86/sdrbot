@@ -452,6 +452,7 @@ export async function runOp(ctx, o, rawArgs) {
       throw errors.invalid(`Argumentos inválidos: ${detail}`);
     }
     const result = await o.handler(ctx, args);
+    if (o.sinAuditoria) return result;
     await store.audit({
       clientId: ctx.clientId, tokenId: ctx.tokenId, accountId: ctx.accountId, op: o.op, ok: true,
       // bot: qué bot llamó (lo dicen los bots del SDR); con eso el alta sabe que la cuenta de Grok anda.

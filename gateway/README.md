@@ -54,7 +54,7 @@ Respuesta REST: `{"ok": true, "data": ...}` o `{"ok": false, "error": {"code": "
 - **Contraseñas cifradas** con AES-256-GCM. La clave vive sólo en la variable de entorno `MAILGW_ENC_KEYS` de Vercel; la base guarda el texto cifrado, atado a su buzón. Un volcado de la base sola no expone contraseñas.
 - **Tokens con hash** (sha256) y permisos `read`, `draft`, `send` y `manage`.
 - **Servidores de correo permitidos.** El gateway resuelve el servidor una vez, se conecta a esa IP (con el nombre como SNI para el certificado) y rechaza direcciones internas, de loopback, link-local y reservadas, y puertos que no sean de correo (25, 143, 465, 587, 993, 2525). Sin esto, el botón "Probar" del panel serviría para que el gateway abra conexiones a la red interna de Vercel.
-- **Webhooks salientes (despertadores).** La URL va sólo por `https`, al puerto 443 y a un dominio público, sin usuario ni contraseña. El nombre se controla al cargarla y otra vez al conectar, y no se siguen redirecciones (`src/mail/net.mjs`).
+- **Sin webhooks salientes.** El gateway no llama a Grok: los bots se despiertan consultando `eventos_nuevos` (`docs/36`).
 - **Aislamiento entre clientes en la base**, no sólo en el código. Cada pedido corre en una transacción con el rol `mailgw_app` (sin `BYPASSRLS`, sin ser dueño de nada) y con el cliente del token fijado; las políticas de cada tabla dejan ver y escribir sólo las filas de ese cliente. Todas las tablas llevan `client_id`, y un envío no puede quedar a nombre de un buzón de otro cliente (clave foránea compuesta). Los tokens no se leen directo: `mailgw.autenticar(hash)` devuelve el cliente. Lo prueba `test/aislamiento.test.mjs` contra la base, sin pasar por el gateway.
 - **Auditoría** por operación (`mailgw.audit_log`): quién, qué buzón, resultado y conteos, sin contenido de mensajes.
 
@@ -101,12 +101,12 @@ Diseño en `docs/21-panel-canales-y-campanas.md` (etapas A y B, migración `010`
 
 | Pestaña | Qué tiene | Quién |
 |---|---|---|
-| **Resumen** | Lo que necesita atención (buzones bloqueados, dominio mal, aprobaciones y respuestas que esperan, Dripify con error, despertadores y corridas con error), los números de los últimos 7 días, la calibración y el estado de cada canal (`GET /clients/:id/resumen`) | Los dos roles; despertadores y corridas, sólo Biguá |
+| **Resumen** | Lo que necesita atención (buzones bloqueados, dominio mal, aprobaciones y respuestas que esperan, Dripify con error, routines por consulta que no consultan y corridas con error), los números de los últimos 7 días, la calibración y el estado de cada canal (`GET /clients/:id/resumen`) | Los dos roles; routines por consulta y corridas, sólo Biguá |
 | **Empresa** | Los ajustes que leen los bots, en bloques (identidad y voz, a quién y con qué señal, conversación, operación), la vista previa, la lista de **no contactar** y el historial | Los dos roles |
 | **Canales** | Lo que el cliente conecta y ve: correo (buzones, con su firma, y dominios) y el estado de LinkedIn | Los dos roles |
 | **Actividad** | El monitor: a la izquierda los canales con su modo (supervisado o autónomo); a la derecha lo que pasó hoy, en orden, con su estado (`GET /clients/:id/monitor`, se actualiza cada 30 s). Debajo, la auditoría completa (`docs/22`) | Los dos roles |
 | **Alta** | El asistente de alta del cliente (`docs/29`) | Sólo Biguá |
-| **⚙ Administración** | Operación (activar el SDR, canal de reglas, zona horaria, calibración, bots activos, modo de operación y tope), bots y despertadores, LinkedIn (la API key, la campaña y el webhook de Dripify), usuarios y tokens | Sólo Biguá |
+| **⚙ Administración** | Operación (activar el SDR, canal de reglas, zona horaria, calibración, bots activos, modo de operación y tope), bots y routines, LinkedIn (la API key, la campaña y el webhook de Dripify), usuarios y tokens | Sólo Biguá |
 
 Las direcciones viejas (`#/c/<id>/sdr`, `/buzones`, `/dominios`, `/usuarios`, `/tokens`) llevan a su lugar nuevo.
 
@@ -160,7 +160,7 @@ La pestaña **Empresa** edita lo que los bots leen como «Ajustes de este client
 - Cada cambio queda en el historial con quién y cuándo, y se puede volver a una versión anterior.
 - En la base, el rol del portal sólo puede actualizar los ajustes de su cliente: ni la calibración ni nada del registro.
 - **LinkedIn · Dripify** (Administración → LinkedIn, sólo Biguá): API key (cifrada, no vuelve), campaña esqueleto por defecto (la usan las campañas del SDR sin una propia), largo máximo de la nota, **Probar** (campaña activa, también las propias de cada campaña del SDR, campos, números, cupo) y **Generar URL del webhook** (se muestra una vez).
-- **Despertadores** (Administración → Bots y despertadores, sólo Biguá): uno por bot activo que atiende algo. El de `linkedin` (webhook de «SDR · respuestas LinkedIn») y el de `correo` (webhook de «SDR · respuestas correo»), cuyo aviso lleva sólo identificadores y cantidades, y el del `orquestador` (webhook de «SDR · aprobaciones», avisa las aprobaciones pendientes, primero las de un positivo; migración `008`). Con URL, clave, horario, días y minutos entre avisos. La clave se guarda cifrada y no se vuelve a mostrar; vacía, se conserva la guardada. Es lo mismo que `sdr-despertador` de la CLI.
+- **Routines por consulta** (Administración → Bots y routines, sólo Biguá): las de los bots activos, qué las despierta, su franja y cuándo consultaron `eventos_nuevos` por última vez. Se crean desde el chat de cada bot en Grok; el panel no guarda nada de ellas (`docs/36`).
 
 ### Dominios: SPF, DKIM, DMARC y MX
 
@@ -268,11 +268,9 @@ El gateway lee el INBOX de cada buzón con un cursor propio (`sdr.buzon_cursor`;
 
 Clasifica en `respuesta`, `automatica` (fuera de oficina: `Auto-Submitted` y cabeceras de Exchange), `rebote` / `rebote_temporal` (informe de entrega RFC 3464 o remitente de sistema; definitivo si el estado es 5.x.x), `baja` (asunto o texto «BAJA», como el `List-Unsubscribe` del gateway) y `de_cuenta`. Lo que no se relaciona con la prospección no se guarda. Registra solo la respuesta, el rebote o la baja en la línea de tiempo, carga la supresión y deja el resto (qué contestar, si es positivo) para el bot, con `correo_revisar`.
 
-**El reloj.** `POST /cron/correo` (con el secreto del reloj; en Supabase lo llama `pg_cron` cada 5 minutos, ver `db/supabase/reloj.sql`) lee los buzones de los clientes que tienen en `bots_activos` un bot que atiende el correo (`correo`) y, si hay correo nuevo, **despierta** al bot por el webhook de su routine (`sdr.despertador`): un aviso con la lista, como mucho uno cada 10 minutos, dentro del horario del cliente; si el webhook falla, reintenta en el próximo tick con espera creciente; lo avisado y no atendido se vuelve a avisar después de 90 minutos, hasta tres veces.
+**El reloj.** `POST /cron/correo` (con el secreto del reloj; en Supabase lo llama `pg_cron` cada 5 minutos, ver `db/supabase/reloj.sql`) lee los buzones de los clientes que tienen en `bots_activos` un bot que atiende el correo (`correo`) y barre Dripify. No despierta a nadie: lo nuevo aparece en `eventos_nuevos`, que Grok consulta dentro de la franja de cada routine por consulta y despierta al bot cuando hay un ítem que no vio (`docs/36`). `eventos_nuevos` es de sólo lectura (`readOnlyHint`), no va a la auditoría y anota la última consulta de cada routine en `sdr.rutina_consulta`, que es lo que muestra el panel.
 
 ```bash
-node bin/admin.mjs sdr-despertador crombiedev correo --url https://…   # la clave del webhook, por stdin
-node bin/admin.mjs sdr-despertador crombiedev correo --apagar
 node bin/admin.mjs reloj-tick                                              # una vuelta a mano
 ```
 
@@ -303,7 +301,7 @@ Un envío reserva su clave antes de hablar con el SMTP. Si la función se corta 
 
 ## Rotar la llave de cifrado
 
-Anteponer una llave nueva en `MAILGW_ENC_KEYS` (`k2:<nueva>,k1:<vieja>`) en Vercel y en la máquina del operador, correr `node bin/admin.mjs rekey` (recifra las contraseñas de los buzones, las claves de los webhooks del despertador y las API keys de Dripify), y después sacar `k1`.
+Anteponer una llave nueva en `MAILGW_ENC_KEYS` (`k2:<nueva>,k1:<vieja>`) en Vercel y en la máquina del operador, correr `node bin/admin.mjs rekey` (recifra las contraseñas de los buzones y las API keys de Dripify), y después sacar `k1`.
 
 ## Pruebas
 
@@ -311,7 +309,7 @@ Anteponer una llave nueva en `MAILGW_ENC_KEYS` (`k2:<nueva>,k1:<vieja>`) en Verc
 npm test
 ```
 
-Levanta un Dovecot real con TLS y STARTTLS, Postgres local y servidores SMTP de prueba con certificados de una CA propia, y corre 112 pruebas de punta a punta: lectura, cursores, búsqueda, envío, respuesta en hilo, borradores, marcas, carpetas, cupo, idempotencia con pedidos simultáneos, bloqueo por contraseña, aislamiento entre clientes (también directo contra la base, con el rol de la aplicación), permisos, MCP, CLI, cifrado y rotación de llave, el cliente Python, el panel `/admin` (ajustes del SDR por cliente con historial, activación, bloqueo, CSRF, roles y aislamiento entre clientes, buzones probados contra el Dovecot), la protección contra SSRF, el chequeo de dominios (contra un DNS armado, y el selector DKIM detectado en un buzón del Dovecot) y el núcleo SDR (reglas publicadas por la CLI, registro aislado por cliente también en la base, pedidos con escalado, calibración y respuesta a positivos exigidas en el envío real) la memoria del correo (respuestas, rebotes, fuera de oficina y bajas sembrados en el Dovecot, supresión al enviar, despertador y reloj) y LinkedIn contra un Dripify simulado según su Open API (carga con calibración, webhook, conversación, respuesta con aprobación, freno cruzado, cupo y errores). Requiere `dovecot-imapd`, `openssl` y Postgres 16 local, y correr como root (ver `test/run.sh`). La base de prueba tiene un dueño sin superusuario, como `postgres` en Supabase, para que los permisos del rol de la aplicación se prueben de verdad.
+Levanta un Dovecot real con TLS y STARTTLS, Postgres local y servidores SMTP de prueba con certificados de una CA propia, y corre 112 pruebas de punta a punta: lectura, cursores, búsqueda, envío, respuesta en hilo, borradores, marcas, carpetas, cupo, idempotencia con pedidos simultáneos, bloqueo por contraseña, aislamiento entre clientes (también directo contra la base, con el rol de la aplicación), permisos, MCP, CLI, cifrado y rotación de llave, el cliente Python, el panel `/admin` (ajustes del SDR por cliente con historial, activación, bloqueo, CSRF, roles y aislamiento entre clientes, buzones probados contra el Dovecot), la protección contra SSRF, el chequeo de dominios (contra un DNS armado, y el selector DKIM detectado en un buzón del Dovecot) y el núcleo SDR (reglas publicadas por la CLI, registro aislado por cliente también en la base, pedidos con escalado, calibración y respuesta a positivos exigidas en el envío real) la memoria del correo (respuestas, rebotes, fuera de oficina y bajas sembrados en el Dovecot, supresión al enviar, lo que despierta a los bots y reloj) y LinkedIn contra un Dripify simulado según su Open API (carga con calibración, webhook, conversación, respuesta con aprobación, freno cruzado, cupo y errores). Requiere `dovecot-imapd`, `openssl` y Postgres 16 local, y correr como root (ver `test/run.sh`). La base de prueba tiene un dueño sin superusuario, como `postgres` en Supabase, para que los permisos del rol de la aplicación se prueben de verdad.
 
 ## Límites de la versión 0.1
 

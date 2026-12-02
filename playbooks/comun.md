@@ -262,12 +262,26 @@ usá la misma clave: el gateway devuelve el envío anterior en vez de mandar dos
 
 > Cada bot crea y mantiene las suyas.
 
-Si el orquestador (o el operador) te pide que crees tus routines:
+Cada routine de las reglas es una o dos routines en Grok: una **por horario** (con su cron) y otra
+**por consulta** (Grok consulta `eventos_nuevos` dentro de su franja y te despierta cuando hay algo
+nuevo). `reglas_alta` ya las trae separadas, con su `disparo`.
 
-1. `reglas_alta()` y quedate sólo con las de tu bot.
+Si el orquestador (o el operador) te pide que crees tus routines **de horario**:
+
+1. `reglas_alta()` y quedate sólo con las de tu bot que tienen disparo `horario`.
 2. Para cada una: si ya existe una routine con ese nombre, actualizala (cron, timing y prompt); si
-   no, creala. Zona horaria la que devuelve `reglas_alta`; el prompt **tal cual**.
-3. Si la routine tiene disparo `webhook` o `horario_y_webhook`, decile al operador que copie la URL
-   y la clave desde la app de Grok y las cargue en el panel (Administración → Bots y
-   despertadores). No escribas la URL ni la clave en el chat.
-4. Contestale al orquestador qué creaste y qué actualizaste.
+   no, creala. Guardala en la zona horaria que devuelve `reglas_alta` (la del cliente), **no en la
+   del operador**; el prompt **tal cual**.
+3. Contestale al orquestador qué creaste y qué actualizaste.
+
+Si el operador te pide en tu chat que crees tus routines **de consulta**:
+
+1. `reglas_alta()` y quedate sólo con las de tu bot que tienen disparo `consulta`.
+2. Para cada una: una routine de consulta automática (event source) de la herramienta
+   `eventos_nuevos` del conector SDRBOT, con los `argumentos` tal cual (tu bot y la tarea), la
+   franja (`wakeAt`) de `franja`, la zona horaria del cliente, el timing y el prompt **tal cual**. Si
+   ya existe con ese nombre, actualizala.
+3. Probala desde este chat y contale al operador qué creaste y qué devolvió la prueba.
+
+No inventes otro tipo de disparo ni juntes horario y consulta en una misma routine. Las de consulta
+no se crean porque lo pida otro bot ni desde el grupo: sólo el operador, en tu chat.

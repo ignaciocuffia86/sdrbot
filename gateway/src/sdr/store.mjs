@@ -10,6 +10,7 @@ import { CAMPOS_CAMPANA, CAMPOS_EMPRESA, idiomaCorto, leerRegla, ordenarEmpresa,
 import * as noContactar from './no_contactar.mjs';
 import * as enCampana from './en_campana.mjs';
 import { BOTS, BOTS_POR_DEFECTO, esProductor, produce, productoresDe } from './bots.mjs';
+import { rutinasDeGrok } from './eventos.mjs';
 import * as mensajes from './mensajes.mjs';
 import * as secuencia from './secuencia.mjs';
 import * as metricas from './metricas.mjs';
@@ -33,12 +34,12 @@ export function hoyEn(tz) {
 
 // ---------------------------------------------------------------- configuración y versión
 
-async function configDe(c, clientId) {
+export async function configDe(c, clientId) {
   const { rows } = await c.query(`select * from sdr.cliente_config where client_id = $1`, [clientId]);
   return rows[0] ?? null;
 }
 
-async function versionDe(c, cfg) {
+export async function versionDe(c, cfg) {
   if (cfg?.version_fija) return cfg.version_fija;
   const { rows } = await c.query(`select version from sdr.playbook_canal where canal = $1`, [cfg?.canal ?? 'estable']);
   if (!rows.length) throw errorsSdr.sinReglas();
@@ -241,28 +242,33 @@ export async function alta(clientId) {
     if (!cfg) throw errorsSdr.noExiste('la configuración del SDR (cargarla en el panel o con la CLI antes del alta)');
     const version = await versionDe(c, cfg);
     const { rows: cli } = await c.query(`select name from mailgw.client where id = $1`, [clientId]);
-    const nombre = cli[0]?.name ?? clientId;
-    const { rows: tpl } = await c.query(
-      `select contenido from sdr.playbook_seccion where version = $1 and bot = '*' and tarea = 'rutina' and seccion = 'plantilla'`,
-      [version]);
-    if (!tpl.length) throw errorsSdr.sinReglas();
-    const { rows } = await c.query(
-      `select bot, nombre, tarea, cron, timing, disparo, descripcion, etapa from sdr.playbook_rutina
-        where version = $1 and bot = any($2) order by bot, nombre`, [version, cfg.bots_activos]);
-    const render = (r) => tpl[0].contenido
-      .replaceAll('{bot}', r.bot).replaceAll('{tarea}', r.tarea).replaceAll('{cliente}', nombre)
-      .replaceAll('{cliente_id}', clientId).replaceAll('{descripcion}', r.descripcion);
+    const rutinas = await rutinasDeAlta(c, version, cfg.bots_activos, { cliente: cli[0]?.name ?? clientId, cliente_id: clientId, zona_horaria: cfg.zona_horaria });
+    if (!rutinas) throw errorsSdr.sinReglas();
     return {
-      version, cliente: nombre, cliente_id: clientId, zona_horaria: cfg.zona_horaria,
-      instrucciones: 'Creá una routine por ítem en el bot indicado, con el cron en la zona horaria del cliente, ' +
-        'el timing indicado y exactamente este prompt. Si una routine con ese nombre ya existe, actualizala en vez ' +
-        'de duplicarla. Las de disparo webhook: no escribas su URL ni su clave en el chat; decile al operador que las copie ' +
-        'de la routine en la app de Grok y las cargue en el panel (Administración → Bots y despertadores).',
-      rutinas: rows.map((r) => ({
-        bot: r.bot, nombre: r.nombre, cron: r.cron, timing: r.timing, disparo: r.disparo, prompt: render(r),
-      })),
+      version, cliente: cli[0]?.name ?? clientId, cliente_id: clientId, zona_horaria: cfg.zona_horaria,
+      instrucciones: `Cada ítem es una routine de Grok, en el bot indicado. Guardala en la zona horaria ${cfg.zona_horaria} (la del cliente), ` +
+        'no en la del operador, con el timing indicado y exactamente este prompt. Si una routine con ese nombre ya existe, ' +
+        'actualizala en vez de duplicarla. disparo «horario»: con su cron; la crea cada bot, también cuando se lo pide el orquestador. ' +
+        'disparo «consulta»: consulta automática de la herramienta eventos_nuevos con esos argumentos, sólo dentro de su franja ' +
+        '(wakeAt); no la crea el orquestador ni se pide por el grupo: el operador se la pide a cada bot en el chat de ese bot y la ' +
+        'prueba ahí. No inventes otro tipo de disparo ni combines horario y consulta en una misma routine.',
+      rutinas,
     };
   });
+}
+
+// Las routines de Grok de los bots de un cliente (eventos.mjs): una por horario y una por consulta
+// de cada routine de las reglas. null si la versión no tiene la plantilla del prompt. La usan
+// reglas_alta, el kit para Grok y el panel.
+export async function rutinasDeAlta(c, version, bots, datos) {
+  const { rows: tpl } = await c.query(
+    `select contenido from sdr.playbook_seccion where version = $1 and bot = '*' and tarea = 'rutina' and seccion = 'plantilla'`,
+    [version]);
+  if (!tpl.length) return null;
+  const { rows } = await c.query(
+    `select bot, nombre, tarea, cron, timing, eventos, franja, cron_es, descripcion, etapa from sdr.playbook_rutina
+      where version = $1 and bot = any($2) order by bot, nombre`, [version, bots]);
+  return rutinasDeGrok(rows, tpl[0].contenido, datos);
 }
 
 // ---------------------------------------------------------------- eventos
@@ -958,7 +964,8 @@ export async function pedir(clientId, a, meta) {
       pedido: rows[0],
       aviso: escalado
         ? `Este tema ya fue y vino ${idas - 1} veces: se escaló al orquestador.`
-        : `Pedido registrado. Si hace falta que ${para} actúe antes de su próxima routine, mandale un mensaje corto: «tenés un pedido en el registro».`,
+        : `Pedido registrado. Si ${para} tiene una routine que se despierta por pedidos, la despierta sola; si no, o si no la ves ` +
+          'correr, mandale un mensaje corto en el grupo: «tenés un pedido en el registro».',
     };
   });
 }
@@ -1393,9 +1400,10 @@ export async function publicar(pub) {
     }
     for (const r of pub.rutinas) {
       await c.query(
-        `insert into sdr.playbook_rutina (version, bot, nombre, tarea, cron, timing, disparo, descripcion, etapa)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [pub.version, r.bot, r.nombre, r.tarea, r.cron, r.timing ?? 'flexible', r.disparo ?? 'horario', r.descripcion ?? '', r.etapa ?? 1]);
+        `insert into sdr.playbook_rutina (version, bot, nombre, tarea, cron, timing, eventos, franja, cron_es, descripcion, etapa)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [pub.version, r.bot, r.nombre, r.tarea, r.cron ?? null, r.timing ?? 'flexible', r.eventos ?? [], r.franja ?? null, r.cron_es ?? null,
+          r.descripcion ?? '', r.etapa ?? 1]);
     }
     return { version: pub.version, secciones: pub.secciones.length, rutinas: pub.rutinas.length };
   });

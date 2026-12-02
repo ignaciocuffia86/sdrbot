@@ -123,7 +123,11 @@ test('el usuario bot conecta los bots: token mgb_ que anda en /mcp con su client
   const lista = await rpc('/mcp', t.access_token, 'tools/list');
   assert.equal(lista.status, 200);
   const nombres = lista.body.result.tools.map((x) => x.name);
-  for (const n of ['reglas_manual', 'registro_buscar', 'enviar', 'buzones']) assert.ok(nombres.includes(n), n);
+  for (const n of ['reglas_manual', 'registro_buscar', 'enviar', 'buzones', 'eventos_nuevos']) assert.ok(nombres.includes(n), n);
+  // La consulta automática de Grok sólo acepta herramientas marcadas de sólo lectura (docs/36): eventos_nuevos
+  // lo es; ninguna otra lleva la marca.
+  const anotadas = lista.body.result.tools.filter((x) => x.annotations?.readOnlyHint).map((x) => x.name);
+  assert.deepEqual(anotadas, ['eventos_nuevos']);
 
   // Trabaja como el cliente A: la operación queda en la auditoría de A, con el usuario bot.
   const buz = await rpc('/mcp', t.access_token, 'tools/call', { name: 'buzones', arguments: {} });

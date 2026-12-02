@@ -11,9 +11,11 @@ import { startServer } from '../src/server.mjs';
 import { gw, EQUIPO } from './helpers.mjs';
 import { cargarPlaybooks } from '../src/sdr/playbooks.mjs';
 import path from 'node:path';
-import { faltanEnLaCadena, BOTS, BOTS_POR_DEFECTO, CATALOGO, quienAtiende, quienEnvia, fuentesDe, productoresDe, tomaDe, BOTS_CON_AVISO } from '../src/sdr/bots.mjs';
+import { faltanEnLaCadena, BOTS, BOTS_POR_DEFECTO, CATALOGO, quienAtiende, quienEnvia, productoresDe, tomaDe } from '../src/sdr/bots.mjs';
+import { EVENTOS, enFranja, leerFranja, rutinasDeGrok, validarRutinas } from '../src/sdr/eventos.mjs';
 import { faltantesParaActivar, TIPOS } from '../src/sdr/ajustes.mjs';
 import { sdrConfig } from '../src/admin/servicio.mjs';
+import * as sdrStore from '../src/sdr/store.mjs';
 
 const A = 'trab-a';
 const B = 'trab-b';
@@ -277,12 +279,16 @@ test('catálogo por capacidades: quién produce, toma, envía y atiende (docs/35
     assert.equal(quienEnvia(sinCanales, canal), null);
     assert.equal(quienAtiende(sinCanales, canal), null);
   }
-  assert.deepEqual(fuentesDe('correo', EQUIPO), ['correo']);
-  assert.deepEqual(fuentesDe('linkedin', EQUIPO), ['linkedin']);
-  assert.deepEqual(fuentesDe('orquestador', EQUIPO), ['aprobaciones']);
-  assert.deepEqual(fuentesDe('redactor', EQUIPO), []);
-  assert.deepEqual(fuentesDe('correo', sinCanales), []);
-  assert.deepEqual(BOTS_CON_AVISO, ['orquestador', 'linkedin', 'correo']);
+  // A quién le toca cada evento que despierta a una routine (docs/36), por sus papeles.
+  const recibenDe = (e) => BOTS.filter((b) => EVENTOS[e].recibe(b));
+  assert.deepEqual(recibenDe('aprobaciones'), ['orquestador']);
+  assert.deepEqual(recibenDe('campana_activada'), ['senales', 'guardian_crm']);
+  assert.deepEqual(recibenDe('candidatas'), ['senales']);
+  assert.deepEqual(recibenDe('con_contactos'), ['redactor']);
+  assert.deepEqual(recibenDe('mensajes_linkedin'), ['linkedin']);
+  assert.deepEqual(recibenDe('respuestas_correo'), ['correo']);
+  assert.deepEqual(recibenDe('respuestas_linkedin'), ['linkedin']);
+  assert.deepEqual(recibenDe('pedidos'), BOTS);
   // Quién trae las cuentas de cada origen y de qué etapa toma cada uno.
   assert.deepEqual(productoresDe('apify'), ['senales']);
   assert.deepEqual(productoresDe('hubspot'), ['guardian_crm']);
@@ -336,4 +342,92 @@ test('catálogo: cada bot tiene sus reglas y sus routines, y cada uno toma de la
   // Un bot escribe y otro envía: el redactor guarda, y cada canal manda lo guardado.
   assert.match(reglasDe('redactor'), /mensaje_guardar/);
   for (const bot of ['correo', 'linkedin']) assert.match(reglasDe(bot), /mensaje_pendientes/, `${bot} manda lo que guardó el redactor`);
+});
+
+test('eventos: la franja, las routines de Grok y lo que no se puede publicar', () => {
+  // La franja: hora y día de la semana en la zona del cliente; lo demás, «*».
+  assert.deepEqual([...leerFranja('* 8-11,14 * * 1-5').horas], [8, 9, 10, 11, 14]);
+  assert.throws(() => leerFranja('0 8-18 * * 1-5'), /minuto/);
+  assert.throws(() => leerFranja('* 8-25 * * 1-5'), /fuera de rango/);
+  // Lunes 1/12/2026, 15:00 UTC: 9 en Chicago, 12 en Buenos Aires.
+  const lunes = new Date('2026-12-01T15:00:00Z');
+  assert.equal(enFranja('* 8-18 * * 1-5', 'America/Chicago', lunes), true);
+  assert.equal(enFranja('* 10-18 * * 1-5', 'America/Chicago', lunes), false);
+  assert.equal(enFranja('* 8-18 * * 6,0', 'America/Chicago', lunes), false);
+
+  // Una routine con horario y eventos son dos en Grok: la de horario conserva el nombre.
+  const tpl = 'Bot {bot} ({cliente}), tarea {tarea}: {descripcion}\n\n{aviso}\n\nFin.';
+  const rs = rutinasDeGrok([
+    { bot: 'redactor', nombre: 'SDR · textos', tarea: 'diaria', cron: '15 9 * * 1-5', cron_es: 'respaldo', eventos: ['con_contactos', 'pedidos'],
+      franja: '* 8-17 * * 1-5', timing: 'flexible', descripcion: 'textos' },
+    { bot: 'correo', nombre: 'SDR · envíos', tarea: 'envios', cron: '45 9 * * 1-5', eventos: [], timing: 'flexible', descripcion: 'envíos' },
+  ], tpl, { cliente: 'Crombie', cliente_id: 'crombiedev', zona_horaria: 'America/Chicago' });
+  assert.deepEqual(rs.map((r) => [r.nombre, r.disparo]), [['SDR · textos', 'horario'], ['SDR · textos · evento', 'consulta'], ['SDR · envíos', 'horario']]);
+  assert.match(rs[0].prompt, /horario de respaldo de «SDR · textos · evento»/);
+  assert.deepEqual(rs[1].argumentos, { bot: 'redactor', tarea: 'diaria' });
+  assert.equal(rs[1].herramienta, 'eventos_nuevos');
+  assert.equal(rs[1].zona_horaria, 'America/Chicago');
+  assert.match(rs[1].prompt, /la despertó eventos_nuevos/);
+  assert.equal(rs[2].prompt, 'Bot correo (Crombie), tarea envios: envíos\n\nFin.', 'sin aviso no quedan renglones de más');
+
+  const base = { bot: 'redactor', nombre: 'SDR · textos', tarea: 'diaria', descripcion: 'x' };
+  for (const [r, motivo] of [
+    [{ ...base }, /ni eventos/],
+    [{ ...base, eventos: ['con_contactos'] }, /falta la franja/],
+    [{ ...base, eventos: ['respuestas_correo'], franja: '* 8-17 * * 1-5' }, /no le toca a redactor/],
+    [{ ...base, eventos: ['otro'], franja: '* 8-17 * * 1-5' }, /desconocido/],
+    [{ ...base, cron: '15 9 * * 1-5', eventos: ['con_contactos'], franja: '* 8-17 * * 1-5' }, /cron_es/],
+    [{ ...base, cron: '15 9 * * 1-5', disparo: 'horario_y_webhook' }, /disparo/],
+  ]) assert.throws(() => validarRutinas([r]), motivo);
+  assert.throws(() => validarRutinas([
+    { ...base, eventos: ['pedidos'], franja: '* 8-17 * * 1-5' },
+    { ...base, nombre: 'Otra', tarea: 'otra', eventos: ['pedidos'], franja: '* 8-17 * * 1-5' },
+  ]), /«pedidos» en dos routines/);
+});
+
+test('eventos_nuevos: campañas activadas, candidatas con cupo y cuentas con contactos', async () => {
+  await sdrStore.publicar({ version: 'trabajo-ev-1', notas: 'prueba', secciones: [], rutinas: [
+    { bot: 'senales', nombre: 'SDR · candidatas', tarea: 'candidatas', cron: '0 6 * * 1-5', cron_es: 'principal',
+      eventos: ['campana_activada'], franja: '* 6-17 * * 1-5', descripcion: 'candidatas' },
+    { bot: 'senales', nombre: 'SDR · contactos', tarea: 'contactos', eventos: ['candidatas', 'pedidos'], franja: '* 7-17 * * 1-5', descripcion: 'contactos' },
+    { bot: 'redactor', nombre: 'SDR · textos', tarea: 'diaria', eventos: ['con_contactos'], franja: '* 8-17 * * 1-5', descripcion: 'textos' },
+  ] });
+  await owner.query(`update sdr.cliente_config set version_fija = 'trabajo-ev-1' where client_id = $1`, [B]);
+  const ev = (bot, tarea) => ok(tok.b, 'eventos_nuevos', { bot, tarea });
+  assert.equal((await ev('senales', 'candidatas')).total, 0);
+
+  // Se activa una campaña de Apify: despierta a quien trae sus cuentas. Una de HubSpot no es de senales.
+  const nueva = async (clave, origen) => (await owner.query(
+    `insert into sdr.campana (client_id, clave, nombre, tipo, estado, ajustes, cuentas_por_dia)
+     values ($1, $2, $2, 'prospeccion', 'activa', $3, 1) returning id`, [B, clave, { origen_cuentas: origen, origen_detalle: 'x' }])).rows[0].id;
+  await nueva('jobs-apify', 'apify');
+  await nueva('segmento', 'hubspot');
+  let r = await ev('senales', 'candidatas');
+  assert.deepEqual(r.items.map((x) => [x.evento, x.campana]), [['campana_activada', 'jobs-apify']]);
+  // Pausada y activada de nuevo es otro evento (otro id).
+  const primero = r.items[0].id;
+  await owner.query(`update sdr.campana set estado = 'pausada' where client_id = $1 and clave = 'jobs-apify'`, [B]);
+  await owner.query(`update sdr.campana set estado = 'activa' where client_id = $1 and clave = 'jobs-apify'`, [B]);
+  r = await ev('senales', 'candidatas');
+  assert.equal(r.items.length, 1);
+  assert.notEqual(r.items[0].id, primero);
+
+  // Dos candidatas y cupo de una por día: las dos esperan; tomada una, se acabó el cupo y no queda evento.
+  await ok(tok.b, 'registro_guardar_cuenta', candidata(21));
+  await ok(tok.b, 'registro_guardar_cuenta', candidata(22));
+  r = await ev('senales', 'contactos');
+  assert.deepEqual(r.items.map((x) => [x.evento, x.campana]), [['candidatas', 'jobs-apify'], ['candidatas', 'jobs-apify']]);
+  const t = await ok(tok.b, 'trabajo_tomar', { etapa: 'candidata', ...CONTACTOS });
+  assert.equal(t.items.length, 1);
+  assert.equal((await ev('senales', 'contactos')).total, 0, 'lo reservado y lo que no tiene cupo no despierta');
+
+  // Una cuenta que queda con contactos despierta al redactor.
+  const id = t.items[0].cuenta.id;
+  await ok(tok.b, 'registro_guardar_prospecto', { cuenta_id: id, nombre: 'Eva QA', cargo: 'Head of QA', email: 'eva@empresa21.test', ...CONTACTOS });
+  await ok(tok.b, 'trabajo_dejar', { items: [{ id, etapa: 'con_contactos' }], ...CONTACTOS });
+  r = await ev('redactor', 'diaria');
+  assert.deepEqual(r.items.map((x) => [x.id, x.cuenta_id]), [[`con_contactos:${id}`, id]]);
+  // Un bot que no está activo no consulta.
+  await owner.query(`update sdr.cliente_config set bots_activos = array_remove(bots_activos, 'redactor') where client_id = $1`, [B]);
+  assert.equal((await call(tok.b, 'eventos_nuevos', { bot: 'redactor', tarea: 'diaria' })).error.code, 'bot_inactivo');
 });

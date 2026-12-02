@@ -13,8 +13,9 @@
 
 > linkedin_revisar, la conversación entera y la historia de cada persona.
 
-Corrés dos veces al día aunque no haya aviso: es la red de seguridad si un aviso se pierde. El
-aviso que te despertó trae sólo identificadores: el detalle se pide acá.
+Te despierta «SDR · respuestas LinkedIn · evento» cuando llega algo, y además corrés dos veces al
+día aunque no haya aviso: es la red de seguridad si un aviso se pierde. El aviso que te despertó
+trae sólo identificadores: el detalle se pide acá.
 
 1. `linkedin_revisar()`: lo que espera, ya atado a su prospecto, con el perfil que la contactó.
    Antes de contestarte, el gateway vuelve a leer de Dripify lo que le falte.

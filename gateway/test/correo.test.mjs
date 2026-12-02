@@ -1,6 +1,6 @@
 // Memoria del correo (etapa 2 de docs/09): lectura de los buzones con cursor, respuestas atadas
 // a su envío, rebotes, respuestas automáticas, bajas, supresión exigida al enviar, «sin
-// respuesta», despertador del bot correo y el reloj (/cron/correo). Contra el Dovecot y el
+// respuesta», lo que despierta al bot correo (eventos_nuevos) y el reloj (/cron/correo). Contra el Dovecot y el
 // SMTP de prueba, con un buzón propio (dario) para no pisar los UID de otras pruebas.
 
 import { test, before, after } from 'node:test';
@@ -240,42 +240,49 @@ test('aislamiento: otro cliente no ve el correo ni la supresión', async () => {
   assert.equal(n.rows[0].n, 0);
 });
 
-test('despertador: agrupa, avisa con la clave, reintenta con espera y no se repite', async () => {
-  const out = await runCli(['sdr-despertador', C, 'correo', '--url', 'https://grok.test/hook/1', '--desde', '0', '--hasta', '24',
-    '--dias', '1,2,3,4,5,6,7', '--espera', '10'], 'clave-del-webhook\n');
-  assert.equal(out.status, 0, out.stderr);
+// Una versión de las reglas con routines por consulta (docs/36), sólo para este cliente.
+async function reglasConEventos() {
+  try {
+    await sdr.publicar({ version: 'correo-ev-1', notas: 'prueba', secciones: [
+      { bot: '*', tarea: 'rutina', orden: 1, seccion: 'plantilla', titulo: 'Prompt', resumen: '', contenido: 'Bot {bot}, tarea {tarea}. {aviso}' },
+    ], rutinas: [
+      { bot: 'correo', nombre: 'SDR · respuestas correo', tarea: 'respuestas', cron: '0 10 * * 1-5', cron_es: 'respaldo',
+        eventos: ['respuestas_correo', 'pedidos'], franja: '* 8-19 * * 1-5', descripcion: 'respuestas' },
+      { bot: 'orquestador', nombre: 'SDR · aprobaciones', tarea: 'aprobaciones', eventos: ['aprobaciones', 'pedidos'],
+        franja: '* 8-18 * * 1-5', descripcion: 'aprobaciones' },
+      { bot: 'redactor', nombre: 'SDR · textos', tarea: 'diaria', cron: '15 9 * * 1-5', descripcion: 'textos' },
+    ] });
+  } catch (e) {
+    if (e.code !== 'conflict') throw e;
+  }
+  await sdr.setConfig(C, { version_fija: 'correo-ev-1' });
+}
 
-  const llamadas = [];
-  let responder = 200;
-  const fetchImpl = async (url, init) => {
-    llamadas.push({ url, init });
-    return { ok: responder < 300, status: responder };
-  };
-  responder = 503;
-  const f = await correo.despertar(C, 'correo', { fetchImpl });
-  assert.equal(f.despertado, false);
-  assert.equal(f.estado, 503);
-  const espera = await correo.despertar(C, 'correo', { fetchImpl });
-  assert.equal(espera.motivo, 'esperando para agrupar', 'después de una falla espera antes de reintentar');
+test('eventos_nuevos: el correo que espera al bot correo, sólo identificadores, sin marcar nada ni ir a la auditoría', async () => {
+  await reglasConEventos();
+  const nuevos = (await store.asOwner((c) => c.query(`select count(*)::int as n from sdr.correo where client_id = $1 and estado = 'nuevo'`, [C]))).rows[0].n;
+  assert.ok(nuevos > 0, 'hay correo sin atender');
+  const r = await ok(tok.c, 'eventos_nuevos', { bot: 'correo', tarea: 'respuestas' });
+  assert.equal(r.rutina, 'SDR · respuestas correo');
+  assert.deepEqual(r.eventos, ['respuestas_correo', 'pedidos']);
+  assert.equal(r.total, nuevos);
+  for (const x of r.items) {
+    assert.equal(x.evento, 'respuestas_correo');
+    assert.deepEqual(Object.keys(x).sort(), ['at', 'correo_id', 'evento', 'id', 'tipo'], 'ni remitente ni asunto');
+    assert.equal(x.id, `respuestas_correo:${x.correo_id}`);
+  }
+  // No toma ni marca nada: la segunda consulta trae lo mismo, con los mismos ids.
+  const otra = await ok(tok.c, 'eventos_nuevos', { bot: 'correo', tarea: 'respuestas' });
+  assert.deepEqual(otra.items.map((x) => x.id), r.items.map((x) => x.id));
+  // Grok la consulta seguido: no llena la auditoría; la última consulta queda para el panel.
+  const { rows: aud } = await store.asOwner((c) => c.query(`select 1 from mailgw.audit_log where client_id = $1 and op = 'eventos_nuevos'`, [C]));
+  assert.equal(aud.length, 0);
+  const { rows: q } = await store.asOwner((c) => c.query(`select items from sdr.rutina_consulta where client_id = $1 and bot = 'correo' and tarea = 'respuestas'`, [C]));
+  assert.equal(q[0].items, nuevos);
 
-  responder = 200;
-  const dentroDe3 = new Date(Date.now() + 3 * 60_000);
-  const d = await correo.despertar(C, 'correo', { fetchImpl, ahora: dentroDe3 });
-  assert.equal(d.despertado, true);
-  assert.equal(d.items, 4);
-  const ultima = llamadas.at(-1);
-  assert.equal(ultima.url, 'https://grok.test/hook/1');
-  assert.equal(ultima.init.headers.authorization, 'Bearer clave-del-webhook');
-  const cuerpo = JSON.parse(ultima.init.body);
-  assert.equal(cuerpo.correos_nuevos, 4);
-  assert.match(cuerpo.instruccion, /correo_revisar/);
-
-  const luego = await correo.despertar(C, 'correo', { fetchImpl, ahora: new Date(Date.now() + 30 * 60_000) });
-  assert.equal(luego.motivo, 'nada nuevo', 'lo avisado no se vuelve a avisar enseguida');
-
-  const off = await runCli(['sdr-despertador', C, 'correo', '--apagar']);
-  assert.equal(off.status, 0, off.stderr);
-  assert.equal((await correo.despertar(C, 'correo', { fetchImpl })).motivo, 'sin despertador');
+  // Una tarea que no va por consulta, u otro cliente, no tiene eventos.
+  assert.equal((await call(tok.c, 'eventos_nuevos', { bot: 'redactor', tarea: 'diaria' })).error.code, 'sin_eventos');
+  assert.equal((await call(tok.d, 'eventos_nuevos', { bot: 'correo', tarea: 'respuestas' })).error.code, 'no_existe');
 });
 
 test('reloj: /cron/correo exige su secreto y lee los buzones de los clientes con un bot que atiende el correo', async () => {
@@ -303,66 +310,29 @@ test('reloj: /cron/correo exige su secreto y lee los buzones de los clientes con
   assert.equal(tarde.error.code, 'respuesta_sin_atender');
 });
 
-test('despertador del orquestador: avisa las aprobaciones pendientes, primero las de un positivo', async () => {
-  await correo.configurarDespertador(C, 'orquestador', {
-    url: 'https://grok.test/hook/orq', clave: 'clave-orquestador', hora_desde: 0, hora_hasta: 24, dias: [1, 2, 3, 4, 5, 6, 7], espera_min: 10,
-  });
-  const llamadas = [];
-  const fetchImpl = async (url, init) => { llamadas.push({ url, init }); return { ok: true, status: 200 }; };
-  assert.equal((await correo.despertar(C, 'orquestador', { fetchImpl })).motivo, 'nada nuevo');
+test('eventos_nuevos del orquestador: las aprobaciones que decide Biguá y los pedidos, del más nuevo al más viejo', async () => {
+  await reglasConEventos();
+  const antes = await ok(tok.c, 'eventos_nuevos', { bot: 'orquestador', tarea: 'aprobaciones' });
   await sdr.pedirAprobacion(C, { tipo: 'calibracion_mail', prospecto_id: P.cuatro.id,
     contenido: { buzon: BUZON, destinatario: 'cuatro@empresa.test', asunto: 'Hola', texto: 'Hola' } }, { bot: 'redactor' });
   await sdr.pedirAprobacion(C, { tipo: 'respuesta_positivo', prospecto_id: P.uno.id,
     contenido: { buzon: BUZON, texto: '¿Jueves a las 11?' } }, { bot: 'correo' });
-  const d = await correo.despertar(C, 'orquestador', { fetchImpl });
-  assert.equal(d.despertado, true);
-  assert.equal(d.items, 2);
-  const cuerpo = JSON.parse(llamadas.at(-1).init.body);
-  assert.equal(cuerpo.motivo, 'aprobaciones');
-  assert.equal(cuerpo.aprobaciones[0].tipo, 'respuesta_positivo', 'primero la respuesta a un positivo');
-  assert.equal(llamadas.at(-1).init.headers.authorization, 'Bearer clave-orquestador');
-  assert.match(cuerpo.instruccion, /registro_aprobaciones/);
-  const luego = await correo.despertar(C, 'orquestador', { fetchImpl, ahora: new Date(Date.now() + 30 * 60_000) });
-  assert.equal(luego.motivo, 'nada nuevo', 'lo avisado no se repite enseguida');
+  const pedido = (await ok(tok.c, 'registro_pedir', { para_bot: 'orquestador', que: 'Mirá la cola del redactor', bot: 'linkedin' })).pedido;
+  const r = await ok(tok.c, 'eventos_nuevos', { bot: 'orquestador', tarea: 'aprobaciones' });
+  assert.equal(r.total, antes.total + 3);
+  const nuevos = r.items.filter((x) => !antes.items.some((y) => y.id === x.id));
+  assert.deepEqual(nuevos.map((x) => x.evento), ['pedidos', 'aprobaciones', 'aprobaciones'], 'del más nuevo al más viejo');
+  assert.deepEqual(nuevos[0], { id: `pedidos:${pedido.id}`, evento: 'pedidos', at: nuevos[0].at, pedido_id: pedido.id, de_bot: 'linkedin' });
+  assert.deepEqual(nuevos.slice(1).map((x) => x.tipo), ['respuesta_positivo', 'calibracion_mail']);
 
-  // El reloj despierta a cada bot que tenga despertador.
-  const t = await correo.tick({ fetchImpl });
-  assert.ok(t.despertados.some((x) => x.cliente === C && x.bot === 'orquestador'));
-  await correo.configurarDespertador(C, 'orquestador', { apagar: true });
+  // El pedido al correo despierta a su routine de respuestas, no a la del orquestador.
+  const alCorreo = (await ok(tok.c, 'registro_pedir', { para_bot: 'correo', que: 'Revisá el rebote de dos', bot: 'orquestador' })).pedido;
+  assert.ok((await ok(tok.c, 'eventos_nuevos', { bot: 'correo', tarea: 'respuestas' })).items.some((x) => x.id === `pedidos:${alCorreo.id}`));
+  assert.ok(!(await ok(tok.c, 'eventos_nuevos', { bot: 'orquestador', tarea: 'aprobaciones' })).items.some((x) => x.id === `pedidos:${alCorreo.id}`));
 });
 
-test('el aviso al bot correo lleva sólo identificadores, y a un bot sin avisos no se lo despierta', async () => {
-  try {
-    await correo.configurarDespertador(C, 'correo', {
-      url: 'https://grok.test/hook/correo', clave: 'clave-del-bot-correo', hora_desde: 0, hora_hasta: 24, dias: [1, 2, 3, 4, 5, 6, 7], espera_min: 10,
-    });
-    // Lo que ya se había avisado vuelve a estar por avisar.
-    const { rowCount } = await store.asOwner((c) => c.query(
-      `update sdr.correo set avisado_at = null, avisos = 0 where client_id = $1 and estado = 'nuevo'`, [C]));
-    assert.ok(rowCount > 0, 'hay correo sin atender');
-    const llamadas = [];
-    const fetchImpl = async (url, init) => { llamadas.push({ url, init }); return { ok: true, status: 200 }; };
-
-    // Al redactor no lo despierta nada.
-    await correo.configurarDespertador(C, 'redactor', { url: 'https://grok.test/hook/1', clave: 'clave-del-webhook', hora_desde: 0, hora_hasta: 24, dias: [1, 2, 3, 4, 5, 6, 7] });
-    await store.asOwner((c) => c.query(`update sdr.despertador set ultimo_aviso_at = null, fallas = 0 where client_id = $1`, [C]));
-    assert.match((await correo.despertar(C, 'redactor', { fetchImpl })).motivo, /no tiene aviso/);
-    await correo.configurarDespertador(C, 'redactor', { apagar: true });
-
-    const t = await correo.tick({ fetchImpl });
-    assert.ok(t.buzones.some((b) => b.cliente === C), 'el reloj lee los buzones del cliente');
-    const aviso = t.despertados.find((x) => x.cliente === C && x.bot === 'correo');
-    assert.equal(aviso.despertado, true);
-    const llamada = llamadas.find((l) => l.url === 'https://grok.test/hook/correo');
-    assert.equal(llamada.init.headers.authorization, 'Bearer clave-del-bot-correo');
-    const cuerpo = JSON.parse(llamada.init.body);
-    assert.equal(cuerpo.motivo, 'correo');
-    assert.equal(cuerpo.correos_nuevos, rowCount);
-    for (const x of cuerpo.correos) assert.deepEqual(Object.keys(x).sort(), ['id', 'tipo'], 'ni remitente ni asunto');
-    assert.equal(cuerpo.linkedin, undefined);
-    assert.match(cuerpo.instruccion, /correo_revisar te da el detalle/);
-    assert.doesNotMatch(cuerpo.instruccion, /linkedin_revisar/);
-  } finally {
-    await correo.configurarDespertador(C, 'correo', { apagar: true });
-  }
+test('reloj: ya no despierta a nadie; sólo lee buzones y barre Dripify', async () => {
+  const t = await correo.tick();
+  assert.ok(t.buzones.some((b) => b.cliente === C), 'el reloj lee los buzones del cliente');
+  assert.equal(t.despertados, undefined);
 });

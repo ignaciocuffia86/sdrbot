@@ -57,7 +57,7 @@ Antes de dejarlo correr solo:
 | ☐ | Ajustes revisados por el cliente y por Biguá |
 | ☐ | Dominio: SPF y DKIM en verde |
 | ☐ | Cupo de cada buzón por debajo del límite del hosting |
-| ☐ | Siete routines habilitadas y los dos despertadores cargados |
+| ☐ | Routines de horario habilitadas y las por consulta consultando (Administración → Bots y routines, `36`) |
 | ☐ | Notificaciones del `orquestador` llegando al operador |
 | ☐ | Calibración en curso o terminada |
 
@@ -85,7 +85,7 @@ interesados. Preguntas útiles: «¿cómo vamos?», «¿qué pasó con <persona>
 - No llegó el resumen de las 18:30, o dice cero mails en un día hábil.
 - El resumen menciona corridas con error o rebotes.
 - Un buzón aparece **bloqueado** o con error en el Resumen o en la pestaña Canales.
-- El Resumen muestra un despertador o una corrida con error.
+- El Resumen muestra una routine por consulta que no consulta o una corrida con error.
 
 En cualquiera de esos casos, preguntale al `orquestador` qué pasó (lee la bitácora) y, si no se
 resuelve, al equipo técnico.
@@ -100,7 +100,7 @@ resuelve, al equipo técnico.
 | Firma de cada buzón | Pestaña Canales → Correo → Editar | Cliente u operador |
 | Cuentas por día, buzón a usar, mails extrapolados, antigüedad del aviso | Pestaña Empresa → Operación | Operador (el cliente, si es autogestionado) |
 | Calibración, bots activos, canal, zona horaria, modo de operación | ⚙ Administración → Operación | Operador |
-| Horario de los despertadores | ⚙ Administración → Bots y despertadores | Operador |
+| Franjas de las routines por consulta | Reglas publicadas (`playbooks/rutinas.json`, `36`) | Equipo técnico |
 | Buzones y cupo | Pestaña Canales → Correo | Cliente u operador |
 | Reglas de trabajo de los bots (iguales para todos los clientes) | Repositorio y publicación (§8) | Equipo técnico |
 
@@ -120,8 +120,7 @@ alta («Hacé el alta»): actualiza las que existen y no las duplica.
 **Pausa** (frenar todo sin perder nada):
 
 1. Pestaña Canales: **Pausar** cada buzón. No sale ningún mail.
-2. ⚙ Administración → Bots y despertadores: **Apagar** cada despertador.
-3. En Grok: deshabilitar las routines.
+2. En Grok: deshabilitar las routines (las de horario y las por consulta).
 
 **Baja:**
 

@@ -1,27 +1,26 @@
 // Memoria del correo (etapa 2 de docs/09): leer los INBOX de los buzones del cliente, atar cada
 // respuesta, respuesta automática, rebote y baja a su envío y a su prospecto, documentarlo en el
-// registro y despertar al bot que atiende el correo (`correo`, con el equipo por
-// canal de docs/35) por el webhook de su routine.
+// registro, para que lo atienda el bot del correo (`correo`, con el equipo por canal de docs/35):
+// su routine por consulta lo ve en eventos_nuevos (docs/36).
 //
 // Sin LLM: lo que se puede decidir con cabeceras (el hilo, el informe de entrega, Auto-Submitted)
 // lo decide el gateway; lo que hay que leer (qué quiso decir la persona) lo decide el bot.
 //
 // Dos caminos llegan acá:
 //   - el reloj (POST /cron/correo, pg_cron en Supabase): todos los clientes con un bot que atiende
-//     el correo, cada pocos minutos, y después el despertador;
+//     el correo, cada pocos minutos;
 //   - la herramienta correo_revisar: un bot lee en el momento los buzones de su cliente.
 // Los dos usan el mismo cursor por buzón y el mismo permiso de unos segundos (ocupado_hasta).
 
 import * as store from '../store.mjs';
 import { asRole, asOwner } from '../store.mjs';
-import { aadFor, decryptSecret, encryptSecret } from '../crypto.mjs';
+import { aadFor, decryptSecret } from '../crypto.mjs';
 import { GatewayError } from '../errors.mjs';
 import { withImap, syncFolder } from '../mail/imap.mjs';
-import { checkWebhookHost, postWebhook } from '../mail/net.mjs';
-import { insertarEvento, aplicarEvento, versionActual, SQL_BIGUA_DECIDE, esDelResponsable } from './store.mjs';
+import { insertarEvento, aplicarEvento, versionActual, esDelResponsable } from './store.mjs';
 import * as dripify from './dripify.mjs';
 import * as noContactar from './no_contactar.mjs';
-import { BOTS_CON_AVISO, fuentesDe, losQueAtienden } from './bots.mjs';
+import { losQueAtienden } from './bots.mjs';
 import * as secuencia from './secuencia.mjs';
 import * as enCampana from './en_campana.mjs';
 
@@ -34,9 +33,6 @@ const LOTES_POR_BUZON = 3;
 // hasta esta cantidad de días para atrás.
 const DIAS_PRIMERA_LECTURA = 7;
 const TEXTO_MAX = 8000;
-// Un correo avisado que sigue sin atender se vuelve a avisar después de esto, hasta tres veces.
-const REAVISO_MIN = 90;
-const AVISOS_MAX = 3;
 
 const diaHace = (dias) => new Date(Date.now() - dias * 86_400_000).toISOString().slice(0, 10);
 
@@ -283,7 +279,7 @@ function publico(r) {
     como: r.como, enviado_message_id: r.enviado_message_id, message_id: r.message_id, datos: r.datos,
     prospecto: r.prospecto_id ? { id: r.prospecto_id, nombre: r.p_nombre, cargo: r.p_cargo, email: r.p_email, estado: r.p_estado } : null,
     cuenta: r.cuenta_id ? { id: r.cuenta_id, nombre: r.k_nombre } : null,
-    avisos: r.avisos, estado: r.estado,
+    estado: r.estado,
   };
 }
 
@@ -459,187 +455,6 @@ async function controlarRespuesta(c, clientId, emails, prospectoId) {
   }
 }
 
-// ---------------------------------------------------------------- despertador (dueño)
-
-export async function configurarDespertador(clientId, bot, d) {
-  return asOwner(async (c) => {
-    if (d.apagar) {
-      const { rowCount } = await c.query(`update sdr.despertador set activo = false, actualizado_at = now() where client_id = $1 and bot = $2`, [clientId, bot]);
-      return { apagado: rowCount > 0 };
-    }
-    // Sólo https al 443 y a un dominio público (src/mail/net.mjs): la URL la llama el gateway.
-    await checkWebhookHost(d.url);
-    let enc = null;
-    if (d.clave) {
-      enc = encryptSecret(d.clave, aadDespertador(clientId, bot));
-    } else {
-      // Sin clave nueva se conserva la guardada (por ejemplo, para cambiar sólo el horario).
-      const { rows } = await c.query(`select clave_enc from sdr.despertador where client_id = $1 and bot = $2`, [clientId, bot]);
-      if (!rows.length) throw new GatewayError('invalid_request', 'Falta la clave del webhook.', 400);
-      enc = rows[0].clave_enc;
-    }
-    await c.query(
-      `insert into sdr.despertador (client_id, bot, url, clave_enc, hora_desde, hora_hasta, dias, espera_min)
-       values ($1, $2, $3, $4, coalesce($5, 8), coalesce($6, 20), coalesce($7::int[], '{1,2,3,4,5}'), coalesce($8, 10))
-       on conflict (client_id, bot) do update set url = excluded.url, clave_enc = excluded.clave_enc, activo = true,
-         hora_desde = coalesce($5, sdr.despertador.hora_desde), hora_hasta = coalesce($6, sdr.despertador.hora_hasta),
-         dias = coalesce($7::int[], sdr.despertador.dias), espera_min = coalesce($8, sdr.despertador.espera_min),
-         fallas = 0, ultimo_error = null, actualizado_at = now()`,
-      [clientId, bot, d.url, enc, d.hora_desde ?? null, d.hora_hasta ?? null, d.dias ?? null, d.espera_min ?? null]);
-    return { client_id: clientId, bot, url: d.url };
-  });
-}
-
-export const aadDespertador = (clientId, bot) => `despertador:${clientId}:${bot}`;
-
-// Lo que el panel muestra de un despertador: nunca la clave.
-export async function verDespertador(c, clientId, bot) {
-  const { rows } = await c.query(
-    `select bot, url, activo, hora_desde, hora_hasta, dias, espera_min, ultimo_aviso_at, ultimo_estado, ultimo_error, fallas, actualizado_at
-       from sdr.despertador where client_id = $1 and bot = $2`, [clientId, bot]);
-  return rows[0] ?? null;
-}
-
-export async function clavesDespertador() {
-  return (await asOwner((c) => c.query(`select client_id, bot, clave_enc from sdr.despertador`))).rows;
-}
-
-export async function setClaveDespertador(clientId, bot, enc) {
-  await asOwner((c) => c.query(`update sdr.despertador set clave_enc = $3 where client_id = $1 and bot = $2`, [clientId, bot, enc]));
-}
-
-function enHorario(d, tz, ahora = new Date()) {
-  const partes = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-    timeZone: tz, hour: 'numeric', hourCycle: 'h23', weekday: 'short',
-  }).formatToParts(ahora).map((p) => [p.type, p.value]));
-  const dia = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[partes.weekday];
-  const hora = Number(partes.hour);
-  return d.dias.includes(dia) && hora >= d.hora_desde && hora < d.hora_hasta;
-}
-
-// Qué despierta a un bot (docs/35 §8.5). Las fuentes son tres: el correo que llegó, las respuestas
-// de LinkedIn y las aprobaciones pendientes. Quién atiende cada una lo dice el equipo del cliente
-// (fuentesDe, bots.mjs): cada canal a su bot, y las aprobaciones al orquestador. Cada fuente es una
-// tabla con su marca de aviso.
-// $1 cliente, $2 tope de avisos por ítem, $3 minutos antes de volver a avisar lo mismo.
-// item: lo que lleva el aviso. De las respuestas, sólo identificadores: nada de lo que escribió o de
-// cómo se llama un prospecto viaja a un webhook.
-const FUENTES = {
-  correo: {
-    nombre: 'correos', tabla: 'correo', columna: 'avisado_at',
-    sql: `select id, tipo, de, asunto from sdr.correo
-           where client_id = $1 and estado = 'nuevo' and avisos < $2
-             and (avisado_at is null or avisado_at < now() - make_interval(mins => $3))
-           order by id limit 50`,
-    item: (x) => ({ id: Number(x.id), tipo: x.tipo }),
-  },
-  linkedin: {
-    nombre: 'linkedin', tabla: 'linkedin_respuesta', columna: 'avisado_at',
-    sql: `select l.id from sdr.linkedin_respuesta l
-           where l.client_id = $1 and l.estado = 'nuevo' and l.avisos < $2
-             and (l.avisado_at is null or l.avisado_at < now() - make_interval(mins => $3))
-           order by l.id limit 50`,
-    item: (x) => ({ id: Number(x.id) }),
-  },
-  aprobaciones: {
-    nombre: 'aprobaciones', tabla: 'aprobacion', columna: 'avisada_at',
-    sql: `select a.id, a.tipo, a.pedida_por from sdr.aprobacion a
-           where a.client_id = $1 and a.estado = 'pendiente' and a.avisos < $2 and ${SQL_BIGUA_DECIDE}
-             and (a.avisada_at is null or a.avisada_at < now() - make_interval(mins => $3))
-           order by (a.tipo = 'respuesta_positivo') desc, a.creado_at limit 50`,
-    item: (x) => ({ id: x.id, tipo: x.tipo, pedida_por: x.pedida_por }),
-  },
-};
-
-// El cuerpo del aviso. p: { correos?, linkedin?, aprobaciones? } con los ítems de cada fuente del bot.
-function cuerpoDelAviso(p) {
-  const out = {};
-  if (p.correos || p.linkedin) {
-    const co = p.correos ?? [];
-    const li = p.linkedin ?? [];
-    const herramientas = [p.correos ? 'correo_revisar' : null, p.linkedin ? 'linkedin_revisar' : null].filter(Boolean);
-    Object.assign(out, {
-      motivo: li.length && !co.length ? 'linkedin' : li.length ? 'correo y linkedin' : 'correo',
-      ...(p.correos ? { correos_nuevos: co.length, correos: co.slice(0, 20) } : {}),
-      ...(li.length ? { linkedin_nuevos: li.length, linkedin: li.slice(0, 20) } : {}),
-      instruccion: `Llegaron respuestas para atender. Seguí tus reglas de la tarea respuestas: ${herramientas.join(' y ')} te ${herramientas.length > 1 ? 'dan' : 'da'} el detalle.`,
-    });
-  }
-  if (p.aprobaciones) {
-    Object.assign(out, {
-      motivo: out.motivo ? `${out.motivo} y aprobaciones` : 'aprobaciones',
-      aprobaciones_nuevas: p.aprobaciones.length,
-      aprobaciones: p.aprobaciones.slice(0, 20),
-      instruccion: out.instruccion ?? 'Hay aprobaciones para presentarle al operador. Seguí tus reglas de la tarea aprobaciones: registro_aprobaciones te da el detalle.',
-    });
-  }
-  return out;
-}
-export { BOTS_CON_AVISO };
-
-// Despierta al bot de un cliente si hay algo nuevo sin avisar. Agrupa: un aviso con la lista,
-// a lo sumo uno cada espera_min minutos; si el webhook falla, reintenta en el próximo tick con
-// una espera que crece (2, 4, 8… hasta 60 minutos).
-// fetchImpl: para las pruebas. En producción, postWebhook: controla la dirección al conectar y no
-// sigue redirecciones.
-const postDespertador = (url, init) => postWebhook(url, { headers: init.headers, body: init.body, signal: init.signal, timeoutMs: 10_000 });
-
-export async function despertar(clientId, bot, { fetchImpl = postDespertador, ahora = new Date() } = {}) {
-  const { rows } = await asOwner((c) => c.query(
-    `select d.*, coalesce(k.zona_horaria, 'America/Argentina/Buenos_Aires') as zona_horaria, k.bots_activos
-       from sdr.despertador d left join sdr.cliente_config k on k.client_id = d.client_id
-      where d.client_id = $1 and d.bot = $2 and d.activo`, [clientId, bot]));
-  const d = rows[0];
-  if (!d) return { despertado: false, motivo: 'sin despertador' };
-  if (!enHorario(d, d.zona_horaria, ahora)) return { despertado: false, motivo: 'fuera de horario' };
-  const desde = d.ultimo_aviso_at ? (ahora - new Date(d.ultimo_aviso_at)) / 60_000 : Infinity;
-  const espera = d.fallas > 0 ? Math.min(2 ** d.fallas, 60) : d.espera_min;
-  if (desde < espera) return { despertado: false, motivo: 'esperando para agrupar' };
-  // Lo que le toca a este bot en el equipo del cliente. Un despertador cargado para un bot que no
-  // está entre los activos se evalúa como si lo estuviera (el reloj sólo despierta a los activos).
-  const equipo = d.bots_activos ?? [];
-  const partes = fuentesDe(bot, equipo.includes(bot) ? equipo : [...equipo, bot]).map((f) => FUENTES[f]);
-  if (!partes.length) return { despertado: false, motivo: `el bot ${bot} no tiene aviso` };
-  const filas = await asClient(clientId, async (c) => {
-    const out = {};
-    for (const parte of partes) out[parte.nombre] = (await c.query(parte.sql, [clientId, AVISOS_MAX, REAVISO_MIN])).rows;
-    return out;
-  });
-  const items = partes.reduce((n, parte) => n + filas[parte.nombre].length, 0);
-  if (!items) return { despertado: false, motivo: 'nada nuevo' };
-  const cuerpo = { cliente: clientId, ...cuerpoDelAviso(Object.fromEntries(
-    partes.map((parte) => [parte.nombre, filas[parte.nombre].map(parte.item)]))) };
-  let estado = null;
-  let error = null;
-  try {
-    const clave = decryptSecret(d.clave_enc, aadDespertador(clientId, bot));
-    const res = await fetchImpl(d.url, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${clave}`, 'content-type': 'application/json' },
-      body: JSON.stringify(cuerpo),
-      signal: AbortSignal.timeout(10_000),
-    });
-    estado = res.status;
-    if (!res.ok) error = `HTTP ${res.status}`;
-  } catch (e) {
-    error = e.message;
-  }
-  await asOwner(async (c) => {
-    await c.query(
-      `update sdr.despertador set ultimo_aviso_at = now(), ultimo_estado = $3, ultimo_error = $4,
-              fallas = case when $4::text is null then 0 else fallas + 1 end
-        where client_id = $1 and bot = $2`, [clientId, bot, estado, error]);
-    if (!error) {
-      for (const parte of partes) {
-        if (!filas[parte.nombre].length) continue;
-        await c.query(`update sdr.${parte.tabla} set ${parte.columna} = now(), avisos = avisos + 1 where client_id = $1 and id = any($2)`,
-          [clientId, filas[parte.nombre].map((r) => r.id)]);
-      }
-    }
-  });
-  return { despertado: !error, items, estado, ...(error ? { error } : {}) };
-}
-
 // ---------------------------------------------------------------- reloj (dueño)
 
 export async function setSecretoReloj(hash) {
@@ -653,9 +468,9 @@ export async function hashReloj() {
 }
 
 // Una vuelta del reloj: lee los buzones de los clientes con un bot que atiende el correo
-// (`correo`), del que hace
-// más tiempo que no se lee al más reciente, hasta el tiempo disponible; después despierta.
-export async function tick({ hasta = Date.now() + 40_000, fetchImpl } = {}) {
+// (`correo`), del que hace más tiempo que no se lee al más reciente, hasta el tiempo disponible.
+// A los bots no los despierta el reloj: Grok consulta eventos_nuevos (docs/36).
+export async function tick({ hasta = Date.now() + 40_000 } = {}) {
   const inicio = Date.now();
   const { rows } = await asOwner((c) => c.query(
     `select a.client_id, a.email from mailgw.account a
@@ -693,18 +508,7 @@ export async function tick({ hasta = Date.now() + 40_000, fetchImpl } = {}) {
     const x = pases.find((y) => y.cliente === clientId);
     try { Object.assign(x, await secuencia.liberar(clientId)); } catch (e) { x.error = e.message; }
   }
-  const despertados = [];
-  const { rows: conAviso } = await asOwner((c) => c.query(
-    `select d.client_id, d.bot from sdr.despertador d join sdr.cliente_config k on k.client_id = d.client_id
-      where d.activo and d.bot = any(k.bots_activos) order by d.client_id, d.bot`));
-  for (const { client_id: clientId, bot } of conAviso) {
-    try {
-      despertados.push({ cliente: clientId, bot, ...(await despertar(clientId, bot, { fetchImpl })) });
-    } catch (e) {
-      despertados.push({ cliente: clientId, bot, despertado: false, error: e.message });
-    }
-  }
-  const resultado = { ms: Date.now() - inicio, buzones, linkedin, ...(pases.length ? { secuencia: pases } : {}), despertados };
+  const resultado = { ms: Date.now() - inicio, buzones, linkedin, ...(pases.length ? { secuencia: pases } : {}) };
   await asOwner((c) => c.query(`update sdr.reloj set ultimo_tick_at = now(), ultimo_resultado = $1 where id`, [JSON.stringify(resultado)]));
   return resultado;
 }

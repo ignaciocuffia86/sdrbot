@@ -35,7 +35,7 @@ pasárselo.
 > 4. Mandale al `orquestador`: «Hacé el alta: pedí tus reglas con reglas_manual (bot
 >    orquestador, tarea alta) y seguilas». Él crea sus routines, les pide las suyas a los otros
 >    bots y le da al operador la lista de lo que hace él (las reglas personalizadas para pegar, las
->    notificaciones, Privacy Mode y los despertadores).
+>    notificaciones, Privacy Mode y las routines por consulta, que se piden en el chat de cada bot).
 > 5. Cuando termine, pasale al operador lo que haya quedado pendiente. Tus propias routines quedan
 >    pausadas.
 
@@ -43,7 +43,7 @@ pasárselo.
 
 **Cómo se sabe que quedó.** En el panel, el paso «Bots en Grok» del alta del cliente marca solas
 sus cuatro partes: los bots llegan al gateway (al conectar), cada bot leyó sus reglas, cada routine
-corrió una vez y los despertadores están cargados. Ese mismo paso descarga el archivo para Grok
+corrió una vez y cada routine por consulta consultó (`36`). Ese mismo paso descarga el archivo para Grok
 (`29`), que trae todo lo de este documento con los datos del cliente.
 
 **Lo que sigue siendo manual, y por qué.**
@@ -53,4 +53,4 @@ corrió una vez y los despertadores están cargados. Ese mismo paso descarga el 
 | «Conectar» en cada conector | Es una autorización: la da una persona |
 | Reglas personalizadas, notificaciones, Privacy Mode | Son pantallas de Grok: los bots no las configuran |
 | Grupo «SDR · bots» (con bots de tarea única) | Lo arma el operador en Grok con todos los bots activos: por ahí se despiertan cuando se pasan trabajo (`34` §3) |
-| Despertadores | La clave del webhook de una routine no la ve el bot (probado con el `orquestador` de Crombie el 01/12/2026): la copia el operador de la app |
+| Routines por consulta | Grok sólo deja crearlas y probarlas desde el chat del operador con cada bot (`36`) |

@@ -155,7 +155,18 @@ test('reglas_alta: las routines de los bots activos, con el prompt armado para e
   const r = await ok(tok.a, 'reglas_alta', { bot: 'orquestador', tarea: 'alta' });
   assert.equal(r.cliente, 'Cliente SDR A');
   assert.deepEqual([...new Set(r.rutinas.map((x) => x.bot))].sort(), ['correo', 'linkedin', 'orquestador', 'redactor', 'senales']);
-  assert.equal(r.rutinas.length, 11);
+  // Once de horario y siete por consulta (docs/36), cada una con la zona del cliente.
+  assert.equal(r.rutinas.filter((x) => x.disparo === 'horario').length, 11);
+  const consulta = r.rutinas.filter((x) => x.disparo === 'consulta');
+  assert.deepEqual(consulta.map((x) => x.nombre).sort(), ['SDR · aprobaciones · evento', 'SDR · candidatas · evento', 'SDR · carga · evento',
+    'SDR · contactos · evento', 'SDR · respuestas LinkedIn · evento', 'SDR · respuestas correo · evento', 'SDR · textos · evento']);
+  for (const x of consulta) {
+    assert.equal(x.herramienta, 'eventos_nuevos');
+    assert.equal(x.argumentos.bot, x.bot);
+    assert.ok(x.franja && x.cuando.length);
+  }
+  assert.match(r.instrucciones, new RegExp(`zona horaria ${r.zona_horaria}`));
+  assert.ok(r.rutinas.every((x) => x.zona_horaria === r.zona_horaria));
   for (const x of r.rutinas) {
     assert.match(x.prompt, /Cliente SDR A/);
     assert.match(x.prompt, /bitacora_inicio/);

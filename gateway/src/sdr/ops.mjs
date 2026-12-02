@@ -10,6 +10,7 @@ import * as sdr from './store.mjs';
 import * as correo from './correo.mjs';
 import * as dripify from './dripify.mjs';
 import * as trabajo from './trabajo.mjs';
+import * as consulta from './consulta.mjs';
 import * as mensajes from './mensajes.mjs';
 import * as secuencia from './secuencia.mjs';
 import * as ncSync from './no_contactar_sync.mjs';
@@ -65,11 +66,25 @@ export const SDR_OPS = [
   },
   {
     op: 'reglas_alta', mcp: 'reglas_alta', scope: 'sdr',
-    description: 'Lista de routines que hay que crear en esta cuenta de Grok Bot (bot, nombre, cron, timing, disparo y ' +
-      'prompt exacto) para los bots activos del cliente. La usa el orquestador para dar de alta o actualizar la cuenta.',
+    description: 'Las routines de Grok que tiene que tener esta cuenta, para los bots activos del cliente: cada una con su ' +
+      'bot, nombre, disparo («horario», con su cron; o «consulta», con la herramienta eventos_nuevos, sus argumentos y su ' +
+      'franja), timing, zona horaria y el prompt exacto. La usa el orquestador para dar de alta o actualizar la cuenta.',
     schema: obj({ ...META }),
     handler: (ctx) => sdr.alta(ctx.clientId),
     summary: (r) => ({ version: r.version, rutinas: r.rutinas.length }),
+  },
+  {
+    op: 'eventos_nuevos', mcp: 'eventos_nuevos', scope: 'sdr',
+    // Grok la consulta seguido, dentro de la franja de cada routine: no va a la auditoría (la última
+    // consulta queda en sdr.rutina_consulta, que es lo que ve el panel).
+    soloLectura: true, sinAuditoria: true,
+    description: 'Sólo lectura: lo nuevo que despierta a una routine por consulta automática (disparo «consulta» en ' +
+      'reglas_alta). Devuelve en items, del más nuevo al más viejo, como mucho 20 ítems, cada uno con un id estable y ' +
+      'su evento (una aprobación pendiente, un pedido, candidatas o cuentas con contactos en cola, un mensaje de LinkedIn ' +
+      'listo, una respuesta que llegó). No toma ni marca nada: el trabajo se toma con las herramientas de cada tarea.',
+    schema: obj({ bot: botName, tarea: META.tarea }, ['bot', 'tarea']),
+    handler: (ctx, a) => consulta.nuevos(ctx.clientId, a),
+    summary: (r) => ({ total: r.total }),
   },
   // ------------------------------------------------------------ registro
   {

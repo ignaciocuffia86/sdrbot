@@ -20,8 +20,8 @@ El gateway lee los buzones solo, ata cada mail a su envío y a su prospecto, y y
 línea de tiempo la respuesta, el rebote o la baja (y cargó la supresión). `correo_revisar` te da lo
 que espera, con lo que escribió la persona sin la cita.
 
-Cuando llega algo, el gateway despierta tu routine «SDR · respuestas correo» por su webhook. El
-aviso trae sólo identificadores: pedí siempre el detalle con `correo_revisar`.
+Cuando llega algo, tu routine «SDR · respuestas correo · evento» se despierta sola (consulta
+`eventos_nuevos`). El aviso trae sólo identificadores: pedí siempre el detalle con `correo_revisar`.
 
 Si responde por correo alguien que estaba activo en LinkedIn, el gateway lo saca de la campaña de
 LinkedIn.
