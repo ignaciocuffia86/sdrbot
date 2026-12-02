@@ -81,6 +81,8 @@ andando igual. Queda por verificar lo de abajo: que Grok renueve solo en las rou
 
 ### 3.4 Despertadores sin copiar y pegar
 
+> Resuelto de otra manera en `36`: no hay despertadores; Grok consulta `eventos_nuevos`.
+
 En orden de preferencia:
 
 1. Si la API de administración de Grok devuelve la URL y la clave del webhook de una routine

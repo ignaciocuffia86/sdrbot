@@ -1064,7 +1064,7 @@ export async function webhook(clientId, secreto, e, cuerpo) {
       return { evento: id, atado: false };
     }
     if (tipo === 'desconocido') { await marcar(false, 'no se sabe qué evento es: agregar ?e=… a la URL del webhook'); return { evento: id, atado: true, tipo }; }
-    // Un webhook repetido (un reintento de Dripify) no duplica nada ni vuelve a despertar a nadie
+    // Un webhook repetido (un reintento de Dripify) no duplica nada ni vuelve a aparecer como nuevo
     // (docs/35 §7). El evento queda guardado, sin efecto.
     const repetido = await webhookRepetido(c, clientId, { id, tipo, perfil, prospectoId: p.id, cuerpo });
     if (repetido) { await marcar(false, `repetido: ${repetido}`); return { evento: id, atado: true, tipo, repetido: true }; }
@@ -1174,7 +1174,7 @@ async function revisarUna(cx, p) {
 function publico(r) {
   return {
     id: Number(r.id), origen: r.origen, texto: r.texto, falta_texto: r.texto === null, perfil: r.p_perfil ?? PRINCIPAL,
-    enviado_at: r.enviado_at, recibido_at: r.creado_at, avisos: r.avisos,
+    enviado_at: r.enviado_at, recibido_at: r.creado_at,
     prospecto: { id: r.prospecto_id, nombre: r.p_nombre, cargo: r.p_cargo, estado: r.p_estado, linkedin_url: r.p_linkedin },
     cuenta: r.k_nombre ? { nombre: r.k_nombre } : null,
   };

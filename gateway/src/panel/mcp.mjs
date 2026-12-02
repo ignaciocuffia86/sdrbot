@@ -638,7 +638,6 @@ export const SIN_MCP = {
   tokenCrear: 'El token mgw_ de los bots se ve una sola vez: se genera en Administración → Tokens.',
   tokenRevocar: 'Revocar deja a los bots sin acceso: se hace en Administración → Tokens, junto con el token nuevo.',
   sdrConfig: 'Desde Claude, con la parte sdr de la ficha de alta_cargar (sirve también para un cliente que ya existe).',
-  despertadorGuardar: `El despertador de cada routine ${SECRETO} (la clave del webhook): Administración.`,
   dripifyGuardar: `La conexión con Dripify ${SECRETO} (la API key): Administración → LinkedIn.`,
   dripifyProbar: 'Se prueba en Administración → LinkedIn, junto con la API key.',
   dripifyWebhook: 'El webhook de Dripify se genera en Administración → LinkedIn y se pega en Dripify.',

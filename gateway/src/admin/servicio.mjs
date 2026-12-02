@@ -24,7 +24,8 @@ import { extraAjustes, renderAjustes, pedir as pedirABot, setConfig } from '../s
 import * as registro from '../sdr/store.mjs';
 import * as noContactar from '../sdr/no_contactar.mjs';
 import * as monitor from '../sdr/monitor.mjs';
-import { configurarDespertador, verDespertador, BOTS_CON_AVISO } from '../sdr/correo.mjs';
+import * as consulta from '../sdr/consulta.mjs';
+import { EVENTOS, enFranja, nombreConsulta } from '../sdr/eventos.mjs';
 import * as dripify from '../sdr/dripify.mjs';
 import * as campanas from '../sdr/campanas.mjs';
 import * as carga from '../sdr/carga.mjs';
@@ -159,17 +160,6 @@ const V = {
     } }),
   noContactarBaja: validator({ type: 'object', required: ['valores'], additionalProperties: false,
     properties: { valores: { type: 'array', minItems: 1, maxItems: 500, items: { type: 'string', maxLength: 300 } } } }),
-  despertador: validator({ type: 'object', additionalProperties: false,
-    properties: {
-      url: { type: 'string', maxLength: 1000, pattern: '^https://\\S+$' },
-      clave: { type: 'string', minLength: 8, maxLength: 1000 },
-      hora_desde: { type: 'integer', minimum: 0, maximum: 23 },
-      hora_hasta: { type: 'integer', minimum: 1, maximum: 24 },
-      dias: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'integer', minimum: 1, maximum: 7 } },
-      espera_min: { type: 'integer', minimum: 1, maximum: 240 },
-      apagar: { type: 'boolean' },
-      bot: { enum: BOTS_CON_AVISO },
-    }, required: ['bot'] }),
   dripify: validator({ type: 'object', additionalProperties: false, minProperties: 1,
     properties: {
       // Sin perfil, el principal (docs/32 §6.4: un perfil de LinkedIn por cuenta de Dripify).
@@ -574,6 +564,24 @@ export const tokenRevocar = async ({ user, params }) => {
 
 const BOTS = BOTS_CATALOGO;
 
+// Una routine por consulta que dejó de consultar dentro de su franja por más de esto está atrasada.
+const CONSULTA_ATRASADA_MIN = 30;
+
+// Las routines por consulta de los bots activos de un cliente (docs/36), con cuándo consultaron y su
+// estado: «nunca» (todavía no consultó: no está creada en Grok o no se probó), «atrasada» (dentro de
+// su franja no consulta hace más de CONSULTA_ATRASADA_MIN) u «ok».
+async function rutinasConsulta(c, clientId, cfg, ahora = new Date()) {
+  const version = cfg.version_fija
+    ?? (await c.query(`select version from sdr.playbook_canal where canal = $1`, [cfg.canal ?? 'estable'])).rows[0]?.version ?? null;
+  return (await consulta.estado(c, clientId, version, cfg.bots_activos ?? [])).map((r) => {
+    const dentro = enFranja(r.franja, cfg.zona_horaria, ahora);
+    const atrasada = dentro && r.ultima_at && ahora - new Date(r.ultima_at) > CONSULTA_ATRASADA_MIN * 60_000;
+    return { bot: r.bot, tarea: r.tarea, nombre: nombreConsulta(r), eventos: r.eventos.map((e) => EVENTOS[e]?.texto ?? e),
+      franja: r.franja, en_franja: dentro, primera_at: r.primera_at, ultima_at: r.ultima_at, items: r.items,
+      estado: !r.primera_at ? 'nunca' : atrasada ? 'atrasada' : 'ok' };
+  });
+}
+
 async function leerSdr(c, user, clientId) {
   const client = (await c.query(`select id, name from mailgw.client where id = $1`, [clientId])).rows[0];
   if (!client) throw notFound('No existe ese cliente.');
@@ -606,10 +614,9 @@ async function leerSdr(c, user, clientId) {
     out.bots = BOTS;
     out.bots_por_defecto = BOTS_POR_DEFECTO;
     // Qué hace cada bot (docs/35 §4), para el panel.
-    out.bots_con_aviso = BOTS_CON_AVISO;
     out.bots_catalogo = Object.fromEntries(BOTS.map((b) => [b, { etapa: CATALOGO_BOTS[b].etapa, sin_reglas: Boolean(CATALOGO_BOTS[b].sinReglas), descripcion: CATALOGO_BOTS[b].descripcion }]));
-    out.despertadores = {};
-    for (const b of BOTS_CON_AVISO) out.despertadores[b] = await verDespertador(c, clientId, b);
+    // Las routines por consulta de los bots activos y cuándo consultaron (docs/36).
+    out.rutinas_consulta = cfg ? await rutinasConsulta(c, clientId, cfg) : [];
     out.dripify = await dripify.ver(c, clientId);
     out.dripify_perfiles = await dripify.perfiles(c, clientId);
   }
@@ -715,22 +722,6 @@ export const sdrConfig = async ({ user, params, body }) => {
   if (b.bots_activos) await controlarCadenas(params.client, b.bots_activos);
   await setConfig(params.client, b);
   await asOwner((c) => audit(c, user, params.client, 'admin.sdr.config', b));
-  return { sdr: await asOwner((c) => leerSdr(c, user, params.client)) };
-};
-
-export const despertadorGuardar = async ({ user, params, body }) => {
-  requireBigua(user);
-  const b = V.despertador(body);
-  const exists = await asOwner((c) => c.query(`select 1 from sdr.cliente_config where client_id = $1`, [params.client]));
-  if (!exists.rowCount) throw notFound('El SDR no está activado para este cliente.');
-  if (!b.apagar && !b.url) throw errors.invalid('Falta la URL del webhook.');
-  if (b.hora_desde !== undefined && b.hora_hasta !== undefined && b.hora_desde >= b.hora_hasta) {
-    throw errors.invalid('La hora de inicio tiene que ser anterior a la de fin.');
-  }
-  const { bot, ...datos } = b;
-  await configurarDespertador(params.client, bot, datos);
-  await asOwner((c) => audit(c, user, params.client, b.apagar ? 'admin.sdr.despertador.apagar' : 'admin.sdr.despertador',
-    b.apagar ? { bot } : { bot, url_host: new URL(b.url).host, clave_nueva: Boolean(b.clave) }));
   return { sdr: await asOwner((c) => leerSdr(c, user, params.client)) };
 };
 
@@ -1409,7 +1400,7 @@ export const resumenVer = async ({ user, params }) => {
     const dominios = (await c.query(
       `select domain, status, checked_at from mailgw.domain_check where client_id = $1 and status is not null order by domain`,
       [params.client])).rows;
-    const cfg = (await c.query(`select modo, calibracion_mails, bots_activos from sdr.cliente_config where client_id = $1`,
+    const cfg = (await c.query(`select modo, calibracion_mails, bots_activos, canal, version_fija, zona_horaria from sdr.cliente_config where client_id = $1`,
       [params.client])).rows[0] ?? null;
     return { client, buzones, dominios, cfg, no_contactar: await noContactar.contar(c, params.client) };
   });
@@ -1476,15 +1467,9 @@ export const resumenVer = async ({ user, params }) => {
     out.no_contactar_sync = (await ncSync.estado(params.client)).filter((s) => s.atrasada || s.estado === 'sospechosa')
       .map((s) => ({ origen: s.origen, estado: s.estado, ultima_at: s.ultima_at, atrasada: s.atrasada }));
     if (isBigua(user)) {
-      out.despertadores = await asOwner(async (c) => {
-        const r = {};
-        for (const b of BOTS_CON_AVISO) {
-          if (!base.cfg.bots_activos.includes(b)) continue;
-          const x = await verDespertador(c, params.client, b);
-          r[b] = x ? { activo: x.activo, fallas: x.fallas, ultimo_error: x.ultimo_error } : null;
-        }
-        return r;
-      });
+      // Las routines por consulta que nunca consultaron o que dejaron de consultar en su franja.
+      out.rutinas_consulta = (await asOwner((c) => rutinasConsulta(c, params.client, base.cfg)))
+        .filter((r) => r.estado !== 'ok').map(({ bot, nombre, estado, ultima_at }) => ({ bot, nombre, estado, ultima_at }));
     }
   }
   return out;
@@ -1782,15 +1767,15 @@ async function datosDelAlta(c, user, clientId) {
   const corrieron = new Set((await c.query(`select distinct bot, tarea from sdr.corrida where client_id = $1`, [clientId]))
     .rows.map((r) => `${r.bot}/${r.tarea}`));
   const sinCorrer = rutinas.filter((r) => !corrieron.has(`${r.bot}/${r.tarea}`));
-  const conAviso = activos.filter((b) => BOTS_CON_AVISO.includes(b));
-  const sinDespertador = conAviso.filter((b) => !sdr.despertadores?.[b]);
+  const sinConsultar = (sdr.rutinas_consulta ?? []).filter((r) => !r.primera_at);
   out.bots = !sdr.activo ? { hecho: false, falta: sinSdr, partes: [] } : paso([
     parte('Los bots llegan al gateway', Number(tokens),
       'Los bots no están conectados: en Grok, «Conectar» en el conector SDRBOT con tu usuario de Biguá, eligiendo este cliente.'),
     parte('Cada bot leyó sus reglas', !callados.length, `Todavía no llamaron al gateway: ${callados.join(', ')}.`),
     parte('Cada routine corrió una vez', rutinas.length && !sinCorrer.length,
       !rutinas.length ? 'No hay reglas publicadas para este cliente.' : `Todavía no corrieron: ${sinCorrer.map((r) => `${r.nombre} (${r.bot})`).join(', ')}.`),
-    parte('Despertadores cargados', !sinDespertador.length, `Falta el despertador de ${sinDespertador.join(', ')}.`),
+    parte('Cada routine de consulta consultó', rutinas.length && !sinConsultar.length,
+      !rutinas.length ? 'No hay reglas publicadas para este cliente.' : `Todavía no consultaron eventos_nuevos: ${sinConsultar.map((r) => `${r.nombre} (${r.bot})`).join(', ')}. Se crean desde el chat de cada bot.`),
   ]);
   return { datos: out, titulos };
 }
@@ -1834,9 +1819,8 @@ export const kitGrok = async ({ user, params }) => {
     if (!cfg) throw errors.invalid('Primero hay que activar el SDR: el kit sale de los bots activos del cliente.');
     const version = cfg.version_fija
       ?? (await c.query(`select version from sdr.playbook_canal where canal = $1`, [cfg.canal])).rows[0]?.version ?? null;
-    const rutinas = version ? (await c.query(
-      `select bot, nombre, cron, timing, disparo from sdr.playbook_rutina where version = $1 and bot = any($2) order by bot, nombre`,
-      [version, cfg.bots_activos])).rows : [];
+    const rutinas = version ? await registro.rutinasDeAlta(c, version, cfg.bots_activos,
+      { cliente: cli.name, cliente_id: params.client, zona_horaria: cfg.zona_horaria }) ?? [] : [];
     const operador = version ? (await c.query(
       `select contenido from sdr.playbook_seccion where version = $1 and bot = 'orquestador' and tarea = 'alta' and seccion = 'lo-que-hace-el-operador'`,
       [version])).rows[0]?.contenido ?? null : null;
@@ -1918,7 +1902,8 @@ export const ALTA_DESDE_CLAUDE = {
   linkedin: { como: 'fuera', motivo: 'La API key de Dripify es un secreto: se carga en el panel (Alta → LinkedIn).' },
   exclusiones: { como: 'datos', con: 'empresa y no_contactar', nota: 'Se marca listo con pasos cuando está completo.' },
   bots: { como: 'fuera', motivo: 'Se hace en Grok y se comprueba solo. alta_kit_grok da el archivo con todo lo que hay que crear ahí ' +
-    '(bots, contexto, conectores, grupo y routines); las claves de los conectores y de los webhooks las carga una persona.' },
+    '(bots, contexto, conectores, grupo y routines); las claves de los conectores las carga una persona, y las routines por ' +
+    'consulta las crea el operador desde el chat de cada bot.' },
   usuario: { como: 'datos', con: 'usuarios',
     nota: 'El usuario se crea sin mostrar su enlace de activación en el chat: se genera en el panel (Usuarios → Nuevo enlace) y se manda por un canal seguro.' },
 };

@@ -345,7 +345,7 @@ test('webhook de la campaña: secreto en la URL, eventos por tipo y la respuesta
   const otroMail = await call(tok.c, 'mensaje_guardar', { prospecto_id: P.ana.id, paso: 'mail-1', asunto: 'QA', texto: 'Hola Ana.', ...REDACTOR });
   assert.equal(otroMail.error.code, 'respuesta_sin_atender');
 
-  // Queda para el bot linkedin (y sólo para él), y el despertador lo incluye.
+  // Queda para el bot linkedin (y sólo para él), y su routine por consulta lo ve.
   assert.equal((await call(tok.c, 'linkedin_revisar', { sincronizar: false, bot: 'correo', tarea: 'respuestas' })).error.code, 'no_es_tu_tarea');
   const l = await ok(tok.c, 'linkedin_revisar', { sincronizar: false, bot: 'linkedin', tarea: 'respuestas' });
   assert.equal(l.total, 1);
@@ -354,19 +354,19 @@ test('webhook de la campaña: secreto en la URL, eventos por tipo y la respuesta
   const c = await ok(tok.c, 'correo_revisar', { sincronizar: false, bot: 'correo', tarea: 'respuestas' });
   assert.equal(c.linkedin_sin_atender, 1);
 
-  await correo.configurarDespertador(C, 'linkedin', { url: 'https://grok.test/webhook/seg', clave: 'clave-routine-1234', dias: [1, 2, 3, 4, 5, 6, 7], hora_desde: 0, hora_hasta: 24, espera_min: 1 });
-  let cuerpoAviso;
-  const fetchImpl = async (_url, init) => { cuerpoAviso = JSON.parse(init.body); return { ok: true, status: 200 }; };
-  const d = await correo.despertar(C, 'linkedin', { fetchImpl });
-  assert.equal(d.despertado, true);
-  assert.equal(cuerpoAviso.motivo, 'linkedin');
-  assert.equal(cuerpoAviso.linkedin_nuevos, 1);
-  // El aviso lleva sólo identificadores: nada de lo que escribió la persona ni cómo se llama.
-  assert.deepEqual(cuerpoAviso.linkedin.map((x) => Object.keys(x)), [['id']]);
-  assert.doesNotMatch(JSON.stringify(cuerpoAviso), /contame más|Ana/);
-  assert.match(cuerpoAviso.instruccion, /linkedin_revisar/);
+  // Despierta a la routine de respuestas de LinkedIn por consulta (docs/36), con sólo identificadores.
+  await sdr.publicar({ version: 'dripify-ev-1', notas: 'prueba', secciones: [], rutinas: [
+    { bot: 'linkedin', nombre: 'SDR · respuestas LinkedIn', tarea: 'respuestas', eventos: ['respuestas_linkedin'], franja: '* 8-19 * * 1-5', descripcion: 'respuestas' },
+  ] });
+  await sdr.setConfig(C, { version_fija: 'dripify-ev-1' });
+  const despierta = await ok(tok.c, 'eventos_nuevos', { bot: 'linkedin', tarea: 'respuestas' });
+  assert.equal(despierta.total, 1);
+  assert.deepEqual(Object.keys(despierta.items[0]).sort(), ['at', 'evento', 'id', 'respuesta_id']);
+  assert.equal(despierta.items[0].id, `respuestas_linkedin:${l.pendientes[0].id}`);
+  // Nada de lo que escribió la persona ni cómo se llama.
+  assert.doesNotMatch(JSON.stringify(despierta), /contame más|Ana/);
 
-  // Un webhook repetido (un reintento de Dripify) no duplica eventos ni respuestas, ni vuelve a despertar.
+  // Un webhook repetido (un reintento de Dripify) no duplica eventos ni respuestas, ni aparece como nuevo.
   const otraVez = await hook(ruta, null, { ...cuerpo, linkedinConversation: [{ from: 'Ana', text: 'Hola, sí, contame más. ¿El martes?' }] });
   assert.equal(otraVez.body.data.repetido, true);
   // Con otro cuerpo, mientras la primera espera a que la atiendan, tampoco suma otra.
@@ -380,7 +380,8 @@ test('webhook de la campaña: secreto en la URL, eventos por tipo y la respuesta
   assert.equal((await ok(tok.c, 'linkedin_revisar', { sincronizar: false, bot: 'linkedin', tarea: 'respuestas' })).total, 1);
   const repetidos = (await sql(`select error from sdr.dripify_evento where client_id = $1 and error like 'repetido:%'`, [C])).rows;
   assert.equal(repetidos.length, 4, 'los repetidos quedan guardados, sin efecto');
-  assert.equal((await correo.despertar(C, 'linkedin', { fetchImpl, ahora: new Date(Date.now() + 30 * 60_000) })).motivo, 'nada nuevo');
+  assert.deepEqual((await ok(tok.c, 'eventos_nuevos', { bot: 'linkedin', tarea: 'respuestas' })).items.map((x) => x.id), despierta.items.map((x) => x.id));
+  await sdr.setConfig(C, { version_fija: null });
 });
 
 test('dripify_conversacion y dripify_responder: lee de Dripify, contesta y a un positivo sólo con aprobación', async () => {

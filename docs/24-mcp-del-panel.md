@@ -310,7 +310,7 @@ Ningún secreto entra ni sale por el chat (`CLAUDE.md`):
 - Tokens `mgw_…` de los bots: se crean y se ven una vez en el panel.
 - API key de Dripify y secreto del webhook: en el panel.
 - Enlaces de activación y reseteo: se generan en el panel y se mandan por un canal seguro.
-- Token de HubSpot y claves de los despertadores: en el panel.
+- Token de HubSpot: en el panel.
 - `MAILGW_ENC_KEYS` y contraseñas de la base: nunca, por ningún lado.
 
 Tampoco pasan los archivos: un Excel o un CSV se sube en el panel. Por el chat entran listas
@@ -338,7 +338,7 @@ qué pasos se marcan listos, no aplican o esperan una definición, y qué campos
 - **El enlace de activación** de un usuario nuevo no vuelve por el chat: se genera en el panel
   (Usuarios → Nuevo enlace).
 - **No pasan por el chat** las contraseñas de buzones, la API key de Dripify, el token de HubSpot, el
-  token `mgw_` de los bots ni las claves de los despertadores (§4.3).
+  token `mgw_` de los bots (§4.3).
 
 **Cómo se mantiene sincronizado con el asistente.** El esquema de la ficha se arma de las mismas
 definiciones que el formulario del panel (`CAMPOS_EMPRESA`, `CAMPOS_CAMPANA`, `COLUMNAS_CAMPANA` y
@@ -515,7 +515,7 @@ los datos del panel.
 | `aprobacionesListar` y `aprobacionDecidir` (con `confirmar`; sin él, sólo la vista previa), el aviso al orquestador cuando decide el cliente y `aprueba` en la configuración del SDR | `gateway/src/admin/servicio.mjs`; rutas `GET /admin/api/clients/:c/aprobaciones` y `POST …/aprobaciones/:id/decidir` |
 | `aprobacion_decidir` en el MCP (`destructiveHint`, sin `destinatario`) y `aprobaciones_listar` con `puede` en cada pendiente | `gateway/src/panel/mcp.mjs` |
 | Pestaña **Aprobaciones** del cliente, el aviso en el Resumen y «Quién aprueba los mensajes» en Administración → Configuración del SDR | `gateway/src/admin/static/app.js` |
-| `registro_aprobaciones` y el despertador del orquestador traen sólo lo que decide Biguá; `registro_pendientes(orquestador)` suma `aprobaciones_del_cliente`; `registro_aprobar` responde `no_permitido` o `ya_decidida` con quién | `gateway/src/sdr/ops.mjs`, `store.mjs`, `correo.mjs` |
+| `registro_aprobaciones` y `eventos_nuevos` del orquestador traen sólo lo que decide Biguá; `registro_pendientes(orquestador)` suma `aprobaciones_del_cliente`; `registro_aprobar` responde `no_permitido` o `ya_decidida` con quién | `gateway/src/sdr/ops.mjs`, `store.mjs`, `correo.mjs` |
 | Reglas del orquestador: lo que decide el cliente se cuenta, no se presenta | `playbooks/orquestador/aprobaciones.md` y `resumen.md` |
 | Límites (§6): 60 pedidos por minuto por usuario en `/mcp/panel`, 20 cambios, 30 por IP en los POST de `/oauth/*`; `Origin` desconocido, 403 | `gateway/src/panel/limites.mjs`, `mcp.mjs` y `oauth.mjs`. Los topes se cambian con `MAILGW_LIMITE_USUARIO`, `_CAMBIOS` e `_IP`; los orígenes, con `OAUTH_ORIGINS` |
 | Pruebas | `gateway/test/aprobaciones_panel.test.mjs`: cada valor de `aprueba`, primero gana, destinatario, vista previa, envío real con lo que aprobó el cliente, lo que ven los bots, aislamiento, MCP, web, límites y `Origin` |

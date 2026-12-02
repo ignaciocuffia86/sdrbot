@@ -8,7 +8,7 @@ Los tres documentos del alta:
 
 | Documento | Para quién | Qué cubre |
 |---|---|---|
-| **15 · este** | Operador de Biguá | Todo lo que configura Biguá: panel, ASCI, token, cuenta de Grok, routines y despertador |
+| **15 · este** | Operador de Biguá | Todo lo que configura Biguá: panel, ASCI, token, cuenta de Grok y routines |
 | [16 · Guía del cliente](16-guia-del-cliente.md) | El cliente | Su usuario, sus buzones, su dominio y los ajustes de su SDR (oferta, tono, firma…) |
 | [17 · Puesta en marcha, operación y baja](17-puesta-en-marcha-operacion-y-baja.md) | Operador de Biguá y equipo técnico | Pruebas de arranque, calibración, lanzamiento, el día a día, renovaciones, baja y lo que todavía hace el equipo técnico |
 
@@ -22,7 +22,7 @@ Este documento reemplaza a `13` §2 y, para el SDR v2, al runbook de `03` §3.
 ```
 Reunión de inicio  →  1. Cliente en el panel  →  2. Usuario del cliente  →  3. Buzones (el cliente)
 →  4. Dominio  →  5. Activar el SDR  →  6. Usuario de ASCI  →  7. Token del gateway
-→  8. Cuenta de Grok Bot  →  9. Routines  →  10. Despertador  →  11. LinkedIn (Dripify)  →  11b. CRM (HubSpot)
+→  8. Cuenta de Grok Bot  →  9. Routines  →  10. Routines por consulta  →  11. LinkedIn (Dripify)  →  11b. CRM (HubSpot)
 →  12. Comprobar  →  doc 17
 ```
 
@@ -215,25 +215,12 @@ Tienen que quedar **siete**, en la zona horaria del cliente:
 
 Fijate en la app de Grok que estén las siete y habilitadas.
 
-## 10. Los dos despertadores
+## 10. Las routines por consulta
 
-El gateway despierta a dos bots por el webhook de su routine, sin esperar a su horario:
-
-| Despertador | Routine en Grok | Cuándo avisa |
-|---|---|---|
-| **De seguimiento** | «SDR · respuestas» del bot `seguimiento` | Llegó correo para atender (una respuesta, un rebote, una baja) |
-| **Del orquestador** | «SDR · aprobaciones» del bot `orquestador` | Hay aprobaciones pendientes; primero la respuesta a un positivo |
-
-Para cada uno:
-
-1. En la app de Grok, abrí esa routine y copiá la **URL** y la **clave** del webhook.
-2. Panel → cliente → **⚙ Administración** → **Bots y despertadores** → el de ese bot: pegá las dos. El horario por
-   defecto (8 a 20 h, lunes a viernes, 10 minutos entre avisos) sirve para arrancar.
-3. **Cargar despertador.**
-
-La clave se guarda cifrada y no se vuelve a mostrar. Si sólo cambiás el horario, dejala vacía. Sin
-despertador el bot corre igual, pero sólo en su horario: una respuesta a un positivo puede esperar
-hasta la routine de las 12 o de las 16.
+Ya no hay despertadores por webhook (`36`): cada bot tiene routines por consulta, que Grok despierta
+cuando `eventos_nuevos` trae algo nuevo. Se crean desde el chat de cada bot en Grok, con el mensaje
+del archivo para Grok (`29`), y en el panel (⚙ Administración → **Bots y routines**) se ve cuándo
+consultó cada una. Mientras no estén, el bot corre sólo en su horario.
 
 ## 11. LinkedIn por Dripify
 
@@ -301,7 +288,7 @@ Con eso el alta está hecha. Lo que sigue (pruebas de arranque, calibración, la
 | 7 | Token del gateway con `read`, `draft`, `send` y `sdr` | Biguá | ☐ |
 | 8 | Cuenta de Grok: tres bots, conectores, Allow y Ask first, Privacy Mode, notificaciones | Biguá | ☐ |
 | 9 | Siete routines creadas y habilitadas | Biguá (con los bots) | ☐ |
-| 10 | Despertadores de seguimiento y del orquestador cargados | Biguá | ☐ |
+| 10 | Routines por consulta creadas desde el chat de cada bot y consultando | Biguá | ☐ |
 | 11 | Con LinkedIn: Dripify cargado, «Probar» listo y webhooks en la campaña | Biguá (con el cliente) | ☐ |
 | 11b | Con CRM: HubSpot conectado, «Probar» listo, origen y dueño elegidos, vista previa revisada. Sin CRM: planilla compartida con la cuenta de servicio, verificada con la pestaña del código, «Probar» listo | Cliente (Biguá revisa) | ☐ |
 | 12 | Comprobado: agenda sin errores y llamadas en Actividad | Biguá | ☐ |

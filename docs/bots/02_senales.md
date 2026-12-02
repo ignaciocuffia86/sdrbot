@@ -68,7 +68,9 @@ Dejás en el registro las cuentas listas para escribirles: cada una con su seña
 | Nombre | Tarea | Cuándo |
 |---|---|---|
 | SDR · candidatas | `candidatas` | 6:00, lunes a viernes |
-| SDR · contactos | `contactos` | 7:30, lunes a viernes |
+| SDR · candidatas · evento | `candidatas` | Se activa una campaña de Apify, 6 a 17 (consulta) |
+| SDR · contactos | `contactos` | 7:30, lunes a viernes (respaldo) |
+| SDR · contactos · evento | `contactos` | Candidatas en cola con cupo, o un pedido, 7 a 17 (consulta) |
 
 ### Tarea `candidatas`
 

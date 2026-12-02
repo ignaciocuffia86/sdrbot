@@ -44,7 +44,7 @@ Nunca escribas ni muestres tokens, claves ni contraseñas. Si Dripify te pide in
 2. En Dripify, armar en cada campaña la secuencia fija: pedido de conexión sin nota, mensaje al aceptar y un seguimiento, con el cuerpo de cada mensaje tomado de una variable.
 3. Configurar en Dripify el webhook de aceptación y de respuesta apuntando a SDRBot.
 4. Iniciar sesión en Dripify, con cada perfil, en la computadora del bot. El doble factor lo completa una persona.
-5. Copiar de la app de Grok Bot la URL y la clave del webhook de la rutina «SDR · respuestas LinkedIn» y cargarlas en el panel, en el despertador del bot `linkedin`.
+5. En el chat del bot, pedirle que cree sus rutinas por consulta (`eventos_nuevos`, `docs/36`) y las pruebe.
 
 ### Mensaje de alta
 
@@ -74,10 +74,12 @@ Lo que se mide: cargas sin rechazos, tiempo entre una respuesta y su clasificaci
 
 | Nombre | Tarea | Cuándo | Disparo |
 |---|---|---|---|
-| SDR · carga | `carga` | 10:00 y 15:00 | Horario |
-| SDR · respuestas LinkedIn | `respuestas` | 11:30 y 16:30 | Horario y webhook |
+| SDR · carga | `carga` | 10:00 y 15:00 | Horario (respaldo) |
+| SDR · carga · evento | `carga` | Un mensaje de LinkedIn listo, 9 a 16 | Consulta |
+| SDR · respuestas LinkedIn | `respuestas` | 11:30 y 16:30 | Horario (respaldo) |
+| SDR · respuestas LinkedIn · evento | `respuestas` | Una respuesta o un pedido, 8 a 19 | Consulta |
 
-La rutina de respuestas corre dos veces al día aunque no haya aviso: es la red de seguridad si un webhook se pierde.
+La rutina de respuestas corre dos veces al día aunque no haya aviso: es la red de seguridad si un aviso se pierde.
 
 ### Tarea `carga`
 

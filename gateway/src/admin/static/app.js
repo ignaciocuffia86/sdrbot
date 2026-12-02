@@ -440,9 +440,13 @@ async function resumenView({ clientId, bigua, base }) {
       if (s.estado === 'sospechosa') aviso('err', `La sincronización de «No contactar» desde ${s.origen} habría quitado demasiadas entradas de una vez y no quitó ninguna.`, `${base}/empresa#no-contactar`, 'Revisar');
       else aviso('err', `«No contactar» no se sincroniza desde ${s.origen} hace más de 48 horas${s.ultima_at ? ` (última: ${fmtDate(s.ultima_at)})` : ''}: los bots no cargan personas nuevas.`, `${base}/empresa#no-contactar`, 'Ver');
     }
-    for (const [bot, d] of Object.entries(r.despertadores ?? {})) {
-      if (!d) aviso('mute', `El despertador de ${bot} no está cargado: el bot corre sólo en su horario.`, `${base}/admin/bots`, 'Cargarlo');
-      else if (d.fallas) aviso('err', `El despertador de ${bot} falla (${d.fallas})${d.ultimo_error ? `: ${d.ultimo_error}` : ''}.`, `${base}/admin/bots`, 'Ver');
+    const nunca = (r.rutinas_consulta ?? []).filter((x) => x.estado === 'nunca');
+    if (nunca.length) {
+      aviso('mute', `${plural(nunca.length, 'routine por consulta todavía no consultó', 'routines por consulta todavía no consultaron')} ` +
+        `(${nunca.map((x) => `${x.nombre} de ${x.bot}`).join(', ')}): esos bots corren sólo en su horario. Se crean desde el chat de cada bot en Grok.`, `${base}/admin/bots`, 'Ver');
+    }
+    for (const x of (r.rutinas_consulta ?? []).filter((y) => y.estado === 'atrasada')) {
+      aviso('err', `«${x.nombre}» de ${x.bot} no consulta desde ${fmtDate(x.ultima_at)}, dentro de su franja: revisá la routine en Grok.`, `${base}/admin/bots`, 'Ver');
     }
     for (const c of r.corridas_con_error ?? []) {
       aviso('err', `${c.bot} · ${c.tarea} terminó con error (${fmtDate(c.inicio)})${c.resumen ? `: ${c.resumen}` : ''}.`);
@@ -1367,63 +1371,25 @@ function sdrTecnico(clientId, sdr, reload) {
   return form;
 }
 
-// Las tarjetas de los despertadores de los bots activos que tienen uno.
-const despertadoresDe = (clientId, sdr, reload) => (sdr.bots_con_aviso ?? [])
-  .filter((b) => sdr.tecnico.bots_activos.includes(b) && AVISOS[b]).map((b) => despertadorCard(clientId, sdr, reload, b));
-
-const DIAS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
-
-// Un despertador por bot que atiende algo (sdr.bots_con_aviso).
-const AVISOS = {
-  linkedin: { titulo: 'Despertador de linkedin', rutina: 'SDR · respuestas LinkedIn', bot: 'linkedin',
-    que: 'Cuando alguien responde por LinkedIn, el gateway despierta la routine «SDR · respuestas LinkedIn» del bot linkedin por su webhook. El aviso lleva sólo identificadores y cantidades.' },
-  correo: { titulo: 'Despertador de correo', rutina: 'SDR · respuestas correo', bot: 'correo',
-    que: 'Cuando llega correo, el gateway despierta la routine «SDR · respuestas correo» del bot correo por su webhook. El aviso lleva sólo identificadores y cantidades.' },
-  orquestador: { titulo: 'Despertador del orquestador', rutina: 'SDR · aprobaciones', bot: 'orquestador',
-    que: 'Cuando hay aprobaciones pendientes (por ejemplo, la respuesta a un positivo), el gateway despierta la routine «SDR · aprobaciones» del orquestador por su webhook, sin esperar a las 12 o las 16.' },
-};
-
-function despertadorCard(clientId, sdr, reload, bot) {
-  const a = AVISOS[bot];
-  const d = sdr.despertadores?.[bot] ?? null;
-  const estado = !d ? h('span', { class: 'badge b-mute' }, 'sin cargar')
-    : !d.activo ? h('span', { class: 'badge b-mute' }, 'apagado')
-      : d.fallas ? h('span', { class: 'badge b-err' }, `falla (${d.fallas})`) : h('span', { class: 'badge b-ok' }, 'activo');
-  const form = h('form', { class: 'card' },
-    h('div', { class: 'row spread' }, h('h2', { class: 'first' }, a.titulo), estado),
-    h('p', { class: 'muted small' }, `${a.que} Copiá la URL y la clave desde esa routine en la app de Grok.`),
-    d?.ultimo_aviso_at ? h('p', { class: 'small' }, `Último aviso: ${fmtDate(d.ultimo_aviso_at)} · respuesta ${d.ultimo_estado ?? '—'}`,
-      d.ultimo_error ? h('span', { class: 'err' }, ` · ${d.ultimo_error}`) : null) : null,
-    field('URL del webhook', h('input', { name: 'url', type: 'url', required: true, value: d?.url ?? '', placeholder: 'https://…' })),
-    field('Clave del webhook', h('input', { name: 'clave', type: 'password', autocomplete: 'off', required: !d, minlength: 8 }),
-      d ? 'Dejala vacía para conservar la guardada. Se guarda cifrada y no se vuelve a mostrar.' : 'Se guarda cifrada y no se vuelve a mostrar.'),
-    h('div', { class: 'cols2' },
-      field('Desde (hora del cliente)', h('input', { name: 'hora_desde', type: 'number', min: 0, max: 23, value: d?.hora_desde ?? 8 })),
-      field('Hasta', h('input', { name: 'hora_hasta', type: 'number', min: 1, max: 24, value: d?.hora_hasta ?? 20 }))),
-    h('label', {}, 'Días'),
-    h('div', { class: 'row' }, DIAS.map((x, i) => h('label', { class: 'check' },
-      h('input', { type: 'checkbox', name: 'dia', value: i + 1, checked: (d?.dias ?? [1, 2, 3, 4, 5]).includes(i + 1) }), x))),
-    field('Minutos mínimos entre dos avisos', h('input', { name: 'espera_min', type: 'number', min: 1, max: 240, value: d?.espera_min ?? 10 }),
-      'Los mails que llegan en ese lapso van juntos en un solo aviso.'));
-  const err = h('p', { class: 'err', role: 'alert' });
-  const btn = h('button', { type: 'submit', class: 'primary' }, d ? 'Guardar' : 'Cargar despertador');
-  const off = d?.activo ? h('button', { type: 'button', class: 'danger', onclick: async (ev) => {
-    const r = await busy(ev.currentTarget, () => api('PUT', `/clients/${enc(clientId)}/sdr/despertador`, { apagar: true, bot }), err);
-    if (r) { toast(`Despertador apagado: ${bot} corre sólo en su horario.`); reload(); }
-  } }, 'Apagar') : null;
-  form.append(err, h('div', { class: 'row' }, btn, off));
-  form.addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(form);
-    const body = {
-      bot, url: String(fd.get('url')).trim(), hora_desde: Number(fd.get('hora_desde')), hora_hasta: Number(fd.get('hora_hasta')),
-      dias: fd.getAll('dia').map(Number), espera_min: Number(fd.get('espera_min')),
-      ...(fd.get('clave') ? { clave: String(fd.get('clave')).trim() } : {}),
-    };
-    const r = await busy(btn, () => api('PUT', `/clients/${enc(clientId)}/sdr/despertador`, body), err);
-    if (r) { toast('Despertador guardado.'); reload(); }
-  });
-  return form;
+// Las routines por consulta de los bots activos (docs/36): Grok consulta eventos_nuevos dentro de su
+// franja y despierta al bot cuando hay algo nuevo. Se crean desde el chat de cada bot en Grok; acá se
+// ve cuándo consultaron por última vez.
+function rutinasConsultaCard(sdr) {
+  const rs = sdr.rutinas_consulta ?? [];
+  const estado = (x) => x.estado === 'nunca' ? h('span', { class: 'badge b-mute' }, 'todavía no consultó')
+    : x.estado === 'atrasada' ? h('span', { class: 'badge b-err' }, 'no consulta') : h('span', { class: 'badge b-ok' }, 'consulta');
+  return h('section', { class: 'card stack' },
+    h('h2', { class: 'first' }, 'Routines por consulta'),
+    h('p', { class: 'small muted' }, 'Grok consulta eventos_nuevos dentro de la franja de cada una y despierta al bot cuando hay algo nuevo. ',
+      'Se crean desde el chat de cada bot en Grok (el archivo para Grok dice el mensaje). Mientras no consulten, el bot corre sólo en su horario.'),
+    rs.length ? h('table', {},
+      h('thead', {}, h('tr', {}, ['Bot', 'Routine', 'Se despierta cuando', 'Franja', 'Última consulta', ''].map((x) => h('th', {}, x)))),
+      h('tbody', {}, rs.map((x) => h('tr', {},
+        h('td', {}, x.bot), h('td', {}, x.nombre), h('td', { class: 'small' }, x.eventos.join('; ')),
+        h('td', {}, h('code', {}, x.franja)),
+        h('td', { class: 'small' }, x.ultima_at ? `${fmtDate(x.ultima_at)} · ${x.items} en la lista` : '—'),
+        h('td', {}, estado(x))))))
+      : h('p', { class: 'small muted' }, 'Ninguna routine de los bots activos se despierta por consulta.'));
 }
 
 // LinkedIn por Dripify: un perfil de LinkedIn por cuenta de Dripify (docs/32 §6.4). El principal es
@@ -1518,7 +1484,7 @@ function dripifyCard(clientId, d, reload, { nuevo = false, cancelar = null } = {
   return form;
 }
 
-const ADMIN = [['operacion', 'Operación'], ['bots', 'Bots y despertadores'], ['integraciones', 'LinkedIn'], ['usuarios', 'Usuarios'], ['tokens', 'Tokens de Grok Bot']];
+const ADMIN = [['operacion', 'Operación'], ['bots', 'Bots y routines'], ['integraciones', 'LinkedIn'], ['usuarios', 'Usuarios'], ['tokens', 'Tokens de Grok Bot']];
 
 async function adminView({ clientId, data, base, reload }, sub) {
   if (!ADMIN.some(([k]) => k === sub)) sub = 'operacion';
@@ -1545,8 +1511,8 @@ async function adminView({ clientId, data, base, reload }, sub) {
     } else {
       const activos = sdr.tecnico.bots_activos;
       contenido = h('div', { class: 'stack' },
-        h('p', { class: 'small muted' }, `Bots activos: ${activos.join(', ')}. Se cambian en Operación. Sin despertador, un bot corre sólo en su horario.`),
-        despertadoresDe(clientId, sdr, reload));
+        h('p', { class: 'small muted' }, `Bots activos: ${activos.join(', ')}. Se cambian en Operación.`),
+        rutinasConsultaCard(sdr));
     }
   }
   return h('div', { class: 'side' }, nav, h('div', { class: 'stack' }, contenido));
@@ -2194,7 +2160,7 @@ const NECESITA_ALTA = {
     'Si el cliente tiene HubSpot: con qué listas o propiedades marca clientes actuales, pipeline abierto y «no contactar».'],
   bots: ['Una cuenta de Grok Bot para este cliente y un usuario de Biguá para conectarla al gateway.',
     'Las claves de los conectores que usen los bots (ASCI, Apify, HubSpot). Las pega una persona en Grok: nunca van por chat ni en el archivo.',
-    'Unos minutos al final para copiar de Grok al panel la URL y la clave del webhook de cada routine con despertador.'],
+    'Unos minutos al final para escribirle a cada bot en su chat de Grok que cree sus routines por consulta y las pruebe.'],
   usuario: ['El nombre y el mail de la persona del cliente.'],
 };
 // Los pasos que un cliente puede no usar.
@@ -2349,7 +2315,8 @@ function kitGrokCard(clientId) {
       h('li', {}, 'Descargá el archivo.'),
       h('li', {}, 'En la cuenta de Grok Bot del cliente, adjuntalo y pedí: «Configurá esta cuenta de Grok Bot siguiendo el archivo adjunto, en orden. Lo que no puedas hacer vos, listámelo al final».'),
       h('li', {}, 'Lo que Grok no pueda hacer (pegar una clave, conectar un conector) hacelo vos con el mismo archivo: cada paso dice dónde.'),
-      h('li', {}, 'Cargá acá abajo los despertadores. Lo demás de este paso se marca solo cuando los bots leen sus reglas y corren sus routines.')),
+      h('li', {}, 'En el chat de cada bot con routines por consulta, pedile que las cree y las pruebe (el archivo trae el mensaje). ',
+        'Este paso se marca solo cuando los bots leen sus reglas, corren sus routines y consultan.')),
     err, h('div', { class: 'row' }, bajar, copiar));
 }
 
@@ -2370,7 +2337,7 @@ async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
       return h('div', { class: 'stack' }, camposAlta(v, alta, sdr, p, siguiente, formulario), await noContactarCard(clientId));
     case 'bots':
       if (!sdr.activo) return faltaSdr(base);
-      return h('div', { class: 'stack' }, kitGrokCard(clientId), despertadoresDe(clientId, sdr, reload),
+      return h('div', { class: 'stack' }, kitGrokCard(clientId), rutinasConsultaCard(sdr),
         plegado('Si el conector no se puede conectar con «Conectar»: un token', h('p', { class: 'small' },
           'Un token «GrokBot <Cliente>» con read, draft, send y sdr (sin manage), 120 días, que se pega en la cabecera del conector SDRBOT.'),
         tokensView(data, reload)));

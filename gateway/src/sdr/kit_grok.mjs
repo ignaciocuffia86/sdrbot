@@ -3,9 +3,9 @@
 // routines y la comprobación), con los datos de ese cliente ya puestos. Se le pasa a Grok para que
 // lo configure, o lo sigue el operador a mano.
 //
-// No trae ningún secreto: las claves (ASCI, Apify, HubSpot, los webhooks de las routines) las carga
-// una persona donde corresponde. Las routines y las reglas personalizadas salen de las reglas
-// publicadas del cliente, que son la única fuente.
+// No trae ningún secreto: las claves (ASCI, Apify, HubSpot) las carga una persona donde corresponde.
+// Las routines y las reglas personalizadas salen de las reglas publicadas del cliente, que son la
+// única fuente (las routines, con la misma expansión que reglas_alta: eventos.mjs).
 
 // Lo fijo de cada bot: cómo se llama en Grok, qué hace, qué conectores usa y con qué tarea se
 // comprueba. El contexto permanente es lo que se pega en el bot: las reglas no van ahí, viven en el
@@ -88,17 +88,30 @@ export const CONECTORES = {
   hubspot: { nombre: 'HubSpot', url: null, como: 'El conector de HubSpot, con el usuario restringido que habilita el cliente (sin borrar ni exportar). Lo conecta una persona.' },
 };
 
-const CUANDO = { horario: 'por horario', webhook: 'por webhook', horario_y_webhook: 'por horario y por webhook' };
 const bloque = (t) => ['```', t, '```'];
 const poner = (t, d) => t.replaceAll('{cliente}', d.cliente).replaceAll('{cliente_id}', d.cliente_id);
+// Lo que admite un grupo de Grok.
+export const MAX_GRUPO = 6;
 
-// d: { cliente, cliente_id, zona_horaria, version, bots: [ids activos], rutinas: [{bot, nombre, cron, timing, disparo}],
-//      operador: el texto de «Lo que hace el operador» de las reglas del orquestador (o null), panel: URL del panel }.
+// Los mensajes que el operador (o el Director) le escribe a cada bot para crear sus routines.
+export const mensajeHorario = (zona) => 'Creá tus routines del SDR de horario: llamá reglas_alta y creá o actualizá sólo las tuyas ' +
+  `con disparo horario, con el cron, el timing y el prompt tal cual. Guardalas en la zona ${zona}, no en la del operador. Avisame cuando estén.`;
+export const mensajeConsulta = (zona) => 'Creá tus routines del SDR de consulta: llamá reglas_alta y creá o actualizá sólo las tuyas ' +
+  'con disparo consulta, como consulta automática (event source) de la herramienta eventos_nuevos con sus argumentos, la franja ' +
+  `(wakeAt), el timing y el prompt tal cual. Guardalas en la zona ${zona}, no en la del operador. Probalas desde este chat y avisame cuando estén.`;
+
+// d: { cliente, cliente_id, zona_horaria, version, bots: [ids activos], rutinas: las routines de Grok
+//      (rutinasDeGrok, eventos.mjs), operador: el texto de «Lo que hace el operador» de las reglas
+//      del orquestador (o null), panel: URL del panel }.
 export function armarKit(d) {
   const bots = d.bots.filter((b) => FICHAS[b]);
   const sinFicha = d.bots.filter((b) => !FICHAS[b]);
   const conectores = [...new Set(bots.flatMap((b) => FICHAS[b].conectores))];
-  const conWebhook = d.rutinas.filter((r) => r.disparo !== 'horario' && bots.includes(r.bot));
+  const rutinas = (d.rutinas ?? []).filter((r) => bots.includes(r.bot));
+  const horario = rutinas.filter((r) => r.disparo === 'horario');
+  const consulta = rutinas.filter((r) => r.disparo === 'consulta');
+  const conConsulta = bots.filter((b) => consulta.some((r) => r.bot === b));
+  const nombre = (b) => FICHAS[b].nombre;
   const L = [];
   L.push(`# Alta de los bots del SDR · ${d.cliente} (\`${d.cliente_id}\`)`, '',
     `Reglas publicadas: versión ${d.version ?? 'sin publicar'}. Zona horaria del cliente: ${d.zona_horaria}. Bots: ${bots.join(', ')}.`, '',
@@ -107,7 +120,7 @@ export function armarKit(d) {
     ...bloque('Configurá esta cuenta de Grok Bot siguiendo el archivo adjunto, en orden. Usá los nombres, los ids y los textos tal cual, sin resumirlos ni cambiarlos. ' +
       'Lo que no puedas hacer vos, no lo saltees ni lo inventes: listámelo al final con el número de paso, para que lo haga una persona.'), '',
     '**Este archivo no trae ninguna clave, y no hay que escribir ninguna en el chat.** Donde un paso necesita una clave, dice quién la carga y dónde.', '',
-    'Orden: 1) conectores, 2) reglas personalizadas, 3) los bots, 4) el grupo, 5) las routines, 6) los despertadores, 7) la comprobación.', '');
+    'Orden: 1) conectores, 2) reglas personalizadas, 3) los bots, 4) el grupo, 5) las routines de horario, 6) las routines por consulta, 7) la comprobación.', '');
 
   L.push('## 1. Conectores de la cuenta', '');
   for (const k of conectores) {
@@ -125,9 +138,10 @@ export function armarKit(d) {
   }
 
   L.push('## 3. Los bots', '',
-    'Un bot por cada uno de estos. **El id es el que usa el gateway: escribilo tal cual** en el nombre técnico del bot; el nombre para mostrar puede ser el de la columna «En Grok».', '',
+    'Un bot por cada uno de estos. Grok tiene un solo campo de nombre por bot: usá el de la columna «En Grok». **El id es el que usa el gateway** ' +
+    'y ya va escrito tal cual en el contexto permanente; no hace falta que el nombre del bot coincida con el id.', '',
     '| Id | En Grok | Qué hace |', '|---|---|---|',
-    ...bots.map((b) => `| \`${b}\` | ${FICHAS[b].nombre} | ${FICHAS[b].rol} |`), '');
+    ...bots.map((b) => `| \`${b}\` | ${nombre(b)} | ${FICHAS[b].rol} |`), '');
   for (const b of bots) {
     const f = FICHAS[b];
     L.push(`### ${f.nombre} · \`${b}\``, '',
@@ -140,34 +154,52 @@ export function armarKit(d) {
     L.push(`> Estos bots activos no se crean en esta cuenta: ${sinFicha.map((b) => `\`${b}\``).join(', ')}.`, '');
   }
 
+  const lugar = MAX_GRUPO - bots.length;
   L.push('## 4. El grupo', '',
-    `Un grupo llamado exactamente **«SDR · bots»**, con todos los bots de arriba: ${bots.map((b) => FICHAS[b].nombre).join(', ')}. Por ahí se despiertan cuando se pasan trabajo.`, '');
+    `Un grupo llamado exactamente **«SDR · bots»**, con todos los bots de arriba: ${bots.map(nombre).join(', ')}. El \`vocero\` no entra.`, '',
+    `En Grok un grupo admite como máximo ${MAX_GRUPO} miembros. ` + (lugar > 0
+      ? `Con estos ${bots.length} bots ${lugar === 1 ? 'queda un lugar' : `quedan ${lugar} lugares`}: puede entrar también el bot que hace el alta.`
+      : lugar === 0 ? `Con estos ${bots.length} bots el grupo queda lleno: el bot que hace el alta no entra.`
+        : `Son ${bots.length} bots: no entran todos. Armalo con los que más se pasan trabajo y listá al final los que quedaron afuera.`), '',
+    'Las routines por consulta (paso 6) despiertan a cada bot cuando otro le deja un pedido con `registro_pedir`. El grupo queda de respaldo: ' +
+    'por ahí se despiertan mientras esas routines no estén, y el Director despierta al que se quedó quieto.', '');
 
-  const rutinas = d.rutinas.filter((r) => bots.includes(r.bot));
-  L.push('## 5. Las routines', '',
-    'En Grok cada bot crea las suyas. Con los bots ya creados y conectados, escribile al Director:', '', ...bloque('Hacé el alta.'), '',
-    'El Director llama `reglas_alta`, crea sus routines y le pide a cada bot que cree las propias, con el cron, el timing y el prompt exactos.', '',
-    ...(rutinas.length ? [`Tienen que quedar estas (cron en la zona horaria ${d.zona_horaria}):`, '',
-      '| Bot | Routine | Cron | Se dispara |', '|---|---|---|---|',
-      ...rutinas.map((r) => `| \`${r.bot}\` | ${r.nombre} | \`${r.cron}\` | ${CUANDO[r.disparo] ?? r.disparo} |`)]
-      : ['Este cliente todavía no tiene reglas publicadas: la lista de routines sale de ahí. Volvé a descargar este archivo cuando estén.']), '',
-    'Si hay que hacerlo a mano con un bot, el mensaje es:', '',
-    ...bloque('Creá tus routines del SDR: llamá reglas_alta y creá o actualizá sólo las tuyas, con el cron, el timing y el prompt tal cual. Avisame cuando estén.'), '');
-
-  L.push('## 6. Los despertadores', '');
-  if (conWebhook.length) {
-    L.push('Estas routines también se disparan por webhook, para que el bot no espere a su horario cuando llega algo:', '',
-      ...conWebhook.map((r) => `- «${r.nombre}», de \`${r.bot}\`.`), '',
-      `De cada una, **una persona** copia la URL y la clave del webhook desde la app de Grok y las carga en el panel del SDR: ${d.panel} → este cliente → ` +
-      'Alta → «Bots en Grok» (o Administración → Bots y despertadores). **No van en el chat ni en este archivo.** Hasta que estén cargadas, el bot corre sólo en su horario.', '');
+  const zona = d.zona_horaria;
+  const filaHorario = (r) => `| \`${r.bot}\` | ${r.nombre} | \`${r.cron}\` | ${r.horario_es === 'respaldo' ? 'respaldo de la routine por consulta' : r.horario_es === 'principal' ? 'principal (también hay una por consulta)' : '—'} |`;
+  L.push('## 5. Las routines de horario', '');
+  if (!rutinas.length) {
+    L.push('Este cliente todavía no tiene reglas publicadas: la lista de routines sale de ahí. Volvé a descargar este archivo cuando estén.', '');
   } else {
-    L.push('Ninguna routine de estos bots usa webhook.', '');
+    L.push('En Grok cada bot crea las suyas. Con los bots ya creados y conectados, escribile al Director:', '', ...bloque('Hacé el alta.'), '',
+      'El Director llama `reglas_alta`, crea sus routines de horario y le pide a cada bot que cree las suyas, con el cron, el timing y el prompt exactos. ' +
+      `**Se guardan en la zona ${zona}, no en la del operador.** Crear o cambiar una routine puede mostrarle al operador una tarjeta de confirmación en la app: tiene que aprobarla.`, '',
+      `Tienen que quedar estas (cron en la zona ${zona}):`, '',
+      '| Bot | Routine | Cron | Qué es |', '|---|---|---|---|', ...horario.map(filaHorario), '',
+      'Si hay que hacerlo a mano con un bot, el mensaje es:', '', ...bloque(mensajeHorario(zona)), '');
+  }
+
+  L.push('## 6. Las routines por consulta', '');
+  if (consulta.length) {
+    L.push('Estas routines no tienen horario: Grok consulta la herramienta `eventos_nuevos` del conector SDRBOT (de solo lectura) dentro de su franja ' +
+      '(`wakeAt`) y despierta al bot cuando aparece algo nuevo. Fuera de la franja no consulta; al abrirla, trae lo que se juntó (hasta 20 ítems). ' +
+      'El horario de respaldo del paso 5 cubre lo que se pierda.', '',
+      '**Sólo se crean y se prueban desde el chat del operador con cada bot**: no las crea el Director ni se piden por el grupo. ' +
+      `En el chat de cada uno de estos bots (${conConsulta.map(nombre).join(', ')}), el operador escribe:`, '', ...bloque(mensajeConsulta(zona)), '',
+      `Tienen que quedar estas (franjas en la zona ${zona}). Cada una consulta \`eventos_nuevos\` con su bot y su tarea:`, '',
+      '| Bot | Routine | Argumentos | Se despierta cuando | Franja (`wakeAt`) |', '|---|---|---|---|---|',
+      ...consulta.map((r) => `| \`${r.bot}\` | ${r.nombre} | \`bot: ${r.bot}, tarea: ${r.tarea}\` | ${r.cuando.join('; ')} | \`${r.franja}\` |`), '',
+      'Hasta que estén, cada bot corre sólo con su horario.', '');
+  } else {
+    L.push('Ninguna routine de estos bots se despierta por consulta.', '');
   }
 
   L.push('## 7. Comprobación', '',
     'Pedile a cada bot que llame `reglas_manual` con su bot y su tarea y conteste el título de la primera sección:', '',
     ...bots.map((b) => `- \`${b}\`: \`reglas_manual(${b}, ${FICHAS[b].comprobar})\``), '',
-    'Si todos contestan, la conexión con el gateway anda. En el panel, el paso «Bots en Grok» del alta se marca solo: el acceso, cuando el conector está conectado; ' +
-    'cada bot, cuando leyó sus reglas; cada routine, cuando corrió una vez (las de los viernes, el viernes); y los despertadores, cuando están cargados.', '');
+    'Si todos contestan, la conexión con el gateway anda.', '',
+    ...(consulta.length ? ['Cada routine por consulta se prueba desde el chat de su bot. En el panel (' + d.panel + ' → este cliente → Administración → Bots y routines) ' +
+      'se ve cuándo consultó cada una por última vez.', ''] : []),
+    'En el panel, el paso «Bots en Grok» del alta se marca solo: el acceso, cuando el conector está conectado; cada bot, cuando leyó sus reglas; ' +
+    'cada routine, cuando corrió una vez (las de los viernes, el viernes); y cada routine por consulta, cuando consultó.', '');
   return L.join('\n');
 }

@@ -97,7 +97,6 @@ route('GET', '/clients/:client/sdr', S.sdrVer);
 route('PUT', '/clients/:client/sdr/ajustes', S.ajustesGuardar);
 route('POST', '/clients/:client/sdr/historial/:id/restaurar', S.ajustesRestaurar);
 route('PUT', '/clients/:client/sdr/config', S.sdrConfig);
-route('PUT', '/clients/:client/sdr/despertador', S.despertadorGuardar);
 route('PUT', '/clients/:client/sdr/dripify', S.dripifyGuardar);
 route('POST', '/clients/:client/sdr/dripify/probar', S.dripifyProbar);
 route('POST', '/clients/:client/sdr/dripify/webhook', S.dripifyWebhook);

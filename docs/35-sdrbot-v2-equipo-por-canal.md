@@ -302,6 +302,9 @@ suma, por toque, el canal, el perfil de LinkedIn o el buzón, y la clasificació
 
 ### 8.5 G8 · Despertadores
 
+> Reemplazado por `36` (02/12/2026): los bots se despiertan por consulta automática de
+> `eventos_nuevos`; ya no hay despertadores por webhook.
+
 `FUENTES` pasa a ser por fuente (`correo`, `linkedin`, `aprobaciones`) y cada una despierta a quien
 la atiende en ese cliente (§4): en `bairesqa`, correo y LinkedIn siguen yendo juntos a `seguimiento`;
 en Crombie, cada una a su bot. El aviso de los bots nuevos lleva ids y cantidades (V3). `espera_min`,

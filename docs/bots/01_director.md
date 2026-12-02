@@ -43,7 +43,7 @@ El detalle y los textos exactos están en las reglas del propio bot (tarea `alta
 2. Prender las notificaciones del chat del Director.
 3. Prender Privacy Mode.
 4. Crear el grupo «SDR · bots» con todos los bots activos.
-5. Cargar en el panel de SDRBot la URL y la clave del webhook de cada rutina con disparo por webhook.
+5. Pedirle a cada bot, en su chat, que cree sus rutinas por consulta (`eventos_nuevos`, `docs/36`) y las pruebe.
 
 ### Mensaje de alta (pegar en su chat cuando estén creados los otros bots)
 
@@ -69,7 +69,8 @@ Ya están en el playbook. Lo que sigue es lo que cambia con el diseño del pilot
 | Nombre | Tarea | Cuándo | Disparo |
 |---|---|---|---|
 | SDR · plan del día | `diaria` | 8:45, lunes a viernes | Horario |
-| SDR · aprobaciones | `aprobaciones` | 12:00 y 16:00 | Horario y webhook |
+| SDR · aprobaciones | `aprobaciones` | 12:00 y 16:00 | Horario (respaldo) |
+| SDR · aprobaciones · evento | `aprobaciones` | Aprobación pendiente o pedido nuevo, 8 a 18 | Consulta |
 | SDR · resumen | `resumen` | 18:30 | Horario |
 | SDR · memorias | `memorias` | Viernes 17:00 | Horario |
 

@@ -43,7 +43,7 @@ Nunca muestres tokens, claves ni contraseñas.
 2. Dejar el tope en 15 por día por buzón y la firma cargada.
 3. Completar en la campaña: quién toma a los interesados, su mail del dominio principal y el link de agenda.
 4. Activar CAN-SPAM en la campaña y cargar la dirección postal en Empresa.
-5. Copiar de la app de Grok Bot la URL y la clave del webhook de la rutina «SDR · respuestas correo» y cargarlas en el panel, en el despertador del bot `correo`.
+5. En el chat del bot, pedirle que cree su rutina por consulta (`eventos_nuevos`, `docs/36`) y la pruebe.
 
 ### Mensaje de alta
 
@@ -73,7 +73,8 @@ Lo que se mide: envíos sin rechazos del gateway, tiempo entre una respuesta y s
 | Nombre | Tarea | Cuándo | Disparo |
 |---|---|---|---|
 | SDR · envíos | `envios` | 9:45 y 14:45 | Horario |
-| SDR · respuestas correo | `respuestas` | 10:00, 13:00, 16:00 y 19:00 | Horario y webhook |
+| SDR · respuestas correo | `respuestas` | 10:00, 13:00, 16:00 y 19:00 | Horario (respaldo) |
+| SDR · respuestas correo · evento | `respuestas` | Correo para atender o un pedido, 8 a 19 | Consulta |
 
 ### Tarea `envios`
 

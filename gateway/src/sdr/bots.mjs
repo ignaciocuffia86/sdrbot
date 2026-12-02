@@ -1,18 +1,18 @@
 // El catálogo de bots del SDR (docs/35 §4): un equipo por canal. Cada cliente activa los suyos
 // (sdr.cliente_config.bots_activos) y el gateway sabe qué hace cada bot por sus papeles, no por su
 // nombre: de qué origen trae cuentas, de qué etapa toma trabajo, por qué canal envía y qué canal
-// atiende. Con eso no deja activar una campaña si falta un bot de su cadena, y el reloj y los
-// despertadores saben a quién le toca cada cosa en cada cliente.
+// atiende. Con eso no deja activar una campaña si falta un bot de su cadena, y los eventos que
+// despiertan a cada routine (eventos.mjs) saben a quién le toca cada cosa en cada cliente.
 
 // etapa: en qué parte de la cadena trabaja (lo que muestra el panel).
 // origenes: los orígenes de cuentas («Fuentes» de la campaña) que alimenta, si produce cuentas.
 // toma / deja: las etapas del registro (trabajo_tomar y trabajo_dejar).
 // envia / atiende: los canales por los que manda y de los que lee las respuestas.
-// avisos: lo que lo despierta además de los canales que atiende.
+// decide: presenta las aprobaciones al operador.
 // sinReglas: todavía no tiene reglas publicadas en playbooks/: el gateway ya sabe qué hace, pero no
 // se puede activar para un cliente hasta que las tenga (el vocero, docs/35 §11, entrega 8).
 export const CATALOGO = {
-  orquestador: { etapa: 'coordinacion', avisos: ['aprobaciones'], descripcion: 'El Director: plan del día, colas, aprobaciones y resumen.' },
+  orquestador: { etapa: 'coordinacion', decide: true, descripcion: 'El Director: plan del día, colas, aprobaciones y resumen.' },
   senales: { etapa: 'senales', origenes: ['apify'], toma: ['candidata'], deja: 'con_contactos',
     descripcion: 'Investiga la cuenta (Apify, la web) y elige a quién escribirle, con su mail o LinkedIn (ASCI).' },
   guardian_crm: { etapa: 'crm', origenes: ['hubspot'], toma: ['crm'], sincroniza: ['no_contactar'],
@@ -57,17 +57,6 @@ export const quienAtiende = (bots = [], canal) => bots.find((b) => tiene(b, 'ati
 export const quienEnvia = (bots = [], canal) => bots.find((b) => tiene(b, 'envia', canal)) ?? null;
 // Los bots del catálogo que pueden atender un canal: para preguntarle a la base por cualquiera.
 export const losQueAtienden = (canal) => BOTS.filter((b) => tiene(b, 'atiende', canal));
-
-// Qué despierta a cada bot en un equipo: las respuestas de los canales que atiende y sus avisos
-// propios. Devuelve fuentes: 'correo', 'linkedin', 'aprobaciones'.
-const FUENTE_DE_CANAL = { mail: 'correo', linkedin: 'linkedin' };
-export function fuentesDe(bot, bots = []) {
-  const out = [];
-  for (const [canal, fuente] of Object.entries(FUENTE_DE_CANAL)) if (quienAtiende(bots, canal) === bot) out.push(fuente);
-  return [...out, ...(CATALOGO[bot]?.avisos ?? [])];
-}
-// Los bots que pueden tener un despertador.
-export const BOTS_CON_AVISO = BOTS.filter((b) => CATALOGO[b].atiende?.length || CATALOGO[b].avisos?.length);
 
 export const sinReglas = (bots = []) => bots.filter((b) => CATALOGO[b]?.sinReglas);
 

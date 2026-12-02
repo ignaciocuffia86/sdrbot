@@ -15,7 +15,10 @@ export async function handleMcp(ctx, req, res, body) {
 
   // El listado muestra sólo lo que el token puede usar: el modelo planifica con lo que ve.
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: opsForScopes(ctx.scopes).map((o) => ({ name: o.mcp, description: o.description, inputSchema: o.schema })),
+    // soloLectura: la marca que mira la consulta automática de Grok (docs/36). Va sólo en las que de
+    // verdad no cambian nada.
+    tools: opsForScopes(ctx.scopes).map((o) => ({ name: o.mcp, description: o.description, inputSchema: o.schema,
+      ...(o.soloLectura ? { annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } } : {}) })),
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {

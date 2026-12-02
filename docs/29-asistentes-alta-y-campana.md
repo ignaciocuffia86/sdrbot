@@ -29,7 +29,7 @@ empezar y sus comprobaciones una por una (listo o falta, y qué falta).
 | Correo | Buzones y dominios | Hay un buzón activo que pasó la prueba, y los dominios de los buzones están verificados y sin errores | Sí |
 | LinkedIn | Los perfiles, cada uno con su cuenta de Dripify | La API key está cargada y probada, sin error. Por perfil se carga además cuántas personas por día (`35` §22) | Sí |
 | A quién no escribirle | «No contactar», si se aceptan mails deducidos y, si el cliente tiene HubSpot, «A quién no escribirle, según el CRM» (lo carga Biguá; `35` §18) | Se marca hecho | Sí |
-| Bots en Grok | Descargar el archivo para Grok, pasárselo a Grok y cargar los despertadores | Se comprueba solo, en cuatro partes: los bots llegan al gateway (OAuth con el usuario bot, `31` §3.1, o un token con `sdr`); cada bot activo leyó sus reglas; cada routine de las reglas publicadas corrió una vez; y están los despertadores de `orquestador`, `linkedin` y `correo` | |
+| Bots en Grok | Descargar el archivo para Grok, pasárselo a Grok y, en el chat de cada bot, pedirle sus routines por consulta | Se comprueba solo, en cuatro partes: los bots llegan al gateway (OAuth con el usuario bot, `31` §3.1, o un token con `sdr`); cada bot activo leyó sus reglas; cada routine de las reglas publicadas corrió una vez; y cada routine por consulta consultó `eventos_nuevos` (`36`) | |
 | Usuario del cliente | Darle acceso al panel a alguien del cliente | Tiene al menos un usuario | Sí |
 
 **Activar el SDR pide dos cosas**: la zona horaria del cliente y quién aprueba los mensajes. Lo demás
@@ -53,13 +53,14 @@ publicadas, así que no se desactualiza:
    reglas de alta).
 3. Cada bot activo: su id, su nombre en Grok, su rol, sus conectores y su contexto permanente, listo
    para pegar. Las reglas no van ahí: viven en el gateway.
-4. El grupo «SDR · bots».
-5. Las routines que tienen que quedar, con su cron, y el mensaje «Hacé el alta» para que cada bot
-   cree las suyas con `reglas_alta`.
-6. Qué routines tienen despertador, y dónde carga una persona su URL y su clave.
+4. El grupo «SDR · bots», con el límite de 6 miembros de Grok.
+5. Las routines de horario, con su cron en la zona del cliente, y el mensaje «Hacé el alta» para que
+   cada bot cree las suyas con `reglas_alta`.
+6. Las routines por consulta (`36`): el mensaje que el operador escribe en el chat de cada bot, y
+   cada una con sus argumentos, qué la despierta y su franja.
 7. Cómo comprobar que todo anda.
 
-**No trae ninguna clave.** Donde hace falta una (ASCI, Apify, HubSpot, el webhook de una routine), dice
+**No trae ninguna clave.** Donde hace falta una (ASCI, Apify, HubSpot), dice
 quién la carga y dónde. Cada descarga queda en la auditoría (`admin.sdr.kit_grok`).
 
 El **resumen del alta** junta lo que espera una definición (pasos y campos, con quién lo define) y
@@ -120,7 +121,7 @@ Cada dato vive en un solo lugar, según quién lo carga y para qué:
 | Canales | Lo que el cliente conecta y ve: buzones con su firma, dominios y el estado de LinkedIn | Los dos |
 | Actividad | El monitor y la auditoría | Los dos |
 | Alta | El asistente de alta | Biguá |
-| ⚙ Administración | Operación (los bots activos del catálogo de `35` §4, cada uno con qué hace; no se puede sacar uno que una campaña activa necesita, ni activar un bot que todavía no tiene reglas), bots y despertadores, **LinkedIn** (por cada perfil: la API key, la campaña, si invita sin nota y el webhook de Dripify), usuarios y tokens | Biguá |
+| ⚙ Administración | Operación (los bots activos del catálogo de `35` §4, cada uno con qué hace; no se puede sacar uno que una campaña activa necesita, ni activar un bot que todavía no tiene reglas), bots y routines (las por consulta y cuándo consultaron), **LinkedIn** (por cada perfil: la API key, la campaña, si invita sin nota y el webhook de Dripify), usuarios y tokens | Biguá |
 
 ## Desde Claude
 
@@ -131,7 +132,7 @@ mismas operaciones; `alta_ver` muestra los 6 pasos como acá y `alta_kit_grok` d
 | Cómo llega cada paso desde Claude | Pasos |
 |---|---|
 | Con la ficha | El cliente (activar el SDR y quién es), A quién no escribirle (con No contactar y el criterio del CRM; se marca listo con `pasos`), Usuario del cliente. El tono, el idioma, los casos, las objeciones, las exclusiones y quién toma a los interesados van en la `campana` de la ficha |
-| No pasa por el chat | Correo (la contraseña de cada buzón; de a uno o con «Importar archivo»; los dominios se verifican después con `dominio_verificar`), LinkedIn (API key), Bots en Grok (se hace en Grok y se comprueba solo; `alta_kit_grok` da el archivo, y la clave del webhook de cada despertador se carga en el panel) |
+| No pasa por el chat | Correo (la contraseña de cada buzón; de a uno o con «Importar archivo»; los dominios se verifican después con `dominio_verificar`), LinkedIn (API key), Bots en Grok (se hace en Grok y se comprueba solo; `alta_kit_grok` da el archivo, y las routines por consulta las crea el operador desde el chat de cada bot) |
 
 Cualquier paso se puede dejar «esperando una definición» o «no aplica», y cualquier campo de Empresa
 esperando, como acá. La primera campaña se crea en borrador; después se sigue con su asistente.

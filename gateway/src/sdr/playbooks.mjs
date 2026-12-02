@@ -11,6 +11,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { validarRutinas } from './eventos.mjs';
 
 const slug = (t) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
   .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
@@ -76,9 +77,8 @@ export function cargarPlaybooks(dir) {
     }
   }
   const rutinas = JSON.parse(leer('rutinas.json'));
+  validarRutinas(rutinas);
   for (const r of rutinas) {
-    for (const k of ['bot', 'nombre', 'tarea', 'cron', 'descripcion']) if (!r[k]) throw new Error(`Routine sin ${k}: ${JSON.stringify(r)}`);
-    if (r.cron.split(/\s+/).length !== 5) throw new Error(`Cron inválido en ${r.bot}/${r.nombre}: ${r.cron}`);
     const tieneManual = secciones.some((s) => s.bot === r.bot && s.tarea === r.tarea);
     if (!tieneManual) throw new Error(`La routine ${r.bot}/${r.nombre} usa la tarea ${r.tarea}, que no tiene manual`);
   }
@@ -95,8 +95,10 @@ export function sqlPublicacion({ version, notas, canal }, { secciones, rutinas }
       [version, s.bot, s.tarea, s.orden, s.seccion, s.titulo, s.resumen, s.contenido].map(lit).join(', ')});`);
   }
   for (const r of rutinas) {
-    lineas.push(`insert into sdr.playbook_rutina (version, bot, nombre, tarea, cron, timing, disparo, descripcion, etapa) values (${
-      [version, r.bot, r.nombre, r.tarea, r.cron, r.timing ?? 'flexible', r.disparo ?? 'horario', r.descripcion, r.etapa ?? 1].map(lit).join(', ')});`);
+    const eventos = `array[${(r.eventos ?? []).map(lit).join(', ')}]::text[]`;
+    lineas.push(`insert into sdr.playbook_rutina (version, bot, nombre, tarea, cron, timing, eventos, franja, cron_es, descripcion, etapa) values (${
+      [lit(version), lit(r.bot), lit(r.nombre), lit(r.tarea), lit(r.cron), lit(r.timing ?? 'flexible'), eventos, lit(r.franja), lit(r.cron_es),
+        lit(r.descripcion), lit(r.etapa ?? 1)].join(', ')});`);
   }
   if (canal) {
     lineas.push(`insert into sdr.playbook_canal (canal, version) values (${lit(canal)}, ${lit(version)}) ` +

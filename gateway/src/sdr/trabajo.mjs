@@ -36,7 +36,7 @@ const SQL_HOY = `(date_trunc('day', now() at time zone coalesce((select zona_hor
 
 // Una cuenta lista para una etapa. Las de una «Lista del cliente» que nadie trabajó son candidatas
 // aunque no tengan etapa: las cargó el gateway desde el archivo (docs/27).
-const SQL_EN_ETAPA = {
+export const SQL_EN_ETAPA = {
   candidata: `k.estado = 'en_investigacion' and (k.etapa = 'candidata' or (k.etapa is null and k.origen = 'archivo' and k.uso = 'prospectar'
       and not exists (select 1 from sdr.prospecto p where p.client_id = k.client_id and p.cuenta_id = k.id
             and (p.estado <> 'investigado' or p.proximo_paso is not null or p.dripify is not null
@@ -44,7 +44,7 @@ const SQL_EN_ETAPA = {
   con_contactos: `k.etapa = 'con_contactos' and k.estado in ('en_investigacion', 'en_contacto')`,
 };
 
-const SQL_LIBRE = (tipo, alias) => `not exists (select 1 from sdr.trabajo_reserva r where r.client_id = ${alias}.client_id
+export const SQL_LIBRE = (tipo, alias) => `not exists (select 1 from sdr.trabajo_reserva r where r.client_id = ${alias}.client_id
     and r.tipo = '${tipo}' and r.item_id = ${alias}.id and r.hasta > now())`;
 
 // Las personas que el CRM todavía no tiene al día: alguien a quien ya se le escribió y cambió desde
@@ -54,7 +54,7 @@ const SQL_CRM = `p.estado not in ('investigado', 'descartado')
          or p.ultima_interaccion_at > p.crm_documentado_at)`;
 
 // Cuánto le queda hoy a cada campaña activa en una etapa: { campana_id: quedan }.
-async function cupos(c, clientId, etapa, campanaId) {
+export async function cupos(c, clientId, etapa, campanaId) {
   const { rows } = await c.query(
     `select k.id, k.clave, k.nombre, coalesce(k.cuentas_por_dia, 0) as por_dia,
             (select count(*) from sdr.etapa_paso e where e.client_id = $1 and e.campana_id = k.id and e.de = $2 and e.a = any($3::text[])
