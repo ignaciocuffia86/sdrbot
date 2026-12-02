@@ -34,6 +34,7 @@ import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.
 import * as mensajes from '../sdr/mensajes.mjs';
 import * as ncSync from '../sdr/no_contactar_sync.mjs';
 import * as metricas from '../sdr/metricas.mjs';
+import * as gestion from '../sdr/gestion.mjs';
 import { armarKit } from '../sdr/kit_grok.mjs';
 import { BOTS as BOTS_CATALOGO, BOTS_POR_DEFECTO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena, sinReglas } from '../sdr/bots.mjs';
 
@@ -1473,6 +1474,85 @@ export const resumenVer = async ({ user, params }) => {
     }
   }
   return out;
+};
+
+// ----- gestión: leads, bots, informes y tablero (docs/38, G1). Todo lectura.
+//
+// Como el Resumen: se comprueba con la conexión del panel que la persona ve el cliente y, ya
+// devuelta, se lee el registro con el rol de la aplicación (el portal no lo ve).
+
+const verCliente = (user, clientId) => scoped(user, clientId, (c) => clienteExiste(c, clientId));
+const uuidOpcional = { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' };
+
+V.prospectosListar = validator({ type: 'object', additionalProperties: false, properties: {
+  campana: uuidOpcional, cuenta: uuidOpcional,
+  estado: { enum: gestion.ESTADOS_PROSPECTO }, canal: { enum: ['mail', 'linkedin'] },
+  sin_atender: { type: 'boolean' }, sin_respuesta_dias: { type: 'integer', minimum: 1, maximum: 365 },
+  texto: { type: 'string', maxLength: 120 }, pagina: { type: 'integer', minimum: 1, maximum: 1000 } } });
+// Es una lectura; va por POST sólo para llevar los filtros en el cuerpo (como las métricas).
+export const prospectosListar = async ({ user, params, body }) => {
+  const b = V.prospectosListar(body ?? {});
+  await verCliente(user, params.client);
+  return gestion.prospectos(params.client, { campana_id: b.campana, cuenta_id: b.cuenta, estado: b.estado, canal: b.canal,
+    sin_atender: b.sin_atender, sin_respuesta_dias: b.sin_respuesta_dias, texto: b.texto?.trim() || undefined, pagina: b.pagina });
+};
+
+export const prospectoVer = async ({ user, params }) => {
+  await verCliente(user, params.client);
+  return gestion.prospecto(params.client, params.id);
+};
+
+export const cuentaVer = async ({ user, params }) => {
+  await verCliente(user, params.client);
+  return gestion.cuenta(params.client, params.id);
+};
+
+// Cada bot: activo, última corrida, errores, pedidos en cola, routines por consulta y las colas.
+export const botsEstado = async ({ user, params }) => {
+  await verCliente(user, params.client);
+  const rutinas = await asOwner(async (c) => {
+    const cfg = (await c.query(`select * from sdr.cliente_config where client_id = $1`, [params.client])).rows[0];
+    return cfg ? rutinasConsulta(c, params.client, cfg) : [];
+  });
+  return gestion.bots(params.client, { rutinas });
+};
+
+// Una campaña de punta a punta: lo que dice y le falta (como campanaVer) y sus números.
+export const campanaInforme = async ({ user, params }) => {
+  if (!UUID.test(String(params.id))) throw notFound('No existe esa campaña.');
+  const v = await scoped(user, params.client, async (c) => {
+    await clienteExiste(c, params.client);
+    return campanas.ver(c, params.client, params.id, { esBigua: isBigua(user) });
+  });
+  const numeros = await gestion.informe(params.client, params.id);
+  const k = v.campana;
+  return {
+    ...numeros,
+    campana: { ...numeros.campana, tipo: k.tipo, cuentas_por_dia: k.cuentas_por_dia, inicio: k.inicio ?? null, fin: k.fin ?? null },
+    faltantes: v.faltantes,
+  };
+};
+
+V.pedidosListar = validator({ type: 'object', additionalProperties: false, properties: {
+  bot: { enum: BOTS_CATALOGO }, campana: uuidOpcional } });
+export const pedidosListar = async ({ user, params, body }) => {
+  const b = V.pedidosListar(body ?? {});
+  await verCliente(user, params.client);
+  return gestion.pedidos(params.client, { bot: b.bot, campana_id: b.campana });
+};
+
+V.correcciones = validator({ type: 'object', additionalProperties: false, properties: {
+  campana: uuidOpcional, limite: { type: 'integer', minimum: 1, maximum: 100 } } });
+export const calibracionCorrecciones = async ({ user, params, body }) => {
+  const b = V.correcciones(body ?? {});
+  await verCliente(user, params.client);
+  return gestion.correcciones(params.client, { campana_id: b.campana, limite: b.limite });
+};
+
+// Lo que pide atención hoy en todos los clientes: sólo Biguá.
+export const tableroVer = async ({ user }) => {
+  requireBigua(user);
+  return gestion.tablero();
 };
 
 // ----- dominios: SPF, DKIM, DMARC y MX

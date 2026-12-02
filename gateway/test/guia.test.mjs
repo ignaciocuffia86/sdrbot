@@ -68,7 +68,8 @@ test('guía: los pasos de campaña son los del asistente del panel', () => {
 });
 
 test('guía: los prompts nombran sólo herramientas que existen y temas de la guía', () => {
-  const herramientas = new Set(toolsPara(BIGUA).map((t) => t.name));
+  // Un atajo puede nombrar herramientas u otros atajos («las aprobaciones, con revisar_aprobaciones»).
+  const herramientas = new Set([...toolsPara(BIGUA).map((t) => t.name), ...PROMPTS.map((p) => p.name)]);
   for (const p of PROMPTS) {
     const texto = p.texto({ cliente: 'demo', campana: 'principal' });
     const nombradas = texto.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [];

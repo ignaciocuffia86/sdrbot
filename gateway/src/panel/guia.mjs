@@ -19,6 +19,7 @@ export const GRUPOS = {
   guia: 'Ayuda y onboarding',
   clientes: 'Clientes (Biguá)',
   estado: 'Ver cómo va',
+  bots: 'Bots y pedidos',
   aprobaciones: 'Aprobar mensajes',
   campanas: 'Campañas',
   leads: 'Cuentas y prospectos',
@@ -46,6 +47,7 @@ const COMO_FUNCIONA = [
   'Una campaña activa alimenta la cola: las cuentas salen de una fuente (un actor de Apify, un segmento de HubSpot) o de una lista que carga el cliente.',
   'senales investiga la cuenta y elige a quién escribirle; el redactor escribe los textos; el bot de cada canal los manda; los mismos bots atienden las respuestas.',
   'Durante la calibración (los primeros N mails de cada campaña) cada mensaje espera una aprobación: se decide acá con aprobaciones_listar y aprobacion_decidir, o en el panel.',
+  'Cada persona (lead) tiene su historia: prospectos_listar da el embudo y prospecto_ver, todo lo que le mandamos y lo que contestó. bots_estado dice si los bots están corriendo.',
   'Un positivo se contesta con aprobación y pasa, en copia, a quien toma a los interesados de la campaña. El Director (orquestador) arma el día y manda el resumen.',
 ];
 
@@ -101,6 +103,8 @@ function equipo(botsActivos) {
     como_se_cambia: 'Qué bots están activos, la calibración y quién aprueba los mensajes es la configuración del SDR del cliente: la cambia '
       + 'Biguá (panel, Administración → Configuración del SDR; o la parte «sdr» de alta_cargar). Una campaña no se activa si le falta un bot '
       + 'de su cadena: campana_estado lo dice.',
+    como_estan: 'bots_estado: si cada bot está activo, su última corrida, sus errores, sus pedidos en cola, sus routines por consulta y '
+      + 'las colas de trabajo de cada campaña. pedidos_listar: lo que se piden los bots entre ellos, abierto y resuelto.',
     pedidos: 'Pedirle algo puntual a un bot desde acá («reescribí el mail de Juan con otro ángulo») todavía no se puede (docs/38, G3; lo '
       + 'van a poder hacer Biguá y el cliente autogestionado, siempre en su cliente). Por ahora se rechaza la aprobación con una nota, que '
       + 'el redactor lee antes de escribir lo nuevo, o Biguá se lo pide al bot en Grok.',
@@ -119,6 +123,8 @@ function campanas(user, modo) {
     tono: 'El tono es de cada campaña. «Ejemplos de cómo escribimos» guarda hasta 12 mensajes reales de quien firma; a partir de ellos se '
       + 'propone el «Tono» (docs/37). Si la persona sube su export de LinkedIn o sus mails, usá sólo lo que mandó ella, anonimizado.',
     reusar: 'Para usar en otra campaña los mismos casos, tono u objeciones: campana_duplicar.',
+    como_va: 'campana_informe: el embudo, los números por canal, las respuestas de la semana, la calibración y lo que viene, en una llamada. '
+      + 'calibracion_correcciones: lo que se corrigió al aprobar, para afinar el tono.',
   };
 }
 
@@ -140,14 +146,16 @@ function leads() {
       + 'candidata → con contactos → con textos → en contacto, o queda descartada; una persona, por investigado → en contacto → respondió → '
       + 'positivo, negativo, derivó, sin respuesta o baja.',
     hoy: [
+      'El embudo y la lista de leads, con filtros (campaña, estado, canal, «respondió y nadie atendió», «sin respuesta hace N días»): prospectos_listar.',
+      'Un lead entero (lo que le mandamos, lo que contestó, su historia): prospecto_ver; una cuenta con sus personas: cuenta_ver.',
       'Buscar una cuenta o persona: registro_buscar (por mail, LinkedIn, dominio o nombre).',
       'Cargar cuentas en bloque (hasta 500 pegadas en el chat): campana_cuentas_cargar; deshacer: carga_deshacer.',
       'Cómo viene una lista: campana_lista_ver.',
       'Que no se le escriba más a alguien o a una empresa: no_contactar_agregar (frena todo, también lo que está en marcha).',
       'Los mensajes de una campaña y su estado: campana_mensajes_ver.',
     ],
-    proximamente: 'Ver la historia entera de un lead y listarlos por estado (docs/38, G1); sumarlos sueltos, corregirlos, descartarlos o '
-      + 'pausarlos, también el cliente en modo operado; marcar un positivo o una reunión, sólo en autogestión o Biguá (G2).',
+    proximamente: 'Sumar leads sueltos, corregirlos, descartarlos o pausarlos, también el cliente en modo operado; marcar un positivo o '
+      + 'una reunión, sólo en autogestión o Biguá (docs/38, G2). Hasta entonces, eso se pide a Biguá.',
     de_campana: 'Un lead no se mueve de campaña: se descarta en una y se suma en la otra.',
   };
 }
@@ -218,8 +226,8 @@ export function guia(tema, ctx) {
           'Ningún secreto pasa por el chat.',
         ],
         para_empezar: esBigua(user)
-          ? ['«¿Qué clientes hay y cómo viene cada uno?» (clientes_listar y resumen)', '«¿Qué aprobaciones esperan?»', '«Dame de alta a un cliente con esta ficha»']
-          : ['«¿Cómo viene mi SDR esta semana?»', '«¿Qué mensajes tengo para aprobar?»', '«Armemos una campaña nueva»', '«¿Qué me falta para activar la campaña?»'],
+          ? ['«¿Qué hay para hacer hoy?» (tablero)', '«¿Cómo viene la campaña principal de este cliente?» (campana_informe)', '«Dame de alta a un cliente con esta ficha»']
+          : ['«¿Cómo viene mi SDR esta semana?»', '«¿Quién respondió y qué le contestamos?»', '«¿Qué mensajes tengo para aprobar?»', '«Armemos una campaña nueva»'],
       };
     }
     case 'equipo': return { ...base, ...equipo(botsActivos) };
@@ -272,9 +280,10 @@ export const PROMPTS = [
     name: 'resumen_semanal', title: 'Resumen de la semana',
     description: 'Cómo viene el SDR de un cliente: números, campañas, respuestas y lo que pide atención.',
     arguments: [ARG_CLIENTE],
-    texto: (a) => `Armame el resumen de la semana del SDR${a.cliente ? ` del cliente ${a.cliente}` : ''}: usá resumen, metricas_ver y `
-      + 'campanas_listar; por cada campaña activa, lo que salió, las respuestas y los positivos. Después, lo que pide atención (aprobaciones '
-      + 'esperando, buzones o dominios con problemas, campañas trabadas) con qué hacer. Corto, para mandárselo al cliente.',
+    texto: (a) => `Armame el resumen de la semana del SDR${a.cliente ? ` del cliente ${a.cliente}` : ''}: usá resumen y campanas_listar, y `
+      + 'campana_informe por cada campaña activa: lo que salió, las respuestas (con lo que dijeron, en pocas palabras) y los positivos. '
+      + 'Después, lo que pide atención (aprobaciones esperando, respuestas sin atender, bots que no corrieron, buzones o dominios con '
+      + 'problemas) con qué hacer; bots_estado si algo no salió. Corto, para mandárselo al cliente.',
   },
   {
     name: 'revisar_aprobaciones', title: 'Revisar los mensajes para aprobar',
@@ -301,8 +310,17 @@ export const PROMPTS = [
     texto: (a) => `Quiero que la campaña ${a.campana ? `«${a.campana}» ` : ''}${a.cliente ? `del cliente ${a.cliente} ` : ''}suene como yo. `
       + 'Te voy a pasar mensajes o mails míos (o el export de LinkedIn). Usá sólo los que mandé yo, elegí conmigo hasta 12 de los que tuvieron '
       + 'respuesta, sacales nombres, empresas, mails, teléfonos y links ([nombre], [empresa]) y guardalos en «Ejemplos de cómo escribimos» '
-      + 'con campana_editar. Después proponé el «Tono» (trato, largo, cómo abre, cómo pide, qué evita; hasta 600 caracteres) y guardalo con '
+      + 'con campana_editar. Si la campaña ya pasó por la calibración, mirá también calibracion_correcciones: lo que se corrigió al aprobar '
+      + 'dice qué no nos gustó. Después proponé el «Tono» (trato, largo, cómo abre, cómo pide, qué evita; hasta 600 caracteres) y guardalo con '
       + 'mi OK. Si tengo el archivo, también lo puedo subir en el panel (paso Mensaje → «Traer de un archivo…»).',
+  },
+  {
+    name: 'que_hago_hoy', title: '¿Qué hay para hacer hoy?', soloBigua: true,
+    description: 'El arranque del día de Biguá: lo que pide atención en todos los clientes, ordenado, con qué hacer en cada caso.',
+    arguments: [],
+    texto: () => '¿Qué hay para hacer hoy? Llamá a tablero y armame una lista corta por cliente, lo más urgente primero (respuestas '
+      + 'sin atender y aprobaciones esperando antes que lo demás), con qué hacer en cada caso. Si un bot tiene errores o no corrió, mirá '
+      + 'bots_estado de ese cliente y decime qué pasó. Preguntame por dónde arrancamos; las aprobaciones, con revisar_aprobaciones.',
   },
   {
     name: 'alta_de_cliente', title: 'Alta de un cliente', soloBigua: true,

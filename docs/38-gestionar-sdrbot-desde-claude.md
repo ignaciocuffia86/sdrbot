@@ -4,8 +4,9 @@
 > de M4). Acá está qué le falta para que Ignacio y Nico (y cada cliente, en lo suyo) operen SDRBot
 > desde Claude sin abrir el panel salvo para secretos y archivos, y en qué orden construirlo.
 >
-> **Construido el 02/12:** la guía, las instrucciones del servidor y los atajos (§5.6 y §5.5, la
-> parte de G4 que no depende de G1). **Decidido el 02/12** (§9): el cliente le puede pedir cosas a
+> **Construido el 02/12:** la guía, las instrucciones del servidor y los atajos (§5.6 y §5.5), y
+> **G1** (§8): las 8 herramientas de lectura, el atajo `que_hago_hoy`, la pestaña «Prospectos» del
+> panel y el tablero de Biguá en la página de Clientes. **Decidido el 02/12** (§9): el cliente le puede pedir cosas a
 > los bots si es autogestionado, siempre sólo en su cliente; un lead no se mueve de campaña; en modo
 > operado el cliente suma, corrige, descarta y pausa leads, y marcar positivo o reunión queda para
 > autogestión o Biguá.
@@ -51,21 +52,23 @@ segundo recibe `ya_decidida` con quién se adelantó (`24` §5).
 
 ## 3. Lo que ya se puede hacer desde Claude
 
-Las 37 herramientas de `gateway/src/panel/mcp.mjs` (`24` §4.2), agrupadas por intención (la misma
+Las 45 herramientas de `gateway/src/panel/mcp.mjs` (39 para un cliente) (`24` §4.2), agrupadas por intención (la misma
 agrupación que usa la guía, `GRUPO_DE`, §5.6):
 
 | Intención | Herramientas |
 |---|---|
 | Ayuda | `guia` (§5.6) |
-| Ver cómo va | `resumen`, `actividad`, `metricas_ver`, `campanas_listar`, `campana_ver`, `campana_mensajes_ver`, `campana_lista_ver` |
+| Ver cómo va | `resumen`, `actividad`, `metricas_ver`, `campana_informe`, `campanas_listar`, `campana_ver`, `campana_mensajes_ver`, `campana_lista_ver` |
+| Leads | `prospectos_listar`, `prospecto_ver`, `cuenta_ver` (G1) |
+| Bots y pedidos | `bots_estado`, `pedidos_listar` (G1) |
 | Buscar | `registro_buscar` (una cuenta o una persona por mail, LinkedIn, dominio o nombre) |
 | Aprobar | `aprobaciones_listar`, `aprobacion_decidir` |
-| Campañas | `campana_crear`, `campana_editar` (con el tono y sus ejemplos, `37`), `campana_estado`, `campana_duplicar`, `campana_restaurar`, `campana_paso_marcar` |
+| Campañas | `calibracion_correcciones` (G1), `campana_crear`, `campana_editar` (con el tono y sus ejemplos, `37`), `campana_estado`, `campana_duplicar`, `campana_restaurar`, `campana_paso_marcar` |
 | Empresa | `ajustes_ver`, `ajustes_editar`, `ajustes_restaurar` |
 | Cuentas en bloque | `campana_cuentas_cargar` (hasta 500 filas pegadas), `cargas_listar`, `carga_deshacer` |
 | No contactar | `no_contactar_listar`, `no_contactar_agregar`, `no_contactar_quitar`, `no_contactar_sincronizacion_aceptar` |
 | Correo y dominios | `buzones_listar`, `buzon_probar`, `buzon_estado`, `dominios_ver`, `dominio_verificar`, `dominio_selectores` |
-| Alta (Biguá) | `clientes_listar`, `alta_ver`, `alta_cargar`, `alta_kit_grok` |
+| Alta y tablero (Biguá) | `tablero` (G1), `clientes_listar`, `alta_ver`, `alta_cargar`, `alta_kit_grok` |
 
 ## 4. Lo que falta
 
@@ -151,12 +154,12 @@ herramientas que existen.
 | Prompt | Quién | Qué arma | Estado |
 |---|---|---|---|
 | `primeros_pasos` | Todos | `guia` (inicio y permisos): qué es, cómo trabajan los bots, qué puede hacer la persona desde Claude y qué en el panel, y tres cosas para pedir ya | Construido |
-| `resumen_semanal` | Todos | `resumen`, `metricas_ver` y `campanas_listar`, en un texto para mandarle al cliente | Construido (con `campana_informe` cuando exista) |
+| `resumen_semanal` | Todos | `resumen`, `metricas_ver` y `campanas_listar`, en un texto para mandarle al cliente | Construido, con `campana_informe` y `bots_estado` |
 | `revisar_aprobaciones` | Todos | Recorre `aprobaciones_listar` de a una, con el mensaje y la persona, y decide con la vista previa | Construido |
 | `armar_campana` | Todos | Sigue los pasos del asistente de campaña (`29`) con `campana_crear`, `campana_editar` y `campana_paso_marcar` | Construido |
 | `tono_desde_ejemplos` | Todos | El circuito de `37` §5 | Construido |
 | `alta_de_cliente` | Biguá | La llamada de inicio con `alta_cargar`, lo que queda para el panel y `alta_kit_grok` | Construido |
-| `que_hago_hoy` | Biguá | `tablero` y, por cliente, lo que pide atención | Con G1 |
+| `que_hago_hoy` | Biguá | `tablero` y, por cliente, lo que pide atención | Construido (G1) |
 
 ### 5.6 La guía: preguntarle a Claude cómo funciona SDRBot
 
@@ -218,13 +221,29 @@ Las de `24` §4.1, más:
 
 | Etapa | Qué | Riesgo |
 |---|---|---|
-| **G1 · Entender** | `prospectos_listar`, `prospecto_ver`, `cuenta_ver`, `bots_estado`, `campana_informe`, `tablero`, `pedidos_listar`, `calibracion_correcciones`. Sólo lectura, sobre consultas que ya usan los bots. Pestaña «Prospectos» del panel en lectura | Bajo |
+| **G1 · Entender** (**construido el 02/12**) | `prospectos_listar`, `prospecto_ver`, `cuenta_ver`, `bots_estado`, `campana_informe`, `tablero`, `pedidos_listar`, `calibracion_correcciones`. Sólo lectura, sobre consultas que ya usan los bots. Pestaña «Prospectos» del panel en lectura | Bajo |
 | **G2 · Gestionar leads** | `prospecto_agregar`, `prospecto_editar`, `prospecto_estado`, `cuenta_estado`, con su vista previa, el evento `operador.cambio` y lo que despierta a los bots. Acciones en la pestaña «Prospectos» | Medio: frena o suma trabajo de los bots |
 | **G3 · Hablarle a los bots** | `pedido_crear`, `sdr_config_editar`; reglas del Director y de cada bot para pedidos con `origen = persona` | Medio |
-| **G4 · Atajos** | Los prompts de §5.5, la guía de §5.6 y el instructivo para clientes. **Construido** salvo `que_hago_hoy` (espera `tablero`) y el instructivo | Bajo |
+| **G4 · Atajos** | Los prompts de §5.5, la guía de §5.6 y el instructivo para clientes. **Construido** salvo el instructivo | Bajo |
 
-Cada etapa en un PR, con sus pruebas (`gestion_mcp.test.mjs`, aislamiento entre clientes, permisos
+Cada etapa en un PR, con sus pruebas (`gestion.test.mjs`, aislamiento entre clientes, permisos
 por modo) y la reconexión del conector en Claude al publicarla.
+
+**Cómo quedó G1 (02/12).** Las consultas están en `gateway/src/sdr/gestion.mjs`, las operaciones en
+`servicio.mjs` (`prospectosListar`, `prospectoVer`, `cuentaVer`, `botsEstado`, `campanaInforme`,
+`pedidosListar`, `calibracionCorrecciones`, `tableroVer`) y sus rutas en `admin/api.mjs`. Todo lo
+que escribió un tercero (respuestas, mensajes, pedidos) sale en `datos_externos`. En el panel:
+
+- la pestaña **Prospectos** del cliente: filtros (campaña, estado, canal, «respondieron y nadie
+  atendió», texto), el embudo como botones que filtran, la lista paginada de a 50, la ficha de una
+  persona (lo que respondió, lo que le mandamos, historia, aprobaciones y pedidos) y la de una
+  cuenta. Cada campaña que no es borrador tiene un botón «Prospectos» que abre la lista filtrada;
+- el **tablero** de Biguá, arriba de la lista de Clientes, con lo que pide atención en cada cliente
+  y un enlace a dónde resolverlo.
+
+`bots_estado`, `pedidos_listar`, `campana_informe` y `calibracion_correcciones` tienen su ruta pero
+todavía no una vista propia en el panel: en el panel lo mismo se ve, repartido, en Actividad,
+Resumen y Aprobaciones.
 
 ## 9. Decisiones
 
