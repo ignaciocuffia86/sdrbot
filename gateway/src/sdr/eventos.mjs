@@ -13,7 +13,7 @@ const papel = (bot, que, valor) => (CATALOGO[bot]?.[que] ?? []).includes(valor);
 // texto: lo que se ve en el kit, en reglas_alta y en el panel.
 export const EVENTOS = {
   aprobaciones: { texto: 'hay una aprobación pendiente para el operador', recibe: (b) => Boolean(CATALOGO[b]?.decide) },
-  pedidos: { texto: 'otro bot o el panel le dejó un pedido', recibe: (b) => Boolean(CATALOGO[b]) },
+  pedidos: { texto: 'otro bot, el panel o una persona le dejó un pedido', recibe: (b) => Boolean(CATALOGO[b]) },
   campana_activada: { texto: 'se activó una campaña cuyas cuentas trae', recibe: (b) => esProductor(b) },
   candidatas: { texto: 'hay candidatas en cola con cupo hoy (también las de una lista del cliente)', recibe: (b) => tomaDe(b).includes('candidata') },
   con_contactos: { texto: 'una cuenta quedó con contactos', recibe: (b) => tomaDe(b).includes('con_contactos') },

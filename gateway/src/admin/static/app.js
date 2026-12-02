@@ -616,12 +616,42 @@ function sumarPersona(v, campanas, cuenta = null) {
   });
 }
 
+// Pedirle algo a un bot (docs/38, G3): sobre una persona, una cuenta o una campaña. Entra en la cola
+// del bot como pedido de esta persona; el bot lo lee como un pedido del operador, no como una regla.
+function pedirAUnBot(clientId, bots, sobre, titulo, despues) {
+  dialogoConPrevia(`Pedirle algo a un bot · ${titulo}`, h('div', { class: 'stack' },
+    h('p', { class: 'small' }, 'Le llega al bot en su próxima vuelta. Lo lee como un pedido tuyo, no como una regla: no saltea la '
+      + 'calibración, las aprobaciones ni los controles. Contesta en el pedido.'),
+    field('A quién', h('select', { name: 'para_bot', required: true },
+      bots.map((b) => h('option', { value: b.bot, title: b.que_hace }, `${b.bot} · ${b.que_hace}`)))),
+    field('Qué le pedís', h('textarea', { name: 'que', required: true, minlength: 3, maxlength: 2000, rows: 3,
+      placeholder: 'Por ejemplo: rehacé el mail con el caso de Acme' })),
+    field('Por qué', h('textarea', { name: 'por_que', maxlength: 1000, rows: 2 }), 'Opcional: el contexto que le sirve al bot.')), {
+    etiqueta: 'Ver a quién le llega', confirmar: 'Pedir',
+    pedir: (fd, previa) => {
+      const body = { para_bot: valorDe(fd, 'para_bot'), que: valorDe(fd, 'que') ?? '', ...sobre };
+      if (valorDe(fd, 'por_que')) body.por_que = valorDe(fd, 'por_que');
+      return api('POST', `/clients/${enc(clientId)}/sdr/pedidos/nuevo`, previa ? body : { ...body, previa: true });
+    },
+    mostrar: (r) => [
+      h('div', {}, h('strong', {}, r.a_quien.bot), `: ${r.a_quien.que_hace ?? ''}`),
+      h('div', { class: 'small' }, r.en_cola.abiertos ? `Tiene ${r.en_cola.abiertos} pedido(s) abierto(s)${r.en_cola.desde ? `, desde ${fmtDate(r.en_cola.desde)}` : ''}.` : 'No tiene pedidos abiertos.'),
+      h('div', { class: 'small' }, r.despierta),
+      h('div', { class: 'small muted' }, [r.sobre.persona?.nombre, r.sobre.cuenta?.nombre, r.sobre.campana?.nombre].filter(Boolean).join(' · ')),
+    ],
+    listo: (r) => { toast(`Pedido enviado a ${r.pedido.para_bot}.`); despues?.(); },
+  });
+}
+const quienPide = (x) => (x.origen === 'persona' ? x.por_email ?? 'una persona' : x.origen === 'aviso' ? 'el panel' : x.de_bot);
+
 async function prospectoView(v, id) {
   const { clientId, base } = v;
   const d = await api('GET', `/clients/${enc(clientId)}/sdr/prospectos/${enc(id)}`);
   const p = d.prospecto;
   const acciones = h('div', { class: 'row' },
     h('button', { type: 'button', onclick: () => editarPersona(v, p) }, 'Corregir datos'),
+    d.pedir_a?.length ? h('button', { type: 'button', onclick: () => pedirAUnBot(clientId, d.pedir_a, { prospecto: p.id }, p.nombre ?? 'esta persona', v.reload) },
+      'Pedirle algo a un bot') : null,
     ...(d.acciones ?? []).map((a) => h('button', { type: 'button', class: a === 'descartar' ? 'danger' : '', onclick: () => cambiarEstadoPersona(v, p, a) },
       TITULO_ACCION[a])));
   const dato = (titulo, valor) => (valor ? h('div', {}, h('span', { class: 'small muted' }, `${titulo}: `), valor) : null);
@@ -655,7 +685,8 @@ async function prospectoView(v, id) {
     d.aprobaciones.length || d.pedidos.length ? seccion('Aprobaciones y pedidos', [
       ...d.aprobaciones.map((a) => h('div', { class: 'small' }, `${TIPO_APROBACION[a.tipo] ?? a.tipo} · ${a.estado} · ${fmtDate(a.creado_at)}`,
         a.decision_nota ? h('div', { class: 'muted' }, `Nota: ${a.decision_nota}`) : null)),
-      ...d.pedidos.map((x) => h('div', { class: 'small' }, `Pedido de ${x.de_bot} a ${x.para_bot} · ${x.estado}: ${x.que}`)),
+      ...d.pedidos.map((x) => h('div', { class: 'small' }, `Pedido de ${quienPide(x)} a ${x.para_bot} · ${x.estado}: ${x.que}`,
+        x.resultado ? h('div', { class: 'muted' }, `Respuesta: ${x.resultado}`) : null)),
     ], '') : null);
 }
 
@@ -671,6 +702,8 @@ async function cuentaView(v, id) {
       h('h2', { class: 'first' }, k.nombre ?? k.dominio ?? '—'),
       h('div', { class: 'row' },
         abierta ? h('button', { type: 'button', onclick: () => sumarPersona(v, [d.campana], k) }, 'Sumar una persona') : null,
+        d.pedir_a?.length ? h('button', { type: 'button', onclick: () => pedirAUnBot(clientId, d.pedir_a, { cuenta: k.id }, k.nombre ?? k.dominio ?? 'esta cuenta', v.reload) },
+          'Pedirle algo a un bot') : null,
         ...(d.acciones ?? []).map((a) => h('button', { type: 'button', class: a === 'descartar' ? 'danger' : '', onclick: () => cambiarEstadoCuenta(v, k, a) },
           TITULO_ACCION[a])))),
     h('section', { class: 'card bloque' },
@@ -1400,6 +1433,9 @@ async function campanaView({ clientId, bigua, base, reload }, id) {
   }
   if (k.estado !== 'terminada') acciones.unshift(h('a', { class: 'btn', href: `${base}/campanas/${k.id}/asistente` }, 'Asistente'));
   if (k.estado !== 'borrador') acciones.unshift(h('a', { class: 'btn', href: `${base}/prospectos/campana/${k.id}` }, 'Prospectos'));
+  if (d.pedir_a?.length && k.estado !== 'terminada') {
+    acciones.push(h('button', { onclick: () => pedirAUnBot(clientId, d.pedir_a, { campana: k.id }, k.nombre, reload) }, 'Pedirle algo a un bot'));
+  }
   acciones.push(h('button', { onclick: () => {
     const nombre = h('input', { name: 'nombre', maxlength: 120, value: `${k.nombre} (copia)` });
     openDialog('Duplicar la campaña', h('div', {}, field('Nombre de la copia', nombre),
@@ -1954,8 +1990,25 @@ function sdrTecnico(clientId, sdr, reload) {
       modo: fd.get('modo') ?? 'operado', tope_cuentas_dia: tope === '' ? null : Number(tope),
       aprueba: fd.get('aprueba') ?? 'cliente_y_bigua',
     };
-    const r = await busy(btn, () => api('PUT', `/clients/${enc(clientId)}/sdr/config`, body), err);
-    if (r) { toast(t ? 'Configuración guardada.' : 'SDR activado. Ahora cargá los ajustes en Empresa.'); reload(); }
+    const guardar = () => api('PUT', `/clients/${enc(clientId)}/sdr/config`, body);
+    if (!t) {
+      const r = await busy(btn, guardar, err);
+      if (r) { toast('SDR activado. Ahora cargá los ajustes en Empresa.'); reload(); }
+      return;
+    }
+    // Primero la vista previa: qué cambia para los bots, campo por campo (docs/38 §5.4).
+    const previa = await busy(btn, () => api('PUT', `/clients/${enc(clientId)}/sdr/config`, { ...body, previa: true }), err);
+    if (!previa) return;
+    if (!previa.cambios.length) { toast('No hay cambios para guardar.'); return; }
+    const valor = (x) => (x === null || x === undefined ? 'sin valor' : Array.isArray(x) ? x.join(', ') || '—' : String(x));
+    openDialog('Cambiar la configuración del SDR', h('div', { class: 'stack' },
+      h('p', { class: 'small muted' }, 'Vista previa: todavía no cambió nada.'),
+      ...previa.cambios.map((c) => h('div', { class: 'card bloque' },
+        h('strong', {}, c.titulo), h('div', { class: 'small' }, `${valor(c.antes)} → ${valor(c.despues)}`),
+        h('ul', {}, c.que_cambia.map((x) => h('li', { class: 'small' }, x)))))), {
+      submitLabel: 'Guardar configuración',
+      submit: async () => { await guardar(); toast('Configuración guardada.'); reload(); return true; },
+    });
   });
   return form;
 }

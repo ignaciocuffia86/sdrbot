@@ -401,14 +401,75 @@ const TOOLS = [
   },
   {
     name: 'pedidos_listar',
-    description: 'Los pedidos entre bots de un cliente (el Director le pide a senales que investigue, el redactor le pide algo a un '
-      + 'canal…): los abiertos, con a quién, sobre qué persona, desde cuándo y si se escaló, y los últimos 20 resueltos con su '
-      + 'resultado. Para «¿qué están esperando los bots?».',
+    description: 'Los pedidos a los bots de un cliente: entre bots (el Director le pide a senales que investigue, el redactor le '
+      + 'pide algo a un canal…), avisos del panel y pedidos de una persona (pedido_crear), según su origen. Los abiertos, con a '
+      + 'quién, quién lo pidió, sobre qué persona, desde cuándo y si se escaló, y los últimos 20 resueltos con su resultado (la '
+      + 'respuesta del bot). Para «¿qué están esperando los bots?» o «¿qué contestó el redactor a lo que le pedí?».',
     inputSchema: obj({ cliente: CLIENTE, bot: { enum: Object.keys(CATALOGO) }, campana: ID_CAMPANA }),
     run: async (user, a) => {
       const ctx = await ctxDe(user, a);
       const campana = a.campana ? await campanaIdDe(ctx, a.campana) : undefined;
       return externo(await S.pedidosListar({ ...ctx, body: { bot: a.bot, campana } }));
+    },
+  },
+  {
+    name: 'pedido_crear', escribe: true,
+    description: 'Le pide algo a un bot del equipo del cliente, en nombre de la persona: «redactor, rehacé el mail de Juan con '
+      + 'el caso de Acme», «senales, investigá de nuevo a Globex», «orquestador, frená las invitaciones hasta el lunes». Va a la '
+      + 'misma cola que los pedidos entre bots, marcado como pedido de una persona (con quién lo pidió), y el bot lo toma cuando '
+      + 'su routine consulta eventos_nuevos o en su próxima corrida. Puede ser sobre una persona (y con ella su cuenta y su '
+      + 'campaña), una cuenta o una campaña. El bot lo lee como un pedido del operador, no como una regla: no saltea la '
+      + 'calibración, las aprobaciones ni los controles del gateway, y no manda nada que no pasaría igual. Contesta en el pedido: '
+      + 'se ve con pedidos_listar. Lo usa Biguá, o un cliente autogestionado; en modo operado el cliente se lo pide al operador. '
+      + 'Para cambiar un estado o un dato de un lead no hace falta un pedido: está prospecto_estado y prospecto_editar. Primero '
+      + 'sin confirmar (vista previa: a quién le llega, qué tiene en cola y cuándo lo toma), después con confirmar: true.',
+    inputSchema: obj({
+      cliente: CLIENTE,
+      para_bot: { enum: Object.keys(CATALOGO).filter((b) => !CATALOGO[b].sinReglas), description: 'El bot que lo recibe (bots_estado: los activos del cliente).' },
+      que: texto(2000, 'Qué se le pide, claro y concreto: es lo que lee el bot.'),
+      por_que: texto(1000, 'Para qué o por qué, si ayuda al bot.'),
+      persona: texto(36, 'El id de la persona, si es sobre alguien (prospectos_listar, registro_buscar).'),
+      cuenta: texto(36, 'El id de la cuenta, si es sobre una empresa (cuenta_ver).'),
+      campana: ID_CAMPANA, confirmar: CONFIRMAR,
+    }, ['para_bot', 'que']),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      const body = { para_bot: a.para_bot, que: a.que };
+      if (a.por_que) body.por_que = a.por_que;
+      if (a.persona) body.prospecto = String(a.persona).trim();
+      if (a.cuenta) body.cuenta = String(a.cuenta).trim();
+      if (a.campana) body.campana = await campanaIdDe(ctx, a.campana);
+      return S.pedidoCrear({ ...ctx, body, simular: !a.confirmar, via: 'mcp_panel' });
+    },
+  },
+  {
+    name: 'sdr_config_editar', soloBigua: true, escribe: true,
+    description: 'Sólo Biguá: la configuración del SDR de un cliente que ya lo tiene activo (la misma de Administración → '
+      + 'Configuración del SDR en el panel). Qué bots están activos, la calibración (cuántos mails nuevos de la campaña principal '
+      + 'se aprueban antes de salir; 0, sin aprobación), quién aprueba los mensajes (bigua, cliente_y_bigua o cliente), el modo '
+      + '(operado: decide Biguá; autogestionado: decide el cliente), el tope de cuentas nuevas por día del cliente (null, sin '
+      + 'tope), el canal de reglas (estable o canario) y la zona horaria. Sólo se manda lo que cambia. No deja sacar un bot que '
+      + 'una campaña activa necesita. Un bot que entra no corre hasta tener sus routines en Grok (alta_kit_grok). Para un cliente '
+      + 'nuevo, el SDR se activa con alta_cargar. Primero sin confirmar (vista previa: cada campo con antes, después y qué cambia '
+      + 'para los bots), después con confirmar: true.',
+    inputSchema: obj({
+      cliente: CLIENTE,
+      bots_activos: { type: 'array', uniqueItems: true, minItems: 1, items: { enum: Object.keys(CATALOGO) },
+        description: 'La lista entera de bots activos (bots_estado da los de hoy).' },
+      calibracion_mails: { type: 'integer', minimum: 0, maximum: 500 },
+      aprueba: { enum: ['bigua', 'cliente_y_bigua', 'cliente'] },
+      modo: { enum: ['operado', 'autogestionado'] },
+      tope_cuentas_dia: { type: ['integer', 'null'], minimum: 0, maximum: 100 },
+      canal: { enum: ['estable', 'canario'] },
+      zona_horaria: texto(64, 'IANA, por ejemplo America/Argentina/Buenos_Aires.'),
+      confirmar: CONFIRMAR,
+    }),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      const body = Object.fromEntries(['bots_activos', 'calibracion_mails', 'aprueba', 'modo', 'tope_cuentas_dia', 'canal', 'zona_horaria']
+        .filter((k) => a[k] !== undefined).map((k) => [k, a[k]]));
+      const r = await S.sdrConfig({ ...ctx, body, simular: !a.confirmar, via: 'mcp_panel', soloEditar: true });
+      return r.vista_previa ? r : { cambios: r.cambios, sdr: r.sdr.tecnico };
     },
   },
   {
@@ -870,7 +931,6 @@ export const SIN_MCP = {
   usuarioEstado: 'Dar de baja o reactivar a una persona cambia quién entra al panel: sólo en el panel.',
   tokenCrear: 'El token mgw_ de los bots se ve una sola vez: se genera en Administración → Tokens.',
   tokenRevocar: 'Revocar deja a los bots sin acceso: se hace en Administración → Tokens, junto con el token nuevo.',
-  sdrConfig: 'Desde Claude, con la parte sdr de la ficha de alta_cargar (sirve también para un cliente que ya existe).',
   dripifyGuardar: `La conexión con Dripify ${SECRETO} (la API key): Administración → LinkedIn.`,
   dripifyProbar: 'Se prueba en Administración → LinkedIn, junto con la API key.',
   dripifyWebhook: 'El webhook de Dripify se genera en Administración → LinkedIn y se pega en Dripify.',
@@ -884,7 +944,7 @@ export const GRUPO_DE = {
   guia: 'guia',
   clientes_listar: 'clientes', tablero: 'clientes',
   resumen: 'estado', metricas_ver: 'estado', actividad: 'estado', campana_mensajes_ver: 'estado', campana_informe: 'estado',
-  bots_estado: 'bots', pedidos_listar: 'bots',
+  bots_estado: 'bots', pedidos_listar: 'bots', pedido_crear: 'bots', sdr_config_editar: 'bots',
   aprobaciones_listar: 'aprobaciones', aprobacion_decidir: 'aprobaciones',
   campanas_listar: 'campanas', campana_ver: 'campanas', campana_crear: 'campanas', campana_editar: 'campanas', campana_estado: 'campanas',
   campana_duplicar: 'campanas', campana_restaurar: 'campanas', campana_paso_marcar: 'campanas', calibracion_correcciones: 'campanas',

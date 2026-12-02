@@ -348,8 +348,14 @@ async function aplicarAccion(c, clientId, p, accion, motivo, q, { porCuenta = fa
       `update sdr.prospecto set dripify = dripify - 'freno' where client_id = $1 and id = $2 and dripify->'freno'->>'pendiente' = 'true'`, [clientId, p.id]);
     if (rowCount) avisos.push('LinkedIn: el freno en Dripify todavía no había salido; se cancela.');
     if (p.dripify?.estado === 'frenado' && String(p.dripify?.frenado_motivo ?? '').startsWith('en pausa')) {
-      datos.reanudar_dripify = true;
-      avisos.push('LinkedIn: se reanuda su secuencia en Dripify.');
+      // Dripify vuelve a correr sólo con la campaña activa (dripify.reanudar lo controla igual).
+      const { rows: [k] } = await c.query(`select estado from sdr.campana where client_id = $1 and id = $2`, [clientId, p.campana_id]);
+      if (k?.estado === 'activa') {
+        datos.reanudar_dripify = true;
+        avisos.push('LinkedIn: se reanuda su secuencia en Dripify.');
+      } else {
+        avisos.push(`LinkedIn: su secuencia en Dripify sigue frenada porque la campaña no está activa${k ? ` (está ${k.estado})` : ''}.`);
+      }
     }
   } else if (accion === 'positivo' || accion === 'derivo') {
     if (['baja', 'positivo', 'derivo'].includes(p.estado) && (accion === p.estado || p.estado === 'baja')) throw no(`ya está en estado ${p.estado}.`);

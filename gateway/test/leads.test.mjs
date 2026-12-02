@@ -253,3 +253,26 @@ test('una persona en pausa no sale: ni en los pendientes ni por el control del e
   await assert.rejects(controlarDestinatarios(AUTO, ['rita@acme-leads-auto.test'], 'send', prospecto.id, d[AUTO].campana),
     (e) => /en pausa/.test(e.message) || assert.fail(e.message));
 });
+
+test('reanudar en una campaña pausada no vuelve a prender LinkedIn (hallazgo 40)', async () => {
+  // Cliente en modo operado: pausa a una persona frenada en Dripify por la pausa, Biguá pausa la campaña y el cliente la reanuda.
+  const { prospecto } = await S.prospectoAgregar({ ...ctx(op, A), body: { campana_id: d[A].campana, cuenta_id: d[A].cuenta, nombre: 'Tomás', email: 'tomas@acme-leads-a.test' } });
+  const id = prospecto.id;
+  await store.asOwner((c) => c.query(`update sdr.prospecto set estado = 'en_contacto', dripify = '{"estado":"cargado"}' where id = $1`, [id]));
+  let pv = await S.prospectoEstado({ ...ctx(cli, A, { id }), body: { accion: 'pausar', motivo: 'Licencia', previa: true } });
+  await S.prospectoEstado({ ...ctx(cli, A, { id }), body: { accion: 'pausar', motivo: 'Licencia', huella: pv.huella } });
+  // El reloj ya le pidió a Dripify que la frene.
+  await store.asOwner((c) => c.query(
+    `update sdr.prospecto set dripify = (dripify - 'freno') || '{"estado":"frenado","frenado_motivo":"en pausa por ana@leads-a.test: Licencia"}' where id = $1`, [id]));
+  await store.asOwner((c) => c.query(`update sdr.campana set estado = 'pausada' where id = $1`, [d[A].campana]));
+  try {
+    pv = await S.prospectoEstado({ ...ctx(cli, A, { id }), body: { accion: 'reanudar', motivo: 'Volvió', previa: true } });
+    assert.equal(pv.reanudar_dripify, false);
+    assert.match(pv.avisos.join(' '), /sigue frenada porque la campaña no está activa/);
+    const r = await S.prospectoEstado({ ...ctx(cli, A, { id }), body: { accion: 'reanudar', motivo: 'Volvió', huella: pv.huella } });
+    assert.equal(r.linkedin, undefined, 'no se llama a Dripify');
+    assert.equal((await uno(`select dripify->>'estado' as e from sdr.prospecto where id = $1`, [id])).e, 'frenado');
+  } finally {
+    await store.asOwner((c) => c.query(`update sdr.campana set estado = 'activa' where id = $1`, [d[A].campana]));
+  }
+});

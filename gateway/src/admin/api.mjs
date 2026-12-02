@@ -134,6 +134,7 @@ route('POST', '/clients/:client/sdr/cuentas/:id/estado', S.cuentaEstado);
 route('GET', '/clients/:client/sdr/bots', S.botsEstado);
 route('GET', '/clients/:client/sdr/campanas/:id/informe', S.campanaInforme);
 route('POST', '/clients/:client/sdr/pedidos', S.pedidosListar);
+route('POST', '/clients/:client/sdr/pedidos/nuevo', S.pedidoCrear);
 route('POST', '/clients/:client/sdr/correcciones', S.calibracionCorrecciones);
 route('GET', '/tablero', S.tableroVer);
 route('GET', '/clients/:client/domains', S.dominiosVer);

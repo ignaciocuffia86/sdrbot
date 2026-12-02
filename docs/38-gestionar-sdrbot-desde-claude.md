@@ -52,7 +52,7 @@ segundo recibe `ya_decidida` con quién se adelantó (`24` §5).
 
 ## 3. Lo que ya se puede hacer desde Claude
 
-Las 49 herramientas de `gateway/src/panel/mcp.mjs` (43 para un cliente) (`24` §4.2), agrupadas por intención (la misma
+Las 51 herramientas de `gateway/src/panel/mcp.mjs` (44 para un cliente) (`24` §4.2), agrupadas por intención (la misma
 agrupación que usa la guía, `GRUPO_DE`, §5.6):
 
 | Intención | Herramientas |
@@ -60,7 +60,7 @@ agrupación que usa la guía, `GRUPO_DE`, §5.6):
 | Ayuda | `guia` (§5.6) |
 | Ver cómo va | `resumen`, `actividad`, `metricas_ver`, `campana_informe`, `campanas_listar`, `campana_ver`, `campana_mensajes_ver`, `campana_lista_ver` |
 | Leads | `prospectos_listar`, `prospecto_ver`, `cuenta_ver` (G1), `prospecto_agregar`, `prospecto_editar`, `prospecto_estado`, `cuenta_estado` (G2) |
-| Bots y pedidos | `bots_estado`, `pedidos_listar` (G1) |
+| Bots y pedidos | `bots_estado`, `pedidos_listar` (G1), `pedido_crear`, `sdr_config_editar` (G3) |
 | Buscar | `registro_buscar` (una cuenta o una persona por mail, LinkedIn, dominio o nombre) |
 | Aprobar | `aprobaciones_listar`, `aprobacion_decidir` |
 | Campañas | `calibracion_correcciones` (G1), `campana_crear`, `campana_editar` (con el tono y sus ejemplos, `37`), `campana_estado`, `campana_duplicar`, `campana_restaurar`, `campana_paso_marcar` |
@@ -136,6 +136,15 @@ El texto del pedido lo lee un bot como **pedido del operador**, no como regla: n
 calibración, aprobaciones ni controles del gateway (las reglas del Director ya lo dicen para lo que
 llega del chat).
 
+Construido así (G3): la migración `038_pedidos_de_personas.sql` le suma a `sdr.pedido` su `origen`
+(`bot`, `aviso` —lo que deja el panel para contar algo que hizo una persona— o `persona`), quién lo
+pidió (`por_email`, `por_rol`), por dónde (`via`: `panel` o `mcp_panel`) y la cuenta (`cuenta_id`).
+Los bots lo ven en `registro_pendientes` y en `eventos_nuevos` (el ítem de `pedidos` trae el
+origen), y en la historia de la persona (el evento `pedido`, con quién). Las reglas
+(`playbooks/comun.md`, «Pedidos entre bots», y el Director en `orquestador/_bot.md`) dicen cómo se
+toma uno de una persona: con la calibración, las aprobaciones y los controles de siempre, sólo para
+ese pedido, contestando en el resultado, y pasándolo al bot que corresponde si no es para él.
+
 ### 5.3 Estado, informes y tablero
 
 | Herramienta | Qué hace | Cliente | Biguá |
@@ -148,8 +157,14 @@ llega del chat).
 
 | Herramienta | Qué hace | Cliente | Biguá |
 |---|---|---|---|
-| `sdr_config_editar` | Lo de `sdrConfig` (hoy en `SIN_MCP`): bots activos, calibración, quién aprueba, modo y tope de cuentas por día, para un cliente que ya existe. Vista previa con lo que cambia para los bots | — | Sí |
+| `sdr_config_editar` | Lo de `sdrConfig` (antes en `SIN_MCP`): bots activos, calibración, quién aprueba, modo y tope de cuentas por día, para un cliente que ya existe. Vista previa con lo que cambia para los bots | — | Sí |
 | `calibracion_correcciones` | Las aprobaciones de una campaña que el operador editó o rechazó con nota: el texto del bot, el aprobado y la nota. Para proponer ejemplos y tono (`37` §8) | Sí | Sí |
+
+Construido así (G3): `sdrConfig` tiene vista previa (`simular` en la operación, `previa: true` en el
+panel): cada campo que cambia con antes, después y qué implica para los bots (quién entra y necesita
+sus routines en Grok, quién sale y con cuántos pedidos abiertos, cuántas aprobaciones pasan a otra
+persona, si el tope queda por debajo de lo que ya suman las campañas activas). Salió de `SIN_MCP`.
+`sdr_config_editar` no activa el SDR de un cliente nuevo: eso sigue siendo `alta_cargar`.
 
 ### 5.5 Atajos (prompts del MCP)
 
@@ -230,7 +245,7 @@ Las de `24` §4.1, más:
 |---|---|---|
 | **G1 · Entender** (**construido el 02/12**) | `prospectos_listar`, `prospecto_ver`, `cuenta_ver`, `bots_estado`, `campana_informe`, `tablero`, `pedidos_listar`, `calibracion_correcciones`. Sólo lectura, sobre consultas que ya usan los bots. Pestaña «Prospectos» del panel en lectura | Bajo |
 | **G2 · Gestionar leads** (**construido el 02/12**) | `prospecto_agregar`, `prospecto_editar`, `prospecto_estado`, `cuenta_estado`, con su vista previa, el evento `operador.cambio` y lo que despierta a los bots. Acciones en la pestaña «Prospectos» | Medio: frena o suma trabajo de los bots |
-| **G3 · Hablarle a los bots** | `pedido_crear`, `sdr_config_editar`; reglas del Director y de cada bot para pedidos con `origen = persona` | Medio |
+| **G3 · Hablarle a los bots** (**construido el 02/12**) | `pedido_crear`, `sdr_config_editar`; reglas del Director y de cada bot para pedidos con `origen = persona` | Medio |
 | **G4 · Atajos** | Los prompts de §5.5, la guía de §5.6 y el instructivo para clientes. **Construido** salvo el instructivo | Bajo |
 
 Cada etapa en un PR, con sus pruebas (`gestion.test.mjs`, aislamiento entre clientes, permisos
@@ -270,6 +285,17 @@ personas que se pausaron o se descartaron con ella. En el panel, la pestaña **P
 «Sumar una persona» (en la lista y en la ficha de una cuenta abierta), y en cada ficha «Corregir datos»
 y un botón por acción, todos con la vista previa en el mismo diálogo antes de confirmar. Migración
 `037_leads_a_mano.sql`: el tipo de evento `operador.cambio` y el origen `panel` de una cuenta.
+
+**Cómo quedó G3 (02/12).** `pedidoCrear` y la vista previa de `sdrConfig` en `servicio.mjs`; la
+ruta `POST …/sdr/pedidos/nuevo`; las herramientas `pedido_crear` (Biguá y cliente autogestionado,
+siempre en su cliente) y `sdr_config_editar` (sólo Biguá). La vista previa de un pedido dice a qué
+bot le llega y qué hace, qué tiene en cola (y cuántos son de personas), si una routine lo despierta
+por pedidos y si está consultando, y sobre qué es (persona, cuenta, campaña, que se deducen una de
+otra). No se le pide a un bot apagado ni al vocero. En el panel, «Pedirle algo a un bot» está en la
+ficha de una persona, la de una cuenta y la de una campaña que no terminó, con la vista previa en el
+mismo diálogo; los pedidos de la ficha dicen quién los pidió y la respuesta del bot. «Guardar
+configuración» (Administración) muestra primero qué cambia. El cliente ve los pedidos y sus
+respuestas (`pedidos_listar`); si el cliente le pide algo al Director, el Director se lo cuenta al operador de Biguá.
 
 ## 9. Decisiones
 

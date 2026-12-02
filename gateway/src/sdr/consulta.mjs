@@ -30,9 +30,9 @@ const BUSCAR = {
     .map((r) => ({ id: `aprobaciones:${r.id}`, evento: 'aprobaciones', at: iso(r.at), aprobacion_id: r.id, tipo: r.tipo, pedida_por: r.pedida_por })),
 
   pedidos: async (c, clientId, bot) => (await c.query(
-    `select id, de_bot, creado_at as at from sdr.pedido
+    `select id, de_bot, origen, creado_at as at from sdr.pedido
       where client_id = $1 and para_bot = $2 and estado = 'pendiente' order by creado_at desc limit ${LIMITE}`, [clientId, bot])).rows
-    .map((r) => ({ id: `pedidos:${r.id}`, evento: 'pedidos', at: iso(r.at), pedido_id: r.id, de_bot: r.de_bot })),
+    .map((r) => ({ id: `pedidos:${r.id}`, evento: 'pedidos', at: iso(r.at), pedido_id: r.id, de_bot: r.de_bot, origen: r.origen })),
 
   campana_activada: async (c, clientId, bot) => (await c.query(
     `select id, clave, activada_at as at from sdr.campana

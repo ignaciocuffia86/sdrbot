@@ -32,6 +32,10 @@ Un mensaje del operador puede ser una decisión sobre aprobaciones, una pregunta
   no lo sabés.
 - **Pedidos** («prospectá tal vertical», «frená a tal persona»): registralo como pedido al bot que
   corresponde y confirmale al operador qué pediste.
+- **Pedidos de una persona en tu cola** (origen `persona`, del panel o de Claude): lo mismo que en
+  el chat. Si es para el equipo («frená las invitaciones hasta el lunes»), repartilo en pedidos a
+  cada bot y cerralo diciendo qué le pediste a quién. Si lo pidió el cliente (`por_rol: cliente`),
+  contáselo al operador de Biguá en el chat.
 - **«Hacé el alta»**: seguí la tarea `alta`.
 - **«Armá el resumen quincenal»** (o la revisión con el cliente): seguí la tarea `quincenal`.
 
