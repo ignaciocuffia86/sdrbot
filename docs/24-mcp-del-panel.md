@@ -279,7 +279,9 @@ cambia nada (§4.1).
 | `actividad` | El monitor: canales con su modo y lo que pasó hoy | Sí | Sí |
 | `registro_buscar` | Buscar una cuenta o un prospecto | Sí | Sí |
 | `prospectos_listar` | Los leads de un cliente con filtros (campaña, estado, canal, cuenta, «respondió y nadie atendió», «sin respuesta hace N días», texto), el embudo por estado y de a 50 (`38` §5.1) | Sí | Sí |
-| `prospecto_ver`, `cuenta_ver` | Un lead entero (datos, eventos, mensajes, respuestas, aprobaciones y pedidos) y una cuenta con sus personas y su historia | Sí | Sí |
+| `prospecto_ver`, `cuenta_ver` | Un lead entero (datos, eventos, mensajes, respuestas, aprobaciones y pedidos) y una cuenta con sus personas y su historia, con las acciones que se pueden hacer con cada uno | Sí | Sí |
+| `prospecto_agregar`, `prospecto_editar` | Sumar a mano una persona a una campaña (en una cuenta que ya está o una nueva) y corregir sus datos, con vista previa; los mismos controles que una carga (`38` §5.1, G2) | Sí | Sí |
+| `prospecto_estado`, `cuenta_estado` | Descartar, pausar, reanudar o reabrir una persona o una cuenta entera, con motivo; marcar positivo o «derivó». Vista previa con huella obligatoria: dice qué se frena | Sí; marcar positivo o derivó, sólo en autogestión | Sí |
 | `bots_estado`, `pedidos_listar` | Cada bot: activo, última corrida, errores, cola y routines; los pedidos abiertos y los últimos resueltos (`38` §5.2 y §5.3) | Sí | Sí |
 | `campana_informe` | Una campaña de punta a punta en una llamada: faltantes, embudo, por canal, respuestas de 7 días, calibración, aprobaciones y lo que viene | Sí | Sí |
 | `calibracion_correcciones` | Lo que el operador corrigió o rechazó con nota en una campaña, para afinar el tono (`37` §8) | Sí | Sí |

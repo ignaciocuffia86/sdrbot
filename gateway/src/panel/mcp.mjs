@@ -284,6 +284,98 @@ const TOOLS = [
       return externo(await S.cuentaVer({ ...ctx, params: { ...ctx.params, id: String(a.id).trim() } }));
     },
   },
+  // Gestionar leads a mano (docs/38, G2): las mismas operaciones que los botones de la pestaña
+  // Prospectos. Lo que dice la persona (nombre, nota, motivo) queda en la historia y lo leen los bots
+  // como un dato.
+  {
+    name: 'prospecto_agregar', escribe: true,
+    description: 'Suma a mano una persona a una campaña: alguien que el cliente conoce, que le pasaron o que vio en un evento. Va '
+      + 'con su nombre y su mail o su perfil de LinkedIn (al menos uno), y de qué empresa es: la cuenta (cuenta_id, si ya está en el '
+      + 'registro) o el nombre de la empresa y su dominio (si hay una cuenta con ese dominio, entra ahí; si no, se crea). Se controla '
+      + 'como todo lo demás: si ya está en el registro (por mail o perfil) no se suma de nuevo ni se mueve de campaña; tampoco si su '
+      + 'mail está en la supresión (pidió la baja o rebotó), si la empresa está en No contactar, si la cuenta está en pausa, '
+      + 'descartada o es de otra campaña. Qué pasa después: la cuenta queda «con contactos» y el redactor le escribe en su próxima '
+      + 'corrida, con la calibración y las aprobaciones de siempre, por los canales de la campaña. La nota (por qué se suma) va a su '
+      + 'historia. Primero sin confirmar (vista previa: con qué cuenta queda y qué pasa), después con confirmar: true.',
+    inputSchema: obj({
+      cliente: CLIENTE, campana: ID_CAMPANA,
+      cuenta: texto(36, 'El id de la cuenta, si ya está en el registro (registro_buscar, cuenta_ver). Si no, empresa y dominio.'),
+      empresa: texto(200, 'El nombre de la empresa, si no se da la cuenta.'), dominio: texto(253, 'El dominio de la empresa (empresa.com).'),
+      nombre: texto(120, 'Nombre y apellido.'), cargo: texto(120), email: texto(254, 'Su mail, si se sabe.'),
+      linkedin_url: texto(300, 'Su perfil de LinkedIn (linkedin.com/in/…), si se sabe.'),
+      nota: texto(1000, 'Por qué se suma (de dónde salió, qué se sabe): queda en su historia y la leen los bots.'), confirmar: CONFIRMAR,
+    }, ['campana', 'nombre']),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      const body = { campana_id: await campanaIdDe(ctx, a.campana), nombre: a.nombre };
+      if (a.cuenta) body.cuenta_id = String(a.cuenta).trim();
+      for (const k of ['empresa', 'dominio', 'cargo', 'email', 'linkedin_url', 'nota']) if (a[k] !== undefined) body[k] = a[k];
+      return S.prospectoAgregar({ ...ctx, body, simular: !a.confirmar, via: 'mcp_panel' });
+    },
+  },
+  {
+    name: 'prospecto_editar', escribe: true,
+    description: 'Corrige los datos de una persona del registro, por su id: nombre, cargo, mail, perfil de LinkedIn o la nota de por '
+      + 'qué está. Para «el mail de Juan está mal, es juan.perez@acme.com». Sólo se manda lo que cambia; null borra (menos el '
+      + 'nombre). Tiene que quedar con su mail o su LinkedIn; un mail o perfil que ya es de otra persona, que está en la supresión o '
+      + 'en No contactar no entra, y a quien pidió la baja no se le cambian. Un mail cargado a mano queda como «del cliente» (nadie '
+      + 'lo verificó). No cambia su estado (eso es prospecto_estado) ni su campaña (no se mueve). Primero sin confirmar (vista '
+      + 'previa: antes y después de cada campo), después con confirmar: true.',
+    inputSchema: obj({
+      cliente: CLIENTE, id: texto(36, 'El id de la persona (prospectos_listar, registro_buscar).'),
+      nombre: texto(120), cargo: { type: ['string', 'null'], maxLength: 120 }, email: { type: ['string', 'null'], maxLength: 254 },
+      linkedin_url: { type: ['string', 'null'], maxLength: 300 }, nota: { type: ['string', 'null'], maxLength: 1000 }, confirmar: CONFIRMAR,
+    }, ['id']),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      const body = Object.fromEntries(['nombre', 'cargo', 'email', 'linkedin_url', 'nota'].filter((k) => a[k] !== undefined).map((k) => [k, a[k]]));
+      return S.prospectoEditar({ ...ctx, params: { ...ctx.params, id: String(a.id).trim() }, body, simular: !a.confirmar, via: 'mcp_panel' });
+    },
+  },
+  {
+    name: 'prospecto_estado', escribe: true,
+    description: 'Cambia el estado de una persona, por su id, con un motivo (queda en su historia y lo leen los bots). Acciones: '
+      + 'descartar (no se le escribe más: sus textos sin enviar se descartan, sus aprobaciones pendientes se cierran y LinkedIn se '
+      + 'frena; con no_contactar: true su mail entra además a No contactar), pausar (no le sale nada por ningún canal hasta '
+      + 'reanudar: sus textos quedan guardados y LinkedIn se frena), reanudar (vuelve al estado que tenía), positivo (está '
+      + 'interesado: una reunión también se marca así, con el motivo «reunión»; corta la secuencia y el orquestador lo sigue) y derivo '
+      + '(derivó a otra persona; corta la secuencia). Marcar positivo o derivó es de Biguá o de un cliente autogestionado: en modo '
+      + 'operado el cliente le pide al operador. Para «Juan ya es cliente, sacalo», «pausá a María hasta marzo», «Pedro tuvo reunión». '
+      + 'La vista previa es obligatoria: llamala sin confirmar y te devuelve antes, después, lo que se frena y una huella; mostráselo '
+      + 'a la persona y, con su OK, repetí con confirmar: true y esa huella.',
+    inputSchema: obj({
+      cliente: CLIENTE, id: texto(36, 'El id de la persona.'),
+      accion: { enum: ['descartar', 'pausar', 'reanudar', 'positivo', 'derivo'] },
+      motivo: texto(300, 'Por qué: queda en su historia y lo leen los bots.'),
+      no_contactar: { type: 'boolean', description: 'Sólo con descartar: suma también su mail a No contactar.' },
+      confirmar: CONFIRMAR, huella: texto(16, 'La huella que devolvió la vista previa.'),
+    }, ['id', 'accion', 'motivo']),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      const body = { accion: a.accion, motivo: a.motivo, ...(a.no_contactar ? { no_contactar: true } : {}), ...(a.confirmar ? { huella: a.huella ?? '' } : {}) };
+      return S.prospectoEstado({ ...ctx, params: { ...ctx.params, id: String(a.id).trim() }, body, simular: !a.confirmar, via: 'mcp_panel' });
+    },
+  },
+  {
+    name: 'cuenta_estado', escribe: true,
+    description: 'Cambia el estado de una cuenta (empresa), por su id, con un motivo, y con ella el de sus personas. Acciones: '
+      + 'pausar (no se le escribe a nadie de ahí hasta reabrir: sus personas en la secuencia quedan en pausa), descartar (no va: '
+      + 'sus personas que seguían en la secuencia quedan descartadas, con sus textos y aprobaciones cerrados) y reabrir (vuelve '
+      + 'quien se pausó o se descartó con la cuenta; lo que se decidió de cada persona por separado, no). Lo que ya es positivo, '
+      + 'derivó o pidió la baja no se toca. Una cuenta excluida (por No contactar) no se reabre acá: se saca de la lista. Para «Acme '
+      + 'está en una fusión, frená todo ahí» o «Globex no es ICP». La vista previa es obligatoria: sin confirmar devuelve qué '
+      + 'personas cambian, lo que se frena y una huella; con el OK de la persona, repetí con confirmar: true y esa huella.',
+    inputSchema: obj({
+      cliente: CLIENTE, id: texto(36, 'El id de la cuenta (cuenta_ver, registro_buscar).'),
+      accion: { enum: ['pausar', 'descartar', 'reabrir'] }, motivo: texto(300, 'Por qué: queda en su historia y lo leen los bots.'),
+      confirmar: CONFIRMAR, huella: texto(16, 'La huella que devolvió la vista previa.'),
+    }, ['id', 'accion', 'motivo']),
+    run: async (user, a) => {
+      const ctx = await ctxDe(user, a);
+      const body = { accion: a.accion, motivo: a.motivo, ...(a.confirmar ? { huella: a.huella ?? '' } : {}) };
+      return S.cuentaEstado({ ...ctx, params: { ...ctx.params, id: String(a.id).trim() }, body, simular: !a.confirmar, via: 'mcp_panel' });
+    },
+  },
   {
     name: 'bots_estado',
     description: 'Cómo están los bots de un cliente: cada uno con lo que hace, si está activo, su última corrida (cuándo, resultado, '
@@ -796,7 +888,8 @@ export const GRUPO_DE = {
   aprobaciones_listar: 'aprobaciones', aprobacion_decidir: 'aprobaciones',
   campanas_listar: 'campanas', campana_ver: 'campanas', campana_crear: 'campanas', campana_editar: 'campanas', campana_estado: 'campanas',
   campana_duplicar: 'campanas', campana_restaurar: 'campanas', campana_paso_marcar: 'campanas', calibracion_correcciones: 'campanas',
-  prospectos_listar: 'leads', prospecto_ver: 'leads', cuenta_ver: 'leads', registro_buscar: 'leads', campana_cuentas_cargar: 'leads', campana_lista_ver: 'leads', cargas_listar: 'leads', carga_deshacer: 'leads',
+  prospectos_listar: 'leads', prospecto_ver: 'leads', cuenta_ver: 'leads',
+  prospecto_agregar: 'leads', prospecto_editar: 'leads', prospecto_estado: 'leads', cuenta_estado: 'leads', registro_buscar: 'leads', campana_cuentas_cargar: 'leads', campana_lista_ver: 'leads', cargas_listar: 'leads', carga_deshacer: 'leads',
   no_contactar_listar: 'no_contactar', no_contactar_agregar: 'no_contactar', no_contactar_quitar: 'no_contactar',
   no_contactar_sincronizacion_aceptar: 'no_contactar',
   ajustes_ver: 'empresa', ajustes_editar: 'empresa', ajustes_restaurar: 'empresa',

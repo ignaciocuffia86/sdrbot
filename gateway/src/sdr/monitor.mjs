@@ -50,6 +50,7 @@ export function linea(r, pendientes = new Set()) {
         : mal('aprobaciones', `rechazado${d.operador ? ` por ${d.operador}` : ''} · ${quien(r)}`);
     case 'aviso.cliente': return ok('respuestas', `aviso al cliente sobre ${quien(r)}`);
     case 'nota': return ok('registro', `nota sobre ${quien(r)}`);
+    case 'operador.cambio': return ok('registro', `${d.por ?? 'una persona'} ${d.que ?? 'cambió'}: ${quien(r)}${d.motivo ? ` · ${d.motivo}` : ''}`);
     default: return null;
   }
 }

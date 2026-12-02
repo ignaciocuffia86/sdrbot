@@ -85,6 +85,7 @@ async function busy(btn, fn, errEl) {
 function openDialog(title, body, { submit, submitLabel = 'Guardar', danger = false, cancelLabel = 'Cancelar' } = {}) {
   const err = h('p', { class: 'err', role: 'alert' });
   const ok = submit ? h('button', { type: 'submit', class: danger ? 'danger' : 'primary', value: 'ok' }, submitLabel) : null;
+  dlgForm.oninput = null;
   dlgForm.replaceChildren(
     h('h2', {}, title),
     body,
@@ -394,9 +395,11 @@ async function aprobacionesView(v) {
   return h('div', {}, h('p', { class: 'sub' }, QUIEN_APRUEBA[aprueba] ?? ''), ...lista);
 }
 
-// ----- prospectos (docs/38, G1): los leads del cliente con su embudo, cada persona con lo que le
-// mandamos y lo que contestó, y cada cuenta con sus personas. Sólo lectura: corregir, descartar o
-// pausar un lead llega con G2. Lo que escribió un prospecto se muestra como texto, nunca como HTML.
+// ----- prospectos (docs/38, G1 y G2): los leads del cliente con su embudo, cada persona con lo que
+// le mandamos y lo que contestó, y cada cuenta con sus personas. Se suma una persona suelta, se
+// corrige y se cambia su estado o el de su cuenta, siempre con vista previa: el primer clic muestra
+// qué cambia y qué se frena; el segundo confirma. Lo que escribió un prospecto se muestra como texto,
+// nunca como HTML.
 
 const ESTADO_PROSPECTO = {
   investigado: ['Investigado', 'b-mute'], en_contacto: ['En contacto', 'b-mute'], sin_respuesta: ['Sin respuesta', 'b-mute'],
@@ -410,7 +413,9 @@ const CLASIFICADA = { positivo: 'positiva', pregunta: 'pregunta', objecion: 'obj
 // Los filtros de la lista, por cliente, mientras dure la sesión del panel.
 const filtrosProspectos = new Map();
 
-async function prospectosView({ clientId, base }, campanaDeLaRuta) {
+async function prospectosView(v, campanaDeLaRuta) {
+  const { clientId } = v;
+  const base = v.base;
   const previos = filtrosProspectos.get(clientId) ?? {};
   const f = campanaDeLaRuta ? { campana: campanaDeLaRuta } : { ...previos };
   filtrosProspectos.set(clientId, f);
@@ -449,7 +454,9 @@ async function prospectosView({ clientId, base }, campanaDeLaRuta) {
   }
   await cargar(1);
   return h('div', { class: 'stack' },
-    h('p', { class: 'sub' }, 'Cada persona que el SDR investigó o contactó, con su estado. Desde Claude: prospectos_listar y prospecto_ver.'),
+    h('div', { class: 'row spread' },
+      h('p', { class: 'sub' }, 'Cada persona que el SDR investigó o contactó, con su estado. Desde Claude: prospectos_listar, prospecto_ver y prospecto_agregar.'),
+      h('button', { type: 'button', onclick: () => sumarPersona(v, campanas) }, 'Sumar una persona')),
     form, resultado);
 }
 
@@ -476,11 +483,147 @@ function listaProspectos(r, base, porEstado, cargar) {
 }
 
 // Lo que escribió otra persona: texto, marcado como suyo.
+// Una línea de la historia: los cambios a mano dicen quién y qué.
+const queEvento = (e) => (e.tipo === 'operador.cambio'
+  ? `${e.datos?.por ?? 'Una persona'}: ${e.datos?.que ?? 'cambio a mano'}${e.datos?.motivo ? ` (${e.datos.motivo})` : ''}` : e.tipo);
 const textoDeTercero = (t) => (t ? h('pre', { class: 'nota' }, t) : h('p', { class: 'small muted' }, 'Sin el texto.'));
 
-async function prospectoView({ clientId, base }, id) {
+// Un cambio con vista previa: el primer clic la pide (previa: true) y la muestra; el segundo confirma
+// con lo que devolvió (la huella, en los cambios de estado). Si se toca un campo, vuelve a pedirla.
+function dialogoConPrevia(titulo, campos, { pedir, mostrar, listo, etiqueta = 'Ver qué cambia', confirmar = 'Confirmar', danger = false }) {
+  const previa = h('div', { class: 'stack-sm' });
+  let ultima = null;
+  const boton = () => dlgForm.querySelector('button[type=submit]');
+  openDialog(titulo, h('div', { class: 'stack' }, campos, previa), {
+    submitLabel: etiqueta, danger,
+    submit: async (fd) => {
+      if (!ultima) {
+        ultima = await pedir(fd, null);
+        previa.replaceChildren(h('div', { class: 'card bloque' }, h('strong', {}, 'Vista previa: todavía no cambió nada.'), ...mostrar(ultima)));
+        boton().textContent = confirmar;
+        return false;
+      }
+      listo(await pedir(fd, ultima));
+      return true;
+    },
+  });
+  dlgForm.oninput = () => {
+    if (!ultima) return;
+    ultima = null;
+    previa.replaceChildren();
+    boton().textContent = etiqueta;
+  };
+}
+const lineas = (titulo, items) => (items?.length ? [h('div', { class: 'small muted' }, titulo), h('ul', {}, items.map((x) => h('li', {}, x)))] : []);
+const valorDe = (fd, k) => { const v = String(fd.get(k) ?? '').trim(); return v || null; };
+const TITULO_ACCION = { descartar: 'Descartar', pausar: 'Pausar', reanudar: 'Reanudar', positivo: 'Marcar positivo', derivo: 'Marcar «derivó»', reabrir: 'Reabrir' };
+const AYUDA_ACCION = {
+  descartar: 'No se le escribe más: sus textos sin enviar se descartan, sus aprobaciones pendientes se cierran y LinkedIn se frena.',
+  pausar: 'No le sale nada por ningún canal hasta reanudarla. Sus textos quedan guardados; LinkedIn se frena.',
+  reanudar: 'Vuelve al estado que tenía antes de la pausa y sigue la secuencia.',
+  positivo: 'Está interesado (una reunión también se marca así). Su secuencia se corta y el orquestador lo sigue.',
+  derivo: 'Derivó a otra persona. Su secuencia se corta.',
+};
+const AYUDA_CUENTA = {
+  pausar: 'No se le escribe a nadie de esta empresa hasta reabrirla: sus personas en la secuencia quedan en pausa.',
+  descartar: 'No va: sus personas que seguían en la secuencia quedan descartadas, con sus textos y aprobaciones cerrados.',
+  reabrir: 'Vuelven las personas que se pausaron o se descartaron con la cuenta.',
+};
+const estadoTexto = (e) => ESTADO_PROSPECTO[e]?.[0] ?? e;
+const estadoCuenta = (e) => ESTADO_CUENTA[e] ?? e ?? '—';
+
+function cambiarEstadoPersona(v, p, accion) {
+  const motivo = h('textarea', { name: 'motivo', required: true, maxlength: 300, rows: 2,
+    placeholder: accion === 'positivo' ? 'Por ejemplo: reunión el martes' : 'Por qué: queda en su historia y lo leen los bots' });
+  dialogoConPrevia(`${TITULO_ACCION[accion]}: ${p.nombre ?? ''}`, h('div', { class: 'stack' },
+    h('p', { class: 'small' }, AYUDA_ACCION[accion]),
+    field('Motivo', motivo),
+    accion === 'descartar' && p.email ? h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'no_contactar' }),
+      ` Sumar ${p.email} a No contactar`) : null), {
+    danger: accion === 'descartar',
+    pedir: (fd, previa) => api('POST', `/clients/${enc(v.clientId)}/sdr/prospectos/${enc(p.id)}/estado`, {
+      accion, motivo: valorDe(fd, 'motivo') ?? '', ...(fd.get('no_contactar') ? { no_contactar: true } : {}),
+      ...(previa ? { huella: previa.huella } : { previa: true }) }),
+    mostrar: (r) => [h('div', {}, `${estadoTexto(r.antes)} → ${estadoTexto(r.despues)}`), ...lineas('Se frena:', r.efectos),
+      ...lineas('Además:', [...(r.avisos ?? []), r.no_contactar].filter(Boolean))],
+    listo: (r) => { toast(`${p.nombre ?? 'La persona'} quedó ${estadoTexto(r.despues).toLowerCase()}.`); v.reload(); },
+  });
+}
+
+function editarPersona(v, p) {
+  const campo = (name, label, valor, extra = {}) => field(label, h('input', { name, value: valor ?? '', ...extra }));
+  dialogoConPrevia(`Corregir: ${p.nombre ?? ''}`, h('div', { class: 'stack' },
+    campo('nombre', 'Nombre', p.nombre, { required: true, maxlength: 120 }),
+    campo('cargo', 'Cargo', p.cargo, { maxlength: 120 }),
+    campo('email', 'Mail', p.email, { type: 'email', maxlength: 254 }),
+    campo('linkedin_url', 'LinkedIn', p.linkedin_url, { maxlength: 300, placeholder: 'linkedin.com/in/…' }),
+    field('Nota', h('textarea', { name: 'nota', maxlength: 1000, rows: 2 }, p.eleccion?.nota_operador ?? ''), 'Por qué está: la leen los bots.')), {
+    etiqueta: 'Ver los cambios',
+    pedir: (fd, previa) => {
+      const antes = { nombre: p.nombre, cargo: p.cargo, email: p.email, linkedin_url: p.linkedin_url, nota: p.eleccion?.nota_operador };
+      const body = {};
+      for (const k of Object.keys(antes)) if (valorDe(fd, k) !== (antes[k] ?? null)) body[k] = valorDe(fd, k);
+      if (!Object.keys(body).length) throw new Error('No cambiaste nada.');
+      return api('PUT', `/clients/${enc(v.clientId)}/sdr/prospectos/${enc(p.id)}`, previa ? body : { ...body, previa: true });
+    },
+    mostrar: (r) => (r.cambios.length ? r.cambios.map((x) => h('div', { class: 'small' }, `${x.campo}: ${x.antes ?? '—'} → ${x.despues ?? '—'}`))
+      : [h('p', { class: 'small muted' }, r.aviso)]).concat(lineas('Ojo:', r.avisos)),
+    listo: () => { toast('Datos corregidos.'); v.reload(); },
+  });
+}
+
+function cambiarEstadoCuenta(v, k, accion) {
+  dialogoConPrevia(`${TITULO_ACCION[accion]} la cuenta: ${k.nombre ?? k.dominio ?? ''}`, h('div', { class: 'stack' },
+    h('p', { class: 'small' }, AYUDA_CUENTA[accion]),
+    field('Motivo', h('textarea', { name: 'motivo', required: true, maxlength: 300, rows: 2, placeholder: 'Por qué: queda en su historia y lo leen los bots' }))), {
+    danger: accion === 'descartar',
+    pedir: (fd, previa) => api('POST', `/clients/${enc(v.clientId)}/sdr/cuentas/${enc(k.id)}/estado`, {
+      accion, motivo: valorDe(fd, 'motivo') ?? '', ...(previa ? { huella: previa.huella } : { previa: true }) }),
+    mostrar: (r) => [h('div', {}, `${estadoCuenta(r.antes)} → ${estadoCuenta(r.despues)}`),
+      ...lineas('Personas que cambian:', r.personas.map((x) => `${x.nombre ?? '—'}: ${estadoTexto(x.antes)} → ${estadoTexto(x.despues)}`)),
+      ...lineas('Se frena:', r.efectos)],
+    listo: (r) => { toast(`La cuenta quedó ${estadoCuenta(r.despues)}.`); v.reload(); },
+  });
+}
+
+// Sumar una persona suelta: a una cuenta que ya está (cuenta) o, si no, por empresa y dominio.
+function sumarPersona(v, campanas, cuenta = null) {
+  const abiertas = campanas.filter((k) => k.estado !== 'terminada');
+  if (!abiertas.length) { toast('No hay una campaña abierta donde sumarla.'); return; }
+  const campo = (name, label, extra = {}, ayuda) => field(label, h('input', { name, ...extra }), ayuda);
+  dialogoConPrevia(cuenta ? `Sumar una persona a ${cuenta.nombre ?? cuenta.dominio}` : 'Sumar una persona', h('div', { class: 'stack' },
+    h('p', { class: 'small' }, 'Alguien que conocés o te pasaron. Entra con los mismos controles que lo que trae el SDR (duplicados, '
+      + 'bajas, No contactar) y el redactor le escribe en su próxima corrida, por los canales de la campaña.'),
+    cuenta ? null : field('Campaña', h('select', { name: 'campana_id', required: true },
+      abiertas.map((k) => h('option', { value: k.id }, `${k.nombre}${k.estado === 'activa' ? '' : ` (${k.estado})`}`)))),
+    campo('nombre', 'Nombre y apellido', { required: true, maxlength: 120 }),
+    campo('cargo', 'Cargo', { maxlength: 120 }),
+    campo('email', 'Mail', { type: 'email', maxlength: 254 }, 'Su mail o su LinkedIn: al menos uno.'),
+    campo('linkedin_url', 'LinkedIn', { maxlength: 300, placeholder: 'linkedin.com/in/…' }),
+    cuenta ? null : campo('empresa', 'Empresa', { maxlength: 200 }),
+    cuenta ? null : campo('dominio', 'Dominio de la empresa', { maxlength: 253, placeholder: 'empresa.com' }, 'Si ya hay una cuenta con ese dominio, entra ahí.'),
+    field('Nota', h('textarea', { name: 'nota', maxlength: 1000, rows: 2 }), 'De dónde salió o qué se sabe: la leen los bots.')), {
+    etiqueta: 'Ver cómo queda', confirmar: 'Sumar',
+    pedir: (fd, previa) => {
+      const body = { campana_id: cuenta ? cuenta.campana_id : valorDe(fd, 'campana_id'), nombre: valorDe(fd, 'nombre') ?? '' };
+      if (cuenta) body.cuenta_id = cuenta.id;
+      for (const k of ['cargo', 'email', 'linkedin_url', 'empresa', 'dominio', 'nota']) if (valorDe(fd, k)) body[k] = valorDe(fd, k);
+      return api('POST', `/clients/${enc(v.clientId)}/sdr/prospectos/agregar`, previa ? body : { ...body, previa: true });
+    },
+    mostrar: (r) => [h('div', {}, `${r.prospecto.nombre} en ${r.cuenta.nombre ?? r.cuenta.dominio}${r.cuenta.nueva ? ' (cuenta nueva)' : ''}, campaña ${r.campana.nombre}.`),
+      ...lineas('Qué pasa después:', r.que_pasa)],
+    listo: (r) => { toast(`${r.prospecto.nombre} quedó sumada.`); location.hash = `${v.base}/prospectos/p/${r.prospecto.id}`; },
+  });
+}
+
+async function prospectoView(v, id) {
+  const { clientId, base } = v;
   const d = await api('GET', `/clients/${enc(clientId)}/sdr/prospectos/${enc(id)}`);
   const p = d.prospecto;
+  const acciones = h('div', { class: 'row' },
+    h('button', { type: 'button', onclick: () => editarPersona(v, p) }, 'Corregir datos'),
+    ...(d.acciones ?? []).map((a) => h('button', { type: 'button', class: a === 'descartar' ? 'danger' : '', onclick: () => cambiarEstadoPersona(v, p, a) },
+      TITULO_ACCION[a])));
   const dato = (titulo, valor) => (valor ? h('div', {}, h('span', { class: 'small muted' }, `${titulo}: `), valor) : null);
   const seccion = (titulo, contenido, vacio) => h('section', { class: 'card' }, h('h2', { class: 'first' }, titulo),
     ...(contenido.length ? contenido : [h('p', { class: 'small muted' }, vacio)]));
@@ -488,7 +631,7 @@ async function prospectoView({ clientId, base }, id) {
     h('a', { href: `${base}/prospectos`, class: 'small' }, '← Prospectos'),
     h('div', { class: 'row spread' },
       h('div', {}, h('h2', { class: 'first' }, p.nombre ?? '—', ' ', estadoProspecto(p.estado)),
-        h('div', { class: 'small muted' }, [p.cargo, d.cuenta?.nombre].filter(Boolean).join(' · ')))),
+        h('div', { class: 'small muted' }, [p.cargo, d.cuenta?.nombre].filter(Boolean).join(' · '))), acciones),
     h('section', { class: 'card bloque' },
       dato('Mail', p.email ? h('span', { class: 'mono' }, p.email) : null),
       dato('LinkedIn', p.linkedin_url ? h('a', { href: p.linkedin_url, target: '_blank', rel: 'noopener noreferrer' }, p.linkedin_url) : null),
@@ -507,7 +650,7 @@ async function prospectoView({ clientId, base }, id) {
       h('pre', { class: 'nota' }, m.texto ?? [m.linkedin?.nota && `Nota: ${m.linkedin.nota}`, m.linkedin?.mensaje1, m.linkedin?.mensaje2]
         .filter(Boolean).join('\n\n')))), 'No hay mensajes guardados.'),
     seccion('Historia', d.eventos.length ? [h('table', {}, h('tbody', {}, d.eventos.map((e) => h('tr', {},
-      h('td', { class: 'small' }, fmtDate(e.at)), h('td', {}, e.tipo), h('td', { class: 'small muted' }, [e.canal, e.bot].filter(Boolean).join(' · '))))))] : [],
+      h('td', { class: 'small' }, fmtDate(e.at)), h('td', {}, queEvento(e)), h('td', { class: 'small muted' }, [e.canal, e.bot].filter(Boolean).join(' · '))))))] : [],
     'Sin eventos.'),
     d.aprobaciones.length || d.pedidos.length ? seccion('Aprobaciones y pedidos', [
       ...d.aprobaciones.map((a) => h('div', { class: 'small' }, `${TIPO_APROBACION[a.tipo] ?? a.tipo} · ${a.estado} · ${fmtDate(a.creado_at)}`,
@@ -516,17 +659,24 @@ async function prospectoView({ clientId, base }, id) {
     ], '') : null);
 }
 
-async function cuentaView({ clientId, base }, id) {
+async function cuentaView(v, id) {
+  const { clientId, base } = v;
   const d = await api('GET', `/clients/${enc(clientId)}/sdr/cuentas/${enc(id)}`);
   const k = d.cuenta;
   const delCliente = k.datos_del_cliente;
+  const abierta = k.uso !== 'semilla' && ['en_investigacion', 'en_contacto'].includes(k.estado) && d.campana && d.campana.estado !== 'terminada';
   return h('div', { class: 'stack' },
     h('a', { href: `${base}/prospectos`, class: 'small' }, '← Prospectos'),
-    h('h2', { class: 'first' }, k.nombre ?? k.dominio ?? '—'),
+    h('div', { class: 'row spread' },
+      h('h2', { class: 'first' }, k.nombre ?? k.dominio ?? '—'),
+      h('div', { class: 'row' },
+        abierta ? h('button', { type: 'button', onclick: () => sumarPersona(v, [d.campana], k) }, 'Sumar una persona') : null,
+        ...(d.acciones ?? []).map((a) => h('button', { type: 'button', class: a === 'descartar' ? 'danger' : '', onclick: () => cambiarEstadoCuenta(v, k, a) },
+          TITULO_ACCION[a])))),
     h('section', { class: 'card bloque' },
       k.dominio ? h('div', { class: 'mono' }, k.dominio) : null,
       d.campana ? h('div', {}, h('span', { class: 'small muted' }, 'Campaña: '), h('a', { href: `${base}/campanas/${d.campana.id}` }, d.campana.nombre)) : null,
-      h('div', {}, h('span', { class: 'small muted' }, 'Etapa: '), k.etapa ?? k.estado ?? '—'),
+      h('div', {}, h('span', { class: 'small muted' }, 'Etapa: '), k.etapa ?? '—', h('span', { class: 'small muted' }, ' · Estado: '), estadoCuenta(k.estado)),
       k.origen ? h('div', {}, h('span', { class: 'small muted' }, 'De dónde salió: '), k.origen) : null,
       k.tesis ? h('div', {}, h('span', { class: 'small muted' }, 'Por qué: '), k.tesis) : null,
       delCliente?.nota ? h('div', {}, h('span', { class: 'small muted' }, 'Nota del archivo del cliente: '), delCliente.nota) : null),
@@ -537,7 +687,7 @@ async function cuentaView({ clientId, base }, id) {
         : h('p', { class: 'small muted' }, 'Todavía sin personas.')),
     h('section', { class: 'card' }, h('h2', { class: 'first' }, 'Historia'),
       d.eventos.length ? h('table', {}, h('tbody', {}, d.eventos.map((e) => h('tr', {},
-        h('td', { class: 'small' }, fmtDate(e.at)), h('td', {}, e.tipo), h('td', { class: 'small muted' }, e.bot ?? '')))))
+        h('td', { class: 'small' }, fmtDate(e.at)), h('td', {}, queEvento(e)), h('td', { class: 'small muted' }, e.bot ?? '')))))
         : h('p', { class: 'small muted' }, 'Sin eventos.')));
 }
 

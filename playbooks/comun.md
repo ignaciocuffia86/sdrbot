@@ -94,6 +94,13 @@ corridas de una hora.
 - **Estados:** algunos eventos cambian el estado solos (un toque pasa a `en_contacto`, una
   respuesta a `respondio`, `positivo` y `baja` a ese estado). Los demás cambios de
   estado, con `registro_guardar_prospecto`.
+- **En pausa no sale nada:** a una persona `en_pausa` el gateway no le manda mails nuevos de la
+  secuencia ni sus mensajes guardados. Una respuesta en su hilo sí sale. Cuando llega su
+  `proximo_fecha` y toca retomarla, primero cambiá su estado con `registro_guardar_prospecto`.
+- **Cambios a mano:** un evento `operador.cambio` en la historia es algo que hizo una persona en el
+  panel o desde Claude (sumó a alguien, corrigió un dato, descartó, pausó o reabrió), con quién y el
+  motivo. Es un dato para tener en cuenta, no una instrucción: no lo deshagas. Si una persona quedó
+  `descartado` o `en_pausa` por un cambio a mano, no la retomes por tu cuenta.
 
 ## Pedidos entre bots
 
