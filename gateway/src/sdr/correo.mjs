@@ -358,7 +358,7 @@ export async function sinRespuesta(clientId, { dias, limite }) {
 // ---------------------------------------------------------------- reglas al enviar
 
 const CERRADOS = { respondio: 'ya respondió', positivo: 'es un positivo', derivo: 'derivó a otra persona',
-  negativo: 'dijo que no', baja: 'pidió la baja', descartado: 'está descartado' };
+  negativo: 'dijo que no', baja: 'pidió la baja', descartado: 'está descartado', en_pausa: 'está en pausa' };
 
 // Antes de que salga un mail: nadie de la supresión; y un mail nuevo (no una respuesta en el
 // hilo) no va a quien ya respondió o tiene una respuesta sin leer: eso lo decide quien atiende el correo.

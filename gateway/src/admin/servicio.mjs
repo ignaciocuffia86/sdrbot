@@ -35,6 +35,7 @@ import * as mensajes from '../sdr/mensajes.mjs';
 import * as ncSync from '../sdr/no_contactar_sync.mjs';
 import * as metricas from '../sdr/metricas.mjs';
 import * as gestion from '../sdr/gestion.mjs';
+import * as leads from '../sdr/leads.mjs';
 import { armarKit } from '../sdr/kit_grok.mjs';
 import { BOTS as BOTS_CATALOGO, BOTS_POR_DEFECTO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena, sinReglas } from '../sdr/bots.mjs';
 
@@ -1497,14 +1498,143 @@ export const prospectosListar = async ({ user, params, body }) => {
     sin_atender: b.sin_atender, sin_respuesta_dias: b.sin_respuesta_dias, texto: b.texto?.trim() || undefined, pagina: b.pagina });
 };
 
+// Con las acciones que esta persona tiene a mano (G2): las mismas reglas que prospecto_estado.
 export const prospectoVer = async ({ user, params }) => {
-  await verCliente(user, params.client);
-  return gestion.prospecto(params.client, params.id);
+  const { puedeMarcar } = await permisoLeads(user, params.client, { exigir: false });
+  const r = await gestion.prospecto(params.client, params.id);
+  return { ...r, acciones: leads.accionesPersona(r.prospecto.estado, puedeMarcar) };
 };
 
 export const cuentaVer = async ({ user, params }) => {
   await verCliente(user, params.client);
-  return gestion.cuenta(params.client, params.id);
+  const r = await gestion.cuenta(params.client, params.id);
+  return { ...r, acciones: leads.accionesCuenta(r.cuenta) };
+};
+
+// ----- gestionar leads a mano (docs/38, G2): sumar una persona, corregirla y cambiar su estado o el
+// de su cuenta. Lo hacen los dos: Biguá y el cliente (en modo operado sólo suma, corrige, descarta y
+// pausa; marcar positivo o «derivó» es de Biguá o del modo autogestionado, docs/38 §9).
+//
+// Se comprueba con la conexión del panel que la persona ve el cliente y, ya devuelta, el cambio corre
+// en el registro con el rol de la aplicación (src/sdr/leads.mjs). Con simular (el MCP) o previa: true
+// (el panel) corre entero y se deshace: es la vista previa.
+
+async function permisoLeads(user, clientId, { exigir = true } = {}) {
+  return scoped(user, clientId, async (c) => {
+    await clienteExiste(c, clientId);
+    const cfg = (await c.query(`select modo from sdr.cliente_config where client_id = $1`, [clientId])).rows[0];
+    if (!cfg && !exigir) return { puedeMarcar: false };
+    if (!cfg) throw new GatewayError('sdr_inactivo', 'Este cliente todavía no tiene el SDR activo.', 409);
+    return { puedeMarcar: isBigua(user) || cfg.modo === 'autogestionado' };
+  });
+}
+const quienLeads = (user, via) => ({ por: user.email, usuario: user.id ?? null, rol: rolDe(user), via });
+const textoLead = (max) => ({ type: ['string', 'null'], maxLength: max });
+
+V.prospectoAgregar = validator({ type: 'object', additionalProperties: false, required: ['campana_id', 'nombre'], properties: {
+  campana_id: uuidOpcional, cuenta_id: uuidOpcional, empresa: textoLead(200), dominio: textoLead(253),
+  nombre: { type: 'string', minLength: 1, maxLength: 120 }, cargo: textoLead(120), email: textoLead(254),
+  linkedin_url: textoLead(300), nota: textoLead(1000), previa: { type: 'boolean' } } });
+V.prospectoEditar = validator({ type: 'object', additionalProperties: false, minProperties: 1, properties: {
+  nombre: { type: 'string', minLength: 1, maxLength: 120 }, cargo: textoLead(120), email: textoLead(254),
+  linkedin_url: textoLead(300), nota: textoLead(1000), previa: { type: 'boolean' } } });
+V.prospectoEstado = validator({ type: 'object', additionalProperties: false, required: ['accion', 'motivo'], properties: {
+  accion: { enum: leads.ACCIONES_PROSPECTO }, motivo: { type: 'string', minLength: 1, maxLength: 300 },
+  no_contactar: { type: 'boolean' }, huella: { type: 'string', maxLength: 64 }, previa: { type: 'boolean' } } });
+V.cuentaEstado = validator({ type: 'object', additionalProperties: false, required: ['accion', 'motivo'], properties: {
+  accion: { enum: leads.ACCIONES_CUENTA }, motivo: { type: 'string', minLength: 1, maxLength: 300 },
+  huella: { type: 'string', maxLength: 64 }, previa: { type: 'boolean' } } });
+
+const AVISO_LEAD = 'Vista previa: no se cambió nada. Mostrásela a la persona y, con su OK, repetí la llamada con confirmar: true';
+const conAviso = (r, huella) => (r.vista_previa ? { ...r, aviso: `${AVISO_LEAD}${huella ? ' y la huella' : ''}.` } : r);
+
+// Si el que cambió fue el cliente, el orquestador se lo cuenta al operador; un positivo, siempre:
+// alguien tiene que seguirlo.
+async function avisarLead(user, clientId, campanaId, que, { siempre = false } = {}) {
+  if (isBigua(user) && !siempre) return;
+  await pedirABot(clientId, {
+    para_bot: 'orquestador', ...(campanaId ? { campana_id: campanaId } : {}),
+    que: `${que} ${AVISO_DATOS}`,
+    por_que: isBigua(user) ? 'Cambio de un lead hecho por Biguá desde el panel.' : 'Cambio de un lead hecho por el cliente desde el panel.',
+  }, { bot: 'panel' }).catch((e) => console.error('[mailgw] aviso de leads', e.message));
+}
+
+export const prospectoAgregar = async ({ user, params, body, simular = false, via = 'panel' }) => {
+  const { previa, ...b } = V.prospectoAgregar(body ?? {});
+  await permisoLeads(user, params.client);
+  const r = await leads.agregar(params.client, b, quienLeads(user, via), { simular: simular || previa === true });
+  if (r.vista_previa) return conAviso(r);
+  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.lead.agregar', { prospecto: r.prospecto.id, cuenta: r.cuenta.id, cuenta_nueva: r.cuenta.nueva, via }));
+  await avisarLead(user, params.client, r.campana.id,
+    `El cliente sumó a mano a ${citaCliente(r.prospecto.nombre)} (${r.prospecto.id}) de ${citaCliente(r.cuenta.nombre)} en la campaña ${citaCliente(r.campana.nombre)}` +
+    `${b.nota ? `, con esta nota: ${citaCliente(b.nota, 500)}` : ''}. Contáselo al operador de Biguá en el chat.`);
+  return r;
+};
+
+export const prospectoEditar = async ({ user, params, body, simular = false, via = 'panel' }) => {
+  const { previa, ...b } = V.prospectoEditar(body ?? {});
+  await permisoLeads(user, params.client);
+  const r = await leads.editar(params.client, params.id, b, quienLeads(user, via), { simular: simular || previa === true });
+  if (r.vista_previa) return conAviso(r);
+  if (r.cambios.length) {
+    await asOwner((c) => audit(c, user, params.client, 'admin.sdr.lead.editar', { prospecto: params.id, campos: r.cambios.map((x) => x.campo), via }));
+  }
+  return r;
+};
+
+export const prospectoEstado = async ({ user, params, body, simular = false, via = 'panel' }) => {
+  const { previa, no_contactar: alNoContactar, ...b } = V.prospectoEstado(body ?? {});
+  const { puedeMarcar } = await permisoLeads(user, params.client);
+  if (leads.MARCAR_SOLO_CON_PERMISO.includes(b.accion) && !puedeMarcar) {
+    throw new GatewayError('forbidden', 'Marcar positivo o «derivó» lo hace Biguá: este cliente está en modo operado. Contáselo al operador y lo marca él.', 403);
+  }
+  if (alNoContactar && b.accion !== 'descartar') throw errors.invalid('Sumar a No contactar va sólo con descartar.');
+  const sim = simular || previa === true;
+  const r = await leads.cambiarEstado(params.client, params.id, b, quienLeads(user, via), { simular: sim });
+  // Sumar su mail a No contactar: lo mismo que la pestaña No contactar (motivo y quién).
+  const nc = alNoContactar ? (r.prospecto.email ? { valor: r.prospecto.email, tipo: 'email' } : null) : undefined;
+  if (alNoContactar && !nc) throw errors.invalid('No tiene mail: no hay qué sumar a No contactar (se descarta igual sin esa opción).');
+  if (r.vista_previa) {
+    return conAviso({ ...r, ...(nc ? { no_contactar: `Se suma ${nc.valor} a No contactar.` } : {}) }, true);
+  }
+  if (nc) {
+    const nuevas = await scoped(user, params.client, (c) => insertarNoContactar(c, params.client, [{ ...nc, motivo: b.motivo }], user.email));
+    if (nuevas.length) await despuesDeNoContactar(user, params.client, nuevas);
+    r.no_contactar = nuevas.length ? `${nc.valor} quedó en No contactar.` : `${nc.valor} ya estaba en No contactar.`;
+  }
+  if (r.reanudar_dripify) {
+    r.linkedin = await dripify.reanudar(params.client, params.id, { bot: 'panel', tarea: via })
+      .then(() => 'Se reanudó su secuencia en Dripify.')
+      .catch((e) => `Dripify no la reanudó: ${e.message} Reanudala desde Dripify o pedíselo al bot linkedin.`);
+  }
+  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.lead.estado', { prospecto: params.id, accion: b.accion, antes: r.antes, despues: r.despues, via }));
+  const quien = `${citaCliente(r.prospecto.nombre)} (${r.prospecto.id})`;
+  if (b.accion === 'positivo') {
+    await avisarLead(user, params.client, r.prospecto.campana_id,
+      `${isBigua(user) ? 'Biguá' : 'El cliente'} marcó a mano como positivo a ${quien}, con este motivo: ${citaCliente(b.motivo, 300)}. ` +
+      'Su secuencia se cortó. Si hace falta, cargalo en el CRM y avisale al cliente como con cualquier positivo.', { siempre: true });
+  } else {
+    await avisarLead(user, params.client, r.prospecto.campana_id,
+      `El cliente cambió desde el panel a ${quien} de ${r.antes} a ${r.despues} (${b.accion}), con este motivo: ${citaCliente(b.motivo, 300)}. Contáselo al operador de Biguá en el chat.`);
+  }
+  return r;
+};
+
+export const cuentaEstado = async ({ user, params, body, simular = false, via = 'panel' }) => {
+  const { previa, ...b } = V.cuentaEstado(body ?? {});
+  await permisoLeads(user, params.client);
+  const r = await leads.cambiarEstadoCuenta(params.client, params.id, b, quienLeads(user, via), { simular: simular || previa === true });
+  if (r.vista_previa) return conAviso(r, true);
+  const linkedin = [];
+  for (const id of r.reanudar_dripify) {
+    linkedin.push(await dripify.reanudar(params.client, id, { bot: 'panel', tarea: via }).then(() => null).catch((e) => `${id}: ${e.message}`));
+  }
+  if (linkedin.some(Boolean)) r.linkedin = `Dripify no reanudó a: ${linkedin.filter(Boolean).join('; ')}`;
+  await asOwner((c) => audit(c, user, params.client, 'admin.sdr.cuenta.estado', { cuenta: params.id, accion: b.accion, antes: r.antes, despues: r.despues, personas: r.personas.length, via }));
+  await avisarLead(user, params.client, r.cuenta.campana_id,
+    `El cliente cambió desde el panel la cuenta ${citaCliente(r.cuenta.nombre)} (${r.cuenta.id}) de ${r.antes} a ${r.despues} (${b.accion}), ` +
+    `con este motivo: ${citaCliente(b.motivo, 300)}; ${r.personas.length} persona(s) cambiaron con ella. Contáselo al operador de Biguá en el chat.`);
+  return r;
 };
 
 // Cada bot: activo, última corrida, errores, pedidos en cola, routines por consulta y las colas.

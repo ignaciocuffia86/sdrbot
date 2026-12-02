@@ -52,14 +52,14 @@ segundo recibe `ya_decidida` con quién se adelantó (`24` §5).
 
 ## 3. Lo que ya se puede hacer desde Claude
 
-Las 45 herramientas de `gateway/src/panel/mcp.mjs` (39 para un cliente) (`24` §4.2), agrupadas por intención (la misma
+Las 49 herramientas de `gateway/src/panel/mcp.mjs` (43 para un cliente) (`24` §4.2), agrupadas por intención (la misma
 agrupación que usa la guía, `GRUPO_DE`, §5.6):
 
 | Intención | Herramientas |
 |---|---|
 | Ayuda | `guia` (§5.6) |
 | Ver cómo va | `resumen`, `actividad`, `metricas_ver`, `campana_informe`, `campanas_listar`, `campana_ver`, `campana_mensajes_ver`, `campana_lista_ver` |
-| Leads | `prospectos_listar`, `prospecto_ver`, `cuenta_ver` (G1) |
+| Leads | `prospectos_listar`, `prospecto_ver`, `cuenta_ver` (G1), `prospecto_agregar`, `prospecto_editar`, `prospecto_estado`, `cuenta_estado` (G2) |
 | Bots y pedidos | `bots_estado`, `pedidos_listar` (G1) |
 | Buscar | `registro_buscar` (una cuenta o una persona por mail, LinkedIn, dominio o nombre) |
 | Aprobar | `aprobaciones_listar`, `aprobacion_decidir` |
@@ -103,9 +103,9 @@ Las que cambian algo tienen vista previa (`simular` en la operación, `confirmar
 | `prospectos_listar` | Leads de un cliente con filtros: campaña, estado, canal, cuenta, «respondió sin atender», «sin respuesta hace N días», texto; paginado (50). Con los totales por estado (el embudo) | Lectura | Sí | Sí |
 | `prospecto_ver` | Un lead entero: datos, cuenta, campaña, canal, línea de tiempo (eventos), mensajes guardados y enviados con su estado, respuestas (en `datos_externos`), aprobaciones y pedidos abiertos. Sobre la misma consulta que `registro_historia` | Lectura | Sí | Sí |
 | `cuenta_ver` | Una cuenta con su señal, tesis, de dónde salió, sus personas y su historia | Lectura | Sí | Sí |
-| `prospecto_agregar` | Una persona nueva en una cuenta (existente o nueva por dominio) y una campaña, con mail o LinkedIn y una nota para el redactor. Pasa por los mismos controles que una carga: duplicados, No contactar, campaña activa | Sí: qué se crea, con qué se cruza, qué la frenaría | Sí | Sí |
+| `prospecto_agregar` | Una persona nueva en una cuenta (existente, por id o por dominio, o nueva con origen `panel`) y una campaña que no esté terminada, con mail o LinkedIn y una nota para el redactor. Pasa por los mismos controles que una carga: duplicados (por mail o perfil, en cualquier campaña), supresión, No contactar, cuenta en pausa, descartada, excluida, semilla o de otra campaña | Sí: con qué cuenta queda y qué pasa después | Sí | Sí |
 | `prospecto_editar` | Cambia nombre, cargo, mail, LinkedIn o la nota. Un mail nuevo queda `del_cliente` (sin verificar), como en una carga | Sí: antes y después | Sí | Sí |
-| `prospecto_estado` | Descartar, pausar, reanudar, o marcar positivo, derivó o reunión, con el motivo. Lo que implica va en la vista previa: un descarte o una pausa frena los mensajes guardados y la secuencia de Dripify (`frenarPendientes`); «no lo contactemos nunca» lo suma además a No contactar | Sí, con huella | Descartar y pausar; lo demás, en autogestión | Sí |
+| `prospecto_estado` | Descartar, pausar, reanudar, o marcar positivo (una reunión se marca así, con el motivo «reunión») o derivó, con el motivo. Lo que implica va en la vista previa: un descarte o una pausa frena los mensajes guardados y la secuencia de Dripify (`frenarPendientes`); «no lo contactemos nunca» lo suma además a No contactar | Sí, con huella | Descartar y pausar; lo demás, en autogestión | Sí |
 | `cuenta_estado` | Descartar, pausar o reabrir una cuenta, con lo mismo para sus personas | Sí, con huella | Igual que arriba | Sí |
 
 **Qué no se hace desde acá:** mandar un mail o un mensaje (los manda el bot de cada canal, con la
@@ -117,6 +117,13 @@ decisión 3).
 llega por `eventos_nuevos` (`36`): un lead nuevo, al redactor como «cuenta con contactos»; un
 positivo marcado a mano, al Director. Los bots no ven quién lo hizo como una instrucción: es un dato
 de la historia.
+
+Construido así (G2): el evento `operador.cambio` lo deja sólo el gateway (los bots no lo pueden
+registrar); un lead nuevo deja su cuenta en la etapa «con contactos», que es lo que toma el redactor;
+un positivo marcado a mano registra el evento `positivo` (el de siempre) y le deja un pedido al
+orquestador; un cambio hecho por el cliente también le deja un pedido al orquestador para que se lo
+cuente al operador. Una persona en pausa no sale por ningún canal: el control del envío la trata como
+cerrada, los mensajes listos la esperan y LinkedIn se frena en Dripify.
 
 ### 5.2 Pedidos a los bots
 
@@ -222,7 +229,7 @@ Las de `24` §4.1, más:
 | Etapa | Qué | Riesgo |
 |---|---|---|
 | **G1 · Entender** (**construido el 02/12**) | `prospectos_listar`, `prospecto_ver`, `cuenta_ver`, `bots_estado`, `campana_informe`, `tablero`, `pedidos_listar`, `calibracion_correcciones`. Sólo lectura, sobre consultas que ya usan los bots. Pestaña «Prospectos» del panel en lectura | Bajo |
-| **G2 · Gestionar leads** | `prospecto_agregar`, `prospecto_editar`, `prospecto_estado`, `cuenta_estado`, con su vista previa, el evento `operador.cambio` y lo que despierta a los bots. Acciones en la pestaña «Prospectos» | Medio: frena o suma trabajo de los bots |
+| **G2 · Gestionar leads** (**construido el 02/12**) | `prospecto_agregar`, `prospecto_editar`, `prospecto_estado`, `cuenta_estado`, con su vista previa, el evento `operador.cambio` y lo que despierta a los bots. Acciones en la pestaña «Prospectos» | Medio: frena o suma trabajo de los bots |
 | **G3 · Hablarle a los bots** | `pedido_crear`, `sdr_config_editar`; reglas del Director y de cada bot para pedidos con `origen = persona` | Medio |
 | **G4 · Atajos** | Los prompts de §5.5, la guía de §5.6 y el instructivo para clientes. **Construido** salvo el instructivo | Bajo |
 
@@ -244,6 +251,25 @@ que escribió un tercero (respuestas, mensajes, pedidos) sale en `datos_externos
 `bots_estado`, `pedidos_listar`, `campana_informe` y `calibracion_correcciones` tienen su ruta pero
 todavía no una vista propia en el panel: en el panel lo mismo se ve, repartido, en Actividad,
 Resumen y Aprobaciones.
+
+**Cómo quedó G2 (02/12).** Las operaciones sobre el registro están en `gateway/src/sdr/leads.mjs`
+(`agregar`, `editar`, `cambiarEstado`, `cambiarEstadoCuenta`), cada una en una transacción con el rol
+de la aplicación; con `simular` corre entera y se deshace, así que la vista previa valida lo mismo
+que el cambio y cuenta lo que frena (textos sin enviar que se descartan, aprobaciones pendientes que
+se rechazan, LinkedIn que se frena). Los cambios de estado traen una huella (persona o cuenta, su
+estado y su última modificación, y la acción): la confirmación sin la huella de la vista previa, o con
+la de una persona que cambió desde entonces, se rechaza con `vista_previa_vencida`. En `servicio.mjs`:
+`prospectoAgregar`, `prospectoEditar`, `prospectoEstado` y `cuentaEstado`, con los permisos por modo
+(marcar positivo o derivó, sólo Biguá o autogestión), la auditoría y los avisos al orquestador; sus
+rutas en `admin/api.mjs` (`POST …/prospectos/agregar`, `PUT …/prospectos/:id`, `POST
+…/prospectos/:id/estado`, `POST …/cuentas/:id/estado`). La ficha de una persona y la de una cuenta
+traen `acciones`: lo que se puede hacer con ella según su estado y el modo del cliente, con las mismas
+reglas que las operaciones. Reanudar vuelve al estado anterior a la pausa (anotado en el evento) y, si
+Dripify ya la había frenado por la pausa, la reanuda ahí. Reabrir una cuenta devuelve sólo a las
+personas que se pausaron o se descartaron con ella. En el panel, la pestaña **Prospectos** tiene
+«Sumar una persona» (en la lista y en la ficha de una cuenta abierta), y en cada ficha «Corregir datos»
+y un botón por acción, todos con la vista previa en el mismo diálogo antes de confirmar. Migración
+`037_leads_a_mano.sql`: el tipo de evento `operador.cambio` y el origen `panel` de una cuenta.
 
 ## 9. Decisiones
 

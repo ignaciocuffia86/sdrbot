@@ -261,7 +261,7 @@ export async function pendientes(clientId, { canal, campana, limite }, meta) {
     if (meta.bot !== quien) throw noEsTuTarea(meta.bot, quien, canal === 'linkedin' ? 'Cargar en LinkedIn' : 'Enviar los mails');
     const k = campana ? await enCampana.porClave(c, clientId, campana) : null;
     const { rows } = await c.query(
-      `select m.*, p.nombre as p_nombre, p.email as p_email, p.linkedin_url as p_linkedin, q.nombre as cuenta, k.clave as campana, k.estado as campana_estado
+      `select m.*, p.nombre as p_nombre, p.estado as p_estado, p.email as p_email, p.linkedin_url as p_linkedin, q.nombre as cuenta, k.clave as campana, k.estado as campana_estado
          from sdr.mensaje m join sdr.prospecto p on p.client_id = m.client_id and p.id = m.prospecto_id
          join sdr.campana k on k.client_id = m.client_id and k.id = m.campana_id
          left join sdr.cuenta q on q.client_id = p.client_id and q.id = p.cuenta_id
@@ -277,6 +277,8 @@ export async function pendientes(clientId, { canal, campana, limite }, meta) {
     const cupos = new Map();
     for (const m of rows) {
       if (m.campana_estado !== 'activa') { espera('la campaña no está activa'); continue; }
+      // Una persona en pausa (docs/38, G2) no recibe nada hasta que se reanude: su texto queda guardado.
+      if (m.p_estado === 'en_pausa') { espera('la persona está en pausa'); continue; }
       const kk = await enCampana.porId(c, clientId, m.campana_id);
       // Un mensaje sin aprobación espera a que su campaña termine la calibración.
       if (!m.aprobacion_id) {

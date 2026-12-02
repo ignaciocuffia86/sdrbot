@@ -75,12 +75,13 @@ function permisos(user, modo) {
       'Aprobar o rechazar mensajes si la configuración lo deja («puede» en aprobaciones_listar).',
       'Armar y editar sus campañas (propuesta, audiencia, idioma, tono y ejemplos, mensajes, respuestas, interesados) y los ajustes de Empresa.',
       'Cargar listas de cuentas, deshacer cargas y manejar No contactar.',
+      'Sumar personas sueltas, corregirlas, descartarlas o pausarlas, y lo mismo con una cuenta entera.',
       'Probar y pausar sus buzones y verificar sus dominios.',
-      ...(autogestion ? [`Además, en autogestión: activar, pausar o terminar campañas y cambiar ${unicos(camposAutogestion).join(', ')}.`] : []),
+      ...(autogestion ? [`Además, en autogestión: activar, pausar o terminar campañas, marcar un positivo, una reunión o que derivó, y cambiar ${unicos(camposAutogestion).join(', ')}.`] : []),
     ],
     no_puede: [
       autogestion ? 'Cambiar lo que es sólo de Biguá: ' + unicos(camposSoloBigua).join(', ') + '.'
-        : 'Activar, pausar o terminar campañas, ni cambiar ' + unicos([...camposSoloBigua, ...camposAutogestion]).join(', ') + ': lo hace Biguá; pedíselo.',
+        : 'Activar, pausar o terminar campañas, marcar un positivo, una reunión o que derivó, ni cambiar ' + unicos([...camposSoloBigua, ...camposAutogestion]).join(', ') + ': lo hace Biguá; pedíselo.',
       'Nada de lo que lleva un secreto o un archivo grande: va en el panel (tema «panel»).',
     ],
   };
@@ -146,7 +147,8 @@ function aprobaciones() {
   };
 }
 
-function leads() {
+function leads(user, modo) {
+  const marca = esBigua(user) || modo === 'autogestionado';
   return {
     registro: 'Cada cliente tiene su registro: cuentas (empresas) y prospectos (personas), cada uno en una sola campaña. Una cuenta pasa por '
       + 'candidata → con contactos → con textos → en contacto, o queda descartada; una persona, por investigado → en contacto → respondió → '
@@ -155,14 +157,22 @@ function leads() {
       'El embudo y la lista de leads, con filtros (campaña, estado, canal, «respondió y nadie atendió», «sin respuesta hace N días»): prospectos_listar.',
       'Un lead entero (lo que le mandamos, lo que contestó, su historia): prospecto_ver; una cuenta con sus personas: cuenta_ver.',
       'Buscar una cuenta o persona: registro_buscar (por mail, LinkedIn, dominio o nombre).',
+      'Sumar una persona suelta (alguien que el cliente conoce o le pasaron): prospecto_agregar; el redactor le escribe en su próxima corrida.',
+      'Corregir su nombre, cargo, mail o LinkedIn: prospecto_editar.',
+      'Descartarla, pausarla o reanudarla: prospecto_estado; lo mismo con una empresa entera y sus personas: cuenta_estado.',
+      marca
+        ? 'Marcar un positivo (una reunión también, con el motivo «reunión») o que derivó a otra persona: prospecto_estado.'
+        : 'Marcar un positivo, una reunión o que derivó lo hace Biguá en modo operado: contáselo al operador.',
       'Cargar cuentas en bloque (hasta 500 pegadas en el chat): campana_cuentas_cargar; deshacer: carga_deshacer.',
       'Cómo viene una lista: campana_lista_ver.',
       'Que no se le escriba más a alguien o a una empresa: no_contactar_agregar (frena todo, también lo que está en marcha).',
       'Los mensajes de una campaña y su estado: campana_mensajes_ver.',
     ],
-    proximamente: 'Sumar leads sueltos, corregirlos, descartarlos o pausarlos, también el cliente en modo operado; marcar un positivo o '
-      + 'una reunión, sólo en autogestión o Biguá (docs/38, G2). Hasta entonces, eso se pide a Biguá.',
+    como: 'Buscá a la persona o la cuenta (registro_buscar, prospectos_listar) → la herramienta sin confirmar (vista previa: qué cambia, qué '
+      + 'se frena y, en los cambios de estado, una huella) → con el OK de la persona, confirmar: true (y la huella). Siempre con un motivo: '
+      + 'queda en su historia y los bots lo leen.',
     de_campana: 'Un lead no se mueve de campaña: se descarta en una y se suma en la otra.',
+    cuidado: 'Un cambio a mano no deshace lo que ya salió: un mail enviado está enviado. Descartar o pausar frena lo que falta.',
   };
 }
 
@@ -206,7 +216,7 @@ export const TEMAS = {
   equipo: 'El equipo de bots: qué hace cada uno, cómo se despiertan, qué no hacen y cómo se cambia',
   campanas: 'Cómo se arma, se activa y se reusa una campaña; el tono y sus ejemplos',
   aprobaciones: 'Qué se aprueba, quién y cómo',
-  leads: 'Cuentas y prospectos: el registro, qué se puede hacer hoy y qué viene',
+  leads: 'Cuentas y prospectos: el registro y cómo se suman, corrigen, descartan o pausan',
   permisos: 'Qué puede y qué no esta persona, según su rol y el modo de su cliente',
   alta: 'El onboarding de un cliente: qué hace el cliente y qué hace Biguá',
   panel: 'Lo que se hace sólo en el panel web, y por qué',
@@ -239,7 +249,7 @@ export function guia(tema, ctx) {
     case 'equipo': return { ...base, ...equipo(botsActivos) };
     case 'campanas': return { ...base, ...campanas(user, modo) };
     case 'aprobaciones': return { ...base, ...aprobaciones() };
-    case 'leads': return { ...base, ...leads() };
+    case 'leads': return { ...base, ...leads(user, modo) };
     case 'permisos': return { ...base, ...permisos(user, modo) };
     case 'alta': return { ...base, ...alta(user, pasosAlta, altaDesdeClaude) };
     case 'panel': return { ...base, ...panel(sinMcp) };
