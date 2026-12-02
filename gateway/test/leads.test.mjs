@@ -276,3 +276,74 @@ test('reanudar en una campaña pausada no vuelve a prender LinkedIn (hallazgo 40
     await store.asOwner((c) => c.query(`update sdr.campana set estado = 'activa' where id = $1`, [d[A].campana]));
   }
 });
+
+test('reanudar o reabrir no cancela un freno de No contactar ni uno de la pausa si hay No contactar (hallazgo 41)', async () => {
+  // Una cuenta propia, cargada en Dripify, para no tocar las de los otros tests.
+  const cuenta = (await uno(
+    `insert into sdr.cuenta (client_id, nombre, dominio, campana_id, estado, etapa) values ($1, 'Hooli', 'hooli-41.test', $2, 'en_contacto', 'en_contacto') returning id`,
+    [A, d[A].campana])).id;
+  const juan = (await uno(
+    `insert into sdr.prospecto (client_id, cuenta_id, campana_id, nombre, email, linkedin_url, estado, dripify, ultima_interaccion_at)
+     values ($1, $2, $3, 'Gavin', 'gavin@hooli-41.test', 'https://www.linkedin.com/in/gavin-41', 'en_contacto', '{"estado":"cargado"}', now()) returning id`,
+    [A, cuenta, d[A].campana])).id;
+  const persona = (id) => uno(`select estado, dripify from sdr.prospecto where id = $1`, [id]);
+  const pausar = async (id) => {
+    const pv = await S.prospectoEstado({ ...ctx(cli, A, { id }), body: { accion: 'pausar', motivo: 'Licencia', previa: true } });
+    await S.prospectoEstado({ ...ctx(cli, A, { id }), body: { accion: 'pausar', motivo: 'Licencia', huella: pv.huella } });
+  };
+  const reanudar = async (id) => {
+    const pv = await S.prospectoEstado({ ...ctx(cli, A, { id }), body: { accion: 'reanudar', motivo: 'Volvió', previa: true } });
+    return S.prospectoEstado({ ...ctx(cli, A, { id }), body: { accion: 'reanudar', motivo: 'Volvió', huella: pv.huella } });
+  };
+
+  // 1. El CRM la sumó a No contactar y el freno todavía no salió: pausar y reanudar no lo borra.
+  await q(`insert into sdr.no_contactar (client_id, valor, tipo, motivo) values ($1, 'hooli-41.test', 'dominio', 'cliente del CRM')`, [A]);
+  await q(`update sdr.prospecto set dripify = dripify || '{"freno":{"pendiente":true,"motivo":"está en la lista de no contactar del cliente"}}' where id = $1`, [juan]);
+  await pausar(juan);
+  assert.equal((await persona(juan)).dripify.freno.motivo, 'está en la lista de no contactar del cliente', 'la pausa no pisa el freno');
+  let r = await reanudar(juan);
+  let p = await persona(juan);
+  assert.equal(p.estado, 'en_contacto');
+  assert.equal(p.dripify.freno?.pendiente, true, 'el freno de No contactar sigue');
+  assert.match(r.avisos.join(' '), /freno en Dripify sigue, porque está en la lista de no contactar/);
+  assert.equal(r.reanudar_dripify, false);
+
+  // 2. El freno es de la pausa, pero mientras tanto entró a No contactar: tampoco se cancela, y pasa a
+  //    ser de No contactar (nadie lo toma después por uno de la pausa).
+  await q(`update sdr.prospecto set dripify = '{"estado":"cargado"}' where id = $1`, [juan]);
+  await pausar(juan);
+  assert.match((await persona(juan)).dripify.freno.motivo, /^en pausa/);
+  r = await reanudar(juan);
+  p = await persona(juan);
+  assert.equal(p.dripify.freno?.pendiente, true);
+  assert.match(p.dripify.freno.motivo, /no contactar/);
+
+  // 3. Ya frenada en Dripify por la pausa, con No contactar: no se pide reanudar Dripify.
+  await q(`update sdr.prospecto set dripify = '{"estado":"cargado"}' where id = $1`, [juan]);
+  await pausar(juan);
+  await q(`update sdr.prospecto set dripify = (dripify - 'freno') || '{"estado":"frenado","frenado_motivo":"en pausa por ana@leads-a.test: Licencia"}' where id = $1`, [juan]);
+  r = await reanudar(juan);
+  assert.equal(r.reanudar_dripify, false);
+  assert.match(r.avisos.join(' '), /sigue frenada, porque está en la lista de no contactar/);
+  assert.match((await persona(juan)).dripify.frenado_motivo, /no contactar/);
+
+  // 4. Reabrir la cuenta: lo mismo con el freno de No contactar pendiente.
+  await q(`update sdr.prospecto set dripify = '{"estado":"cargado"}' where id = $1`, [juan]);
+  await q(`update sdr.cuenta set estado = 'en_contacto' where id = $1`, [cuenta]);
+  let pv = await S.cuentaEstado({ ...ctx(cli, A, { id: cuenta }), body: { accion: 'pausar', motivo: 'Fusión', previa: true } });
+  await S.cuentaEstado({ ...ctx(cli, A, { id: cuenta }), body: { accion: 'pausar', motivo: 'Fusión', huella: pv.huella } });
+  await q(`update sdr.prospecto set dripify = jsonb_set(dripify, '{freno,motivo}', '"está en la lista de no contactar del cliente"') where id = $1`, [juan]);
+  pv = await S.cuentaEstado({ ...ctx(cli, A, { id: cuenta }), body: { accion: 'reabrir', motivo: 'Terminó', previa: true } });
+  await S.cuentaEstado({ ...ctx(cli, A, { id: cuenta }), body: { accion: 'reabrir', motivo: 'Terminó', huella: pv.huella } });
+  p = await persona(juan);
+  assert.equal(p.estado, 'en_contacto');
+  assert.equal(p.dripify.freno?.pendiente, true, 'reabrir no borra el freno de No contactar');
+
+  // 5. Sin No contactar, el freno de la pausa que no salió sí se cancela.
+  await q(`delete from sdr.no_contactar where client_id = $1 and valor = 'hooli-41.test'`, [A]);
+  await q(`update sdr.prospecto set dripify = '{"estado":"cargado"}' where id = $1`, [juan]);
+  await pausar(juan);
+  r = await reanudar(juan);
+  assert.equal((await persona(juan)).dripify.freno, undefined);
+  assert.match(r.avisos.join(' '), /todavía no había salido; se cancela/);
+});

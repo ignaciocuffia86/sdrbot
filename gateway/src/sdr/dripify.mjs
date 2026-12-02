@@ -671,6 +671,26 @@ async function frenarEn(cx, p, motivo, meta) {
 // por LinkedIn). Nunca quien pidió la baja, dijo que no o quedó descartado.
 const ESTADOS_REANUDABLES = [...ESTADOS_CARGABLES, 'respondio'];
 
+// Lo que obliga a que LinkedIn quede frenado para una persona, sea cual sea su estado: una baja
+// registrada (por cualquier canal), la supresión del cliente o la lista de no contactar. Devuelve el
+// motivo, o null. La usan reanudar (acá) y reanudar o reabrir desde el panel (leads.mjs), que no
+// cancelan un freno si alguna de estas sigue en pie (Vercel Security Review, hallazgo 41).
+export async function frenoObligatorio(c, clientId, p) {
+  const { rowCount: baja } = await c.query(
+    `select 1 from sdr.evento where client_id = $1 and prospecto_id = $2 and tipo = 'baja' limit 1`, [clientId, p.id]);
+  if (baja || p.dripify?.frenado_motivo === 'pidió la baja') return 'pidió la baja';
+  if (p.email) {
+    const { rowCount } = await c.query(`select 1 from sdr.supresion where client_id = $1 and email = $2`, [clientId, p.email]);
+    if (rowCount) return 'está en la supresión del cliente (baja o rebote)';
+  }
+  const dominio = p.cuenta_id
+    ? (await c.query(`select dominio from sdr.cuenta where client_id = $1 and id = $2`, [clientId, p.cuenta_id])).rows[0]?.dominio
+    : null;
+  const nc = await noContactar.coincidencias(c, clientId, [p.email, dominio], { cuentas: [p.cuenta_id], linkedin: [p.linkedin_url] });
+  if (nc.length) return `está en la lista de no contactar del cliente: ${noContactar.describir(nc)}`;
+  return null;
+}
+
 export async function reanudar(clientId, prospectoId, meta) {
   await exigirDripify(clientId);
   const p = await asClient(clientId, async (c) => {
@@ -684,19 +704,8 @@ export async function reanudar(clientId, prospectoId, meta) {
     const { rows: [k] } = await c.query(`select nombre, estado from sdr.campana where client_id = $1 and id = $2`, [clientId, p.campana_id]);
     if (k?.estado !== 'activa') throw no(`su campaña${k ? ` «${k.nombre}»` : ''} no está activa${k ? ` (está ${k.estado})` : ''}: LinkedIn sigue frenado hasta que se active.`);
     // Una baja registrada vale aunque el estado haya cambiado después, y por cualquier canal.
-    const { rowCount: baja } = await c.query(
-      `select 1 from sdr.evento where client_id = $1 and prospecto_id = $2 and tipo = 'baja' limit 1`, [clientId, p.id]);
-    if (baja) throw no('la persona pidió la baja.');
-    if (p.dripify?.frenado_motivo === 'pidió la baja') throw no('la secuencia se frenó porque pidió la baja.');
-    if (p.email) {
-      const { rowCount } = await c.query(`select 1 from sdr.supresion where client_id = $1 and email = $2`, [clientId, p.email]);
-      if (rowCount) throw no('está en la supresión del cliente (baja o rebote).');
-    }
-    const dominio = p.cuenta_id
-      ? (await c.query(`select dominio from sdr.cuenta where client_id = $1 and id = $2`, [clientId, p.cuenta_id])).rows[0]?.dominio
-      : null;
-    const nc = await noContactar.coincidencias(c, clientId, [p.email, dominio], { cuentas: [p.cuenta_id], linkedin: [p.linkedin_url] });
-    if (nc.length) throw no(`está en la lista de no contactar del cliente: ${noContactar.describir(nc)}.`);
+    const obligatorio = await frenoObligatorio(c, clientId, p);
+    if (obligatorio) throw no(`${obligatorio}.`);
     return p;
   });
   const cx = await conexion(clientId, perfilDe(p));

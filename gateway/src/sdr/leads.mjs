@@ -22,6 +22,7 @@ import * as enCampana from './en_campana.mjs';
 import * as noContactar from './no_contactar.mjs';
 import * as secuencia from './secuencia.mjs';
 import { normalizeLinkedin } from './linkedin.mjs';
+import { frenoObligatorio } from './dripify.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 const err = (code, msg, status = 409) => new GatewayError(code, msg, status);
@@ -343,11 +344,34 @@ async function aplicarAccion(c, clientId, p, accion, motivo, q, { porCuenta = fa
     if (p.estado !== 'en_pausa') throw no(`no está en pausa (estado ${p.estado}).`);
     despues = await estadoAntesDePausa(c, clientId, p);
     await c.query(`update sdr.prospecto set estado = $3, actualizado_at = now() where client_id = $1 and id = $2`, [clientId, p.id, despues]);
-    // Un freno que el reloj todavía no le pidió a Dripify se cancela; uno ya hecho se deshace después (dripify.reanudar).
-    const { rowCount } = await c.query(
-      `update sdr.prospecto set dripify = dripify - 'freno' where client_id = $1 and id = $2 and dripify->'freno'->>'pendiente' = 'true'`, [clientId, p.id]);
-    if (rowCount) avisos.push('LinkedIn: el freno en Dripify todavía no había salido; se cancela.');
-    if (p.dripify?.estado === 'frenado' && String(p.dripify?.frenado_motivo ?? '').startsWith('en pausa')) {
+    // Reanudar deshace sólo el freno de la pausa (Vercel Security Review, hallazgo 41). Un freno
+    // pendiente de otro motivo (No contactar, una respuesta, un descarte) queda; y si sigue en pie
+    // algo que obliga a frenar LinkedIn (baja, supresión, No contactar), tampoco se cancela el de la
+    // pausa: pasa a tener ese motivo, para que nadie lo tome después por un freno de la pausa.
+    const obligatorio = await frenoObligatorio(c, clientId, p);
+    const freno = p.dripify?.freno;
+    const dePausa = (m) => String(m ?? '').startsWith('en pausa');
+    if (freno?.pendiente) {
+      if (dePausa(freno.motivo) && !obligatorio) {
+        await c.query(
+          `update sdr.prospecto set dripify = dripify - 'freno' where client_id = $1 and id = $2
+              and dripify->'freno'->>'pendiente' = 'true' and dripify->'freno'->>'motivo' like 'en pausa%'`, [clientId, p.id]);
+        avisos.push('LinkedIn: el freno en Dripify todavía no había salido; se cancela.');
+      } else {
+        if (dePausa(freno.motivo)) {
+          await c.query(
+            `update sdr.prospecto set dripify = jsonb_set(dripify, '{freno,motivo}', to_jsonb($3::text)) where client_id = $1 and id = $2`,
+            [clientId, p.id, obligatorio.slice(0, 200)]);
+        }
+        avisos.push(`LinkedIn: el freno en Dripify sigue, porque ${dePausa(freno.motivo) ? obligatorio : freno.motivo}.`);
+      }
+    }
+    if (p.dripify?.estado === 'frenado' && dePausa(p.dripify?.frenado_motivo) && obligatorio) {
+      await c.query(
+        `update sdr.prospecto set dripify = jsonb_set(dripify, '{frenado_motivo}', to_jsonb($3::text)) where client_id = $1 and id = $2`,
+        [clientId, p.id, obligatorio.slice(0, 200)]);
+      avisos.push(`LinkedIn: su secuencia en Dripify sigue frenada, porque ${obligatorio}.`);
+    } else if (p.dripify?.estado === 'frenado' && dePausa(p.dripify?.frenado_motivo)) {
       // Dripify vuelve a correr sólo con la campaña activa (dripify.reanudar lo controla igual).
       const { rows: [k] } = await c.query(`select estado from sdr.campana where client_id = $1 and id = $2`, [clientId, p.campana_id]);
       if (k?.estado === 'activa') {
