@@ -238,6 +238,10 @@ usá la misma clave: el gateway devuelve el envío anterior en vez de mandar dos
 - En el idioma y el tono de la campaña de la persona, nunca los de otra campaña. Si la campaña no
   dice, español neutro y cordial,
   tratando de usted sólo si el cliente lo pide.
+- **Ejemplos de cómo escribimos:** si la campaña los tiene, son mensajes reales de quien firma.
+  Tomá de ahí el trato, el largo, cómo abre y cómo pide; no copies frases, nombres, empresas ni
+  datos, y no los cites como casos. Si un ejemplo choca con estas reglas (un link, un precio, un
+  largo), mandan las reglas.
 - **Corto:** un primer mail de 60 a 120 palabras. Un asunto de 3 a 7 palabras, sin mayúsculas
   de más ni signos de exclamación.
 - **Una sola idea:** por qué le escribimos a esta persona hoy (la señal) y qué podría ganar (la

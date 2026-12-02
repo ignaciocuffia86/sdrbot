@@ -414,7 +414,11 @@ const TOOLS = [
     description: 'Cambia campos de una campaña (lo que dice, a quién, mensajes, respuestas, ritmo, buzones), con los mismos permisos '
       + 'que el panel: lo que el cliente no puede cambiar, responde que lo cambia Biguá. Pasá sólo lo que cambia; null borra un '
       + 'campo. Primero llamala sin confirmar: devuelve cada cambio con el valor de antes y el de después, sin guardar; '
-      + 'mostráselo a la persona y recién con su OK repetí con confirmar: true. El estado se cambia con campana_estado.',
+      + 'mostráselo a la persona y recién con su OK repetí con confirmar: true. El estado se cambia con campana_estado. '
+      + 'Tono desde ejemplos (docs/37): si la persona te pasa mensajes o mails suyos (por ejemplo el export de LinkedIn o un .mbox '
+      + 'subido al chat), usá sólo los que mandó quien firma, elegí con ella hasta 12, sacales nombres, empresas, mails, teléfonos y '
+      + 'links (poné [nombre], [empresa]) y guardalos en ejemplos_mensajes; los de los demás no se guardan. Con los ejemplos de '
+      + 'campana_ver, proponé el «Tono» (trato, largo, cómo abre, cómo pide, qué evita; hasta 600 caracteres) y guardalo igual, con su OK.',
     get inputSchema() {
       return obj({ cliente: CLIENTE, campana: ID_CAMPANA, cambios: obj(datosCampana({ editar: true })), nota: NOTA, confirmar: CONFIRMAR },
         ['campana', 'cambios']);

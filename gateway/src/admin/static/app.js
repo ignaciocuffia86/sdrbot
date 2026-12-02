@@ -519,6 +519,12 @@ function campoInput(c, valor) {
     return h('textarea', { name: c.clave, rows: Math.min(8, Math.max(3, (valor?.length ?? 0) + 1)), disabled: dis },
       Array.isArray(valor) ? valor.join('\n') : (valor ?? ''));
   }
+  // Textos de varios renglones (docs/37): uno por bloque, separados por una línea «---».
+  if (c.tipo === 'textos') {
+    return h('textarea', { name: c.clave, rows: valor?.length ? 12 : 5, disabled: dis, class: 'textos',
+      placeholder: `[LinkedIn · abrió la conversación · tuvo respuesta]\nHola [nombre], …\n${SdrEjemplos.SEPARADOR}\n[Mail]\nAsunto: …\n…` },
+    Array.isArray(valor) ? SdrEjemplos.unir(valor) : (valor ?? ''));
+  }
   if (c.tipo === 'numero') return h('input', { name: c.clave, type: 'number', min: c.min, max: c.max, value: valor ?? '', disabled: dis });
   if (c.tipo === 'si_no') {
     return h('label', { class: 'check' }, h('input', { name: c.clave, type: 'checkbox', checked: valor === true, disabled: dis }), 'Sí');
@@ -541,6 +547,7 @@ function leerCampos(form, campos) {
     if (!el) continue;
     if (c.tipo === 'si_no') out[c.clave] = el.checked;
     else if (c.tipo === 'lista') out[c.clave] = el.value.split('\n').map((x) => x.trim()).filter(Boolean);
+    else if (c.tipo === 'textos') out[c.clave] = SdrEjemplos.partir(el.value);
     else if (c.tipo === 'numero') out[c.clave] = el.value === '' ? null : Number(el.value);
     else if (c.tipo === 'opcion') out[c.clave] = el.value || null;
     else out[c.clave] = el.value;
@@ -693,7 +700,93 @@ function campoCampana(c, valor, d) {
     pintar();
     return field(conCandado(c), wrap, c.ayuda);
   }
+  if (c.clave === 'ejemplos_mensajes' && c.editable) {
+    const traer = h('button', { type: 'button', class: 'sm', onclick: () => ejemplosDialog(input, c) }, 'Traer de un archivo…');
+    return field(conCandado(c), h('div', { class: 'stack-sm' }, input, h('div', { class: 'row' }, traer)), c.ayuda);
+  }
   return field(conCandado(c), input, c.ayuda);
+}
+
+// «Traer de un archivo…» de los ejemplos (docs/37): el archivo se lee acá, en el navegador
+// (ejemplos.js). Al gateway llegan sólo los ejemplos elegidos, cuando se guarda la campaña.
+function ejemplosDialog(textarea, c) {
+  const archivo = h('input', { type: 'file', multiple: true, accept: '.zip,.csv,.mbox,.mbx,.eml,.txt' });
+  const err = h('p', { class: 'err', role: 'alert' });
+  const cuerpo = h('div', { class: 'stack' });
+  let leido = null;
+  let elegidos = new Set();
+  const yaHay = () => SdrEjemplos.partir(textarea.value).length;
+  const lugar = () => c.maxItems - yaHay();
+
+  function pintar() {
+    if (!leido) return cuerpo.replaceChildren();
+    const { mensajes, remitentes, fuentes, avisos } = leido;
+    const firma = leido.firmaElegida;
+    const { candidatos, descartados, de_mas } = SdrEjemplos.candidatos(mensajes, { firma, nombreFirma: leido.perfil });
+    leido.candidatos = candidatos;
+    elegidos = new Set([...elegidos].filter((i) => i < candidatos.length));
+    const quien = remitentes.length > 1 ? field('Quién firma (sólo se toman sus mensajes)', h('select', { onchange: (ev) => {
+      leido.firmaElegida = ev.currentTarget.value; elegidos = new Set(); pintar();
+    } }, remitentes.slice(0, 30).map((r) => h('option', { value: r.de, selected: r.de === firma || null },
+      `${r.nombre}${r.nombre !== r.de ? ` <${r.de}>` : ''} · ${r.conversaciones} conversaciones`)))) : null;
+    const contador = h('p', { class: 'small muted' });
+    const contar = () => { contador.textContent = `Elegidos: ${elegidos.size}. Entran ${Math.max(0, lugar())} más (hay ${yaHay()} cargados, el máximo es ${c.maxItems}).`; };
+    contar();
+    const lista = candidatos.map((x, i) => h('label', { class: 'ejemplo-candidato' },
+      h('input', { type: 'checkbox', checked: elegidos.has(i) || null, onchange: (ev) => {
+        if (ev.currentTarget.checked) {
+          if (elegidos.size >= lugar()) { ev.currentTarget.checked = false; toast(`Entran hasta ${c.maxItems} ejemplos.`); return; }
+          elegidos.add(i);
+        } else elegidos.delete(i);
+        contar();
+      } }),
+      h('pre', { class: 'mensaje' }, x.ejemplo)));
+    cuerpo.replaceChildren(
+      h('p', { class: 'small muted m0' }, `Leído: ${fuentes.join(', ') || '—'}. ${candidatos.length} candidatos de quien firma`
+        + `${descartados ? `; ${descartados} muy cortos, repetidos o largos` : ''}${de_mas ? `; ${de_mas} más que no se muestran` : ''}.`),
+      ...avisos.map((a) => h('p', { class: 'note small' }, a)),
+      quien,
+      h('p', { class: 'note small' }, 'Ya se sacaron los nombres de las personas, los mails, los teléfonos y los links. Las empresas y otros '
+        + 'datos no siempre se detectan: revisá cada ejemplo en la campaña antes de guardar. Elegí los que suenan como querés que suene la campaña; '
+        + 'los primeros abrieron una conversación y tuvieron respuesta.'),
+      contador,
+      candidatos.length ? h('div', { class: 'stack-sm ejemplos-lista' }, lista) : h('p', {}, 'No hay mensajes de quien firma para mostrar.'));
+  }
+
+  archivo.addEventListener('change', async () => {
+    err.textContent = '';
+    leido = null;
+    elegidos = new Set();
+    cuerpo.replaceChildren(h('p', { class: 'small muted' }, 'Leyendo…'));
+    try {
+      leido = await SdrEjemplos.leerArchivos([...archivo.files]);
+      leido.firmaElegida = leido.firma;
+      if (!leido.mensajes.length) throw new Error('El archivo no tiene mensajes.');
+      pintar();
+    } catch (e) {
+      cuerpo.replaceChildren();
+      err.textContent = e.esDelArchivo ? e.message : `No se pudo leer el archivo: ${e.message}`;
+    }
+  });
+
+  openDialog('Ejemplos desde un archivo', h('div', { class: 'stack' },
+    h('p', { class: 'small' }, 'Se lee en tu navegador: el archivo no se sube. Sirven el export de LinkedIn (el .zip entero o su messages.csv; '
+      + 'LinkedIn → Configuración → Privacidad de datos → Obtener una copia de tus datos → Mensajes), un .mbox de Gmail (Google Takeout, '
+      + 'la etiqueta «Enviados»), mails sueltos .eml o un CSV con una columna «texto» (y, si querés, «asunto», «canal» y «respuesta»).'),
+    field('Archivos', archivo),
+    err, cuerpo), {
+    submitLabel: 'Sumar los elegidos',
+    submit: async () => {
+      if (!elegidos.size) throw new Error('Elegí al menos un ejemplo.');
+      const nuevos = [...elegidos].sort((a, b) => a - b).map((i) => leido.candidatos[i].ejemplo);
+      textarea.value = SdrEjemplos.unir([...SdrEjemplos.partir(textarea.value), ...nuevos]);
+      textarea.rows = 12;
+      toast(`Sumados ${nuevos.length}. Revisalos y guardá la campaña.`);
+      return true;
+    },
+  });
+  dlg.classList.add('ancho');
+  dlg.addEventListener('close', () => dlg.classList.remove('ancho'), { once: true });
 }
 
 function leerCampana(form, campos) {
