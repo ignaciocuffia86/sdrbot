@@ -31,7 +31,7 @@ const FICHA = {
       tono: 'Cercano, técnico, sin exagerar.', idioma: 'Español, de vos',
       responsable_positivos: 'Ana Pérez', responsable_email: 'ana@altamcp.test',
       prueba_social: ['Banca: regresión de 5 días a 6 horas (caso publicado)'], excluir: ['Consultoras de testing'] } },
-  pasos: { asci: { estado: 'listo' }, linkedin: { estado: 'esperando', que: 'Si contratan Dripify', quien: 'el cliente' } },
+  pasos: { exclusiones: { estado: 'listo' }, linkedin: { estado: 'esperando', que: 'Si contratan Dripify', quien: 'el cliente' } },
   campos_pendientes: { firma: { que: 'La firma de los buzones nuevos', quien: 'Ana' } },
 };
 
@@ -40,7 +40,7 @@ test('la vista previa arma el plan y no crea nada', async () => {
   assert.equal(r.vista_previa, true);
   assert.match(r.confirmar, /confirmar: true/);
   const pasos = r.plan.map((p) => p.paso);
-  for (const p of ['cliente', 'sdr', 'empresa', 'usuario', 'exclusiones', 'campana', 'asci', 'linkedin', 'campo']) {
+  for (const p of ['cliente', 'sdr', 'empresa', 'usuario', 'exclusiones', 'campana', 'linkedin', 'campo']) {
     assert.ok(pasos.includes(p), `el plan no dice nada de ${p}`);
   }
   assert.equal((await q(`select count(*)::int as n from mailgw.client where id = $1`, [ID])).rows[0].n, 0);
@@ -48,7 +48,7 @@ test('la vista previa arma el plan y no crea nada', async () => {
 
 test('un dato inválido frena todo y no se carga nada', async () => {
   const mala = { ...FICHA, campana: { ...FICHA.campana, ajustes: { ...FICHA.campana.ajustes, responsable_email: 'no-es-un-mail' } },
-    pasos: { empresa: { estado: 'listo' } } };
+    pasos: { cliente: { estado: 'listo' } } };
   const r = await S.altaCargar({ user: op, body: { ficha: mala, confirmar: true } });
   assert.equal(r.aplicado, false);
   assert.ok(r.errores.some((e) => /Mail de quien toma/.test(e)), r.errores.join(' | '));
@@ -84,13 +84,12 @@ test('con confirmar carga lo mismo que el asistente y dice lo que no pasa por el
   assert.deepEqual(k.ajustes.prueba_social, ['Banca: regresión de 5 días a 6 horas (caso publicado)']);
 
   const pasos = Object.fromEntries(r.alta.pasos.map((p) => [p.clave, p]));
-  assert.equal(pasos.sdr.estado, 'listo');
-  assert.equal(pasos.empresa.estado, 'esperando', 'la firma quedó pendiente, y es de «Quién es»');
+  assert.equal(pasos.cliente.estado, 'esperando', 'la firma quedó pendiente, y es de «El cliente»');
   assert.equal(pasos.interesados, undefined, 'quién toma a los interesados se carga en la campaña');
-  assert.equal(pasos.asci.estado, 'listo');
+  assert.equal(pasos.exclusiones.estado, 'listo');
   assert.equal(pasos.linkedin.estado, 'esperando');
   assert.equal(pasos.linkedin.quien, 'el cliente');
-  assert.ok(r.fuera_del_chat.some((x) => x.paso === 'Buzones' && /contraseña/.test(x.motivo)));
+  assert.ok(r.fuera_del_chat.some((x) => x.paso === 'Correo' && /contraseña/.test(x.motivo)));
   // El asistente del panel ve lo mismo.
   const panel = await S.altaVer({ user: op, params: { client: ID } });
   assert.equal(panel.listos, r.alta.listos);

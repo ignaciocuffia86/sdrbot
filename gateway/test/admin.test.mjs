@@ -764,29 +764,42 @@ test('asistente de alta: el estado sale de los datos, se pausa por paso y por ca
   };
   const paso = (d, k) => d.pasos.find((p) => p.clave === k);
   let d = await ver();
-  assert.equal(d.total, 12);
+  assert.deepEqual(d.pasos.map((p) => p.clave), ['cliente', 'correo', 'linkedin', 'exclusiones', 'bots', 'usuario']);
+  assert.equal(d.total, 6);
   assert.equal(d.listos, 0);
-  assert.equal(paso(d, 'sdr').estado, 'por_hacer');
-  assert.match(paso(d, 'empresa').falta, /activar el SDR/);
-  assert.equal(paso(d, 'buzones').falta, 'Todavía no hay buzones.');
+  assert.equal(paso(d, 'cliente').estado, 'por_hacer');
+  assert.equal(paso(d, 'cliente').falta, 'El SDR no está activado.');
+  assert.match(paso(d, 'bots').falta, /activar el SDR/);
+  assert.equal(paso(d, 'correo').falta, 'Todavía no hay buzones.');
+  assert.deepEqual(paso(d, 'correo').partes.map((x) => [x.titulo, x.hecho]), [['Buzones', false], ['Dominios (SPF, DKIM y DMARC)', false]]);
+  // El kit para Grok sale de los bots activos: sin SDR no hay kit.
+  assert.equal((await ctx.bigua.call('GET', '/clients/adm-alta/sdr/kit-grok')).status, 400);
 
-  // Activar el SDR y cargar lo de la empresa deja esos pasos listos solos.
-  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/sdr/config', { canal: 'estable', bots_activos: ['orquestador', 'senales', 'redactor', 'linkedin', 'correo'] })).status, 200);
+  // La activación simple: sólo la zona horaria y quién aprueba; el equipo y lo demás, lo recomendado.
+  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/sdr/config', { zona_horaria: 'America/Chicago', aprueba: 'cliente_y_bigua' })).status, 200);
   d = await ver();
-  assert.equal(paso(d, 'sdr').estado, 'listo');
-  assert.equal(paso(d, 'empresa').falta, 'Falta: Nombre comercial, Qué hace la empresa.');
-  assert.equal(paso(d, 'despertadores').falta, 'Falta el de orquestador y linkedin y correo.');
+  assert.deepEqual(paso(d, 'cliente').partes.map((x) => x.hecho), [true, false]);
+  assert.equal(paso(d, 'cliente').falta, 'Falta: Nombre comercial, Qué hace la empresa.');
+  assert.deepEqual(paso(d, 'bots').partes.map((x) => x.titulo),
+    ['Los bots llegan al gateway', 'Cada bot leyó sus reglas', 'Cada routine corrió una vez', 'Despertadores cargados']);
+  assert.equal(paso(d, 'bots').partes[3].falta, 'Falta el despertador de orquestador, linkedin, correo.');
+  const kit = await ctx.bigua.call('GET', '/clients/adm-alta/sdr/kit-grok');
+  assert.equal(kit.status, 200, JSON.stringify(kit.body));
+  assert.equal(kit.body.data.archivo, 'alta-grok-adm-alta.md');
+  assert.deepEqual(kit.body.data.bots, ['orquestador', 'senales', 'redactor', 'linkedin', 'correo']);
+  assert.match(kit.body.data.markdown, /Cliente Alta/);
+  assert.match(kit.body.data.markdown, /America\/Chicago/);
   const aj = await ctx.bigua.call('PUT', '/clients/adm-alta/sdr/ajustes', { ajustes: { nombre_comercial: 'Alta SA', descripcion: 'Hacemos QA.' } });
   assert.equal(aj.status, 200, JSON.stringify(aj.body));
-  assert.equal(paso(await ver(), 'empresa').estado, 'listo');
+  assert.equal(paso(await ver(), 'cliente').estado, 'listo');
 
   // Pausa por campo: el paso queda esperando aunque el resto esté.
   const campo = await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/campo:firma',
     { estado: 'esperando', que: 'La firma de los buzones nuevos', quien: 'Augusto' });
   assert.equal(campo.status, 200, JSON.stringify(campo.body));
   d = await ver();
-  assert.equal(paso(d, 'empresa').estado, 'esperando');
-  assert.deepEqual(paso(d, 'empresa').campos_pendientes,
+  assert.equal(paso(d, 'cliente').estado, 'esperando');
+  assert.deepEqual(paso(d, 'cliente').campos_pendientes,
     [{ clave: 'firma', titulo: 'Firma por defecto', que: 'La firma de los buzones nuevos', quien: 'Augusto' }]);
   assert.equal(d.esperando, 1);
   // Quién toma a los interesados ya no es un paso del alta: es de cada campaña.
@@ -797,18 +810,22 @@ test('asistente de alta: el estado sale de los datos, se pausa por paso y por ca
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/linkedin', { estado: 'esperando' })).status, 400, 'hay que decir qué falta');
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/linkedin', { estado: 'esperando', que: 'Si contratan Dripify' })).status, 200);
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/usuario', { estado: 'no_aplica' })).status, 200);
-  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/asci', { estado: 'listo' })).status, 200);
-  // La cuenta de Grok y las routines se comprueban con lo que hacen los bots en el gateway.
-  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/grok', { estado: 'listo' })).status, 400);
-  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/buzones', { estado: 'listo' })).status, 400, 'un buzón se comprueba con los datos');
+  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/exclusiones', { estado: 'listo' })).status, 200);
+  // Los bots en Grok y el correo se comprueban con los datos.
+  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/bots', { estado: 'listo' })).status, 400);
+  assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/correo', { estado: 'listo' })).status, 400, 'un buzón se comprueba con los datos');
+  // Los pasos de antes ya no existen.
+  for (const viejo of ['sdr', 'empresa', 'buzones', 'dominios', 'token', 'grok', 'routines', 'despertadores', 'asci']) {
+    assert.equal((await ctx.bigua.call('PUT', `/clients/adm-alta/asistente/alta/${viejo}`, { estado: 'no_aplica' })).status, 404, viejo);
+  }
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/campo:tono', { estado: 'no_aplica' })).status, 400);
   assert.equal((await ctx.bigua.call('PUT', '/clients/adm-alta/asistente/alta/inventado', { estado: 'no_aplica' })).status, 404);
   d = await ver();
   assert.deepEqual([paso(d, 'linkedin').estado, paso(d, 'linkedin').que], ['esperando', 'Si contratan Dripify']);
   assert.equal(paso(d, 'usuario').estado, 'no_aplica');
-  assert.equal(paso(d, 'asci').estado, 'listo');
-  assert.notEqual(paso(d, 'grok').estado, 'listo');
-  assert.equal(d.listos, 3, 'sdr, usuario (no aplica) y asci; empresa espera la firma');
+  assert.equal(paso(d, 'exclusiones').estado, 'listo');
+  assert.notEqual(paso(d, 'bots').estado, 'listo');
+  assert.equal(d.listos, 2, 'usuario (no aplica) y a quién no escribirle; el cliente espera la firma');
   assert.equal(d.esperando, 2);
 
   // Volver a «por hacer».
@@ -818,7 +835,7 @@ test('asistente de alta: el estado sale de los datos, se pausa por paso y por ca
   // El alta es de Biguá: un usuario de cliente no la ve ni la toca, ni en su propio cliente.
   const cli = await loginCliente('ajustes@cliente-b.test');
   assert.equal((await cli.call('GET', '/clients/adm-b/asistente/alta')).status, 403);
-  assert.equal((await cli.call('PUT', '/clients/adm-b/asistente/alta/grok', { estado: 'listo' })).status, 403);
+  assert.equal((await cli.call('PUT', '/clients/adm-b/asistente/alta/bots', { estado: 'listo' })).status, 403);
   assert.equal((await cli.call('GET', '/clients/adm-alta/asistente/alta')).status, 403);
 });
 
@@ -901,7 +918,7 @@ test('buzones desde un archivo: vista previa sin contraseñas, carga los nuevos 
 });
 
 
-test('alta: la cuenta de Grok y las routines se marcan solas con lo que hacen los bots en el gateway', async () => {
+test('alta: el paso de los bots se marca solo con lo que hacen los bots en el gateway', async () => {
   const sdr = await import('../src/sdr/store.mjs');
   const C = 'adm-grok';
   await store.upsertClient(C, 'Cliente Grok');
@@ -913,21 +930,36 @@ test('alta: la cuenta de Grok y las routines se marcan solas con lo que hacen lo
   await sdr.setConfig(C, { bots_activos: ['orquestador', 'redactor'], version_fija: 'adm-grok-1' });
   const ver = async () => (await ctx.bigua.call('GET', `/clients/${C}/asistente/alta`)).body.data;
   const paso = (d, k) => d.pasos.find((p) => p.clave === k);
+  const parte = (d, t) => d.pasos.find((p) => p.clave === 'bots').partes.find((x) => x.titulo === t);
   let d = await ver();
-  assert.match(paso(d, 'grok').falta, /orquestador, redactor/);
+  assert.match(parte(d, 'Cada bot leyó sus reglas').falta, /orquestador, redactor/);
 
   // El orquestador lee sus reglas (queda en la auditoría con su bot); el redactor abre una corrida de otra tarea.
   await store.audit({ clientId: C, op: 'reglas_manual', ok: true, detail: { bot: 'orquestador' } });
   await store.asOwner((c) => c.query(`insert into sdr.corrida (client_id, bot, tarea, version_reglas) values ($1, 'redactor', 'otra', 'x')`, [C]));
   d = await ver();
-  assert.equal(paso(d, 'grok').estado, 'listo');
+  assert.equal(parte(d, 'Cada bot leyó sus reglas').hecho, true);
 
   // Las routines: listo recién cuando corrió cada una (la del redactor todavía no).
-  assert.match(paso(d, 'routines').falta, /SDR · plan del día \(orquestador\), SDR · textos \(redactor\)/);
+  assert.match(parte(d, 'Cada routine corrió una vez').falta, /SDR · plan del día \(orquestador\), SDR · textos \(redactor\)/);
   await store.asOwner((c) => c.query(`insert into sdr.corrida (client_id, bot, tarea, version_reglas) values ($1, 'orquestador', 'diaria', 'x')`, [C]));
   d = await ver();
-  assert.match(paso(d, 'routines').falta, /^Todavía no corrieron: SDR · textos \(redactor\)/);
+  assert.match(parte(d, 'Cada routine corrió una vez').falta, /^Todavía no corrieron: SDR · textos \(redactor\)/);
   await store.asOwner((c) => c.query(`insert into sdr.corrida (client_id, bot, tarea, version_reglas) values ($1, 'redactor', 'diaria', 'x')`, [C]));
   d = await ver();
-  assert.equal(paso(d, 'routines').estado, 'listo');
+  assert.equal(parte(d, 'Cada routine corrió una vez').hecho, true);
+  // Falta conectar los bots y el despertador del orquestador: el paso todavía no está listo.
+  assert.equal(parte(d, 'Los bots llegan al gateway').hecho, false);
+  assert.equal(parte(d, 'Despertadores cargados').falta, 'Falta el despertador de orquestador.');
+  assert.equal(paso(d, 'bots').estado, 'por_hacer');
+
+  // El kit trae sólo los bots activos y sus routines, y ninguna clave.
+  const kit = (await ctx.bigua.call('GET', `/clients/${C}/sdr/kit-grok`)).body.data;
+  assert.equal(kit.version, 'adm-grok-1');
+  assert.match(kit.markdown, /SDR · plan del día/);
+  assert.match(kit.markdown, /SDR · textos/);
+  assert.doesNotMatch(kit.markdown, /mgw_[A-Za-z0-9]/);
+  assert.doesNotMatch(kit.markdown, /Guardián CRM/, "un bot que no está activo no va en el kit");
+  const cli = await loginCliente('ajustes@cliente-b.test');
+  assert.equal((await cli.call('GET', '/clients/adm-b/sdr/kit-grok')).status, 403);
 });

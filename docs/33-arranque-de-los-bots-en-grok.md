@@ -41,10 +41,10 @@ pasárselo.
 
 ---
 
-**Cómo se sabe que quedó.** En el panel, el asistente de alta del cliente marca solos «Acceso de
-los bots al gateway» (al conectar), «Cuenta de Grok Bot» (cuando cada bot leyó sus reglas),
-«Routines» (cuando cada routine corrió una vez) y «Despertadores» (cuando el operador cargó los
-dos).
+**Cómo se sabe que quedó.** En el panel, el paso «Bots en Grok» del alta del cliente marca solas
+sus cuatro partes: los bots llegan al gateway (al conectar), cada bot leyó sus reglas, cada routine
+corrió una vez y los despertadores están cargados. Ese mismo paso descarga el archivo para Grok
+(`29`), que trae todo lo de este documento con los datos del cliente.
 
 **Lo que sigue siendo manual, y por qué.**
 

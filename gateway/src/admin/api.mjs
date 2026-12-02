@@ -128,6 +128,7 @@ route('POST', '/clients/:client/sdr/metricas', S.metricasVer);
 route('GET', '/clients/:client/domains', S.dominiosVer);
 route('POST', '/clients/:client/domains/check', S.dominiosVerificar);
 route('PUT', '/clients/:client/domains/:domain/selectors', S.dominioSelectores);
+route('GET', '/clients/:client/sdr/kit-grok', S.kitGrok);
 route('GET', '/clients/:client/asistente/:ambito', S.asistenteVer);
 route('PUT', '/clients/:client/asistente/:ambito/:paso', S.asistentePasoGuardar);
 
