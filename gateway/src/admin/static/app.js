@@ -2147,12 +2147,17 @@ function campoConPausa(nodo, c, pendiente, { clientId, ambito, antes, despues })
 }
 
 // La barra de un paso: estado, lo que espera, y las acciones de pausa.
-function cabeceraPaso({ etapa, n, total, titulo, estado, guia, falta, espera, acciones }) {
+function cabeceraPaso({ etapa, n, total, titulo, estado, guia, necesita, partes, falta, espera, acciones }) {
   return h('section', { class: 'card paso-cab' },
     h('div', { class: 'small muted' }, `${etapa} · paso ${n} de ${total}`),
     h('div', { class: 'row spread' }, h('h2', { class: 'first m0' }, titulo), pasoBadge(estado)),
     guia ? h('p', { class: 'guia' }, guia) : null,
-    falta && estado !== 'listo' && estado !== 'no_aplica' ? h('p', { class: 'small falta' }, falta) : null,
+    necesita?.length ? h('div', { class: 'necesita' }, h('strong', {}, 'Qué necesitás tener a mano'),
+      h('ul', {}, necesita.map((x) => h('li', {}, x)))) : null,
+    partes?.length ? h('ul', { class: 'partes' }, partes.map((x) => h('li', { class: x.hecho ? 'ok' : '' },
+      h('span', { class: `badge ${x.hecho ? 'b-ok' : 'b-mute'}` }, x.hecho ? 'listo' : 'falta'), ' ', h('strong', {}, x.titulo),
+      !x.hecho && x.falta ? h('span', { class: 'small muted' }, ` · ${x.falta}`) : null))) : null,
+    falta && !partes?.length && estado !== 'listo' && estado !== 'no_aplica' ? h('p', { class: 'small falta' }, falta) : null,
     espera ? h('p', { class: 'note' }, h('strong', {}, 'Espera una definición: '), textoPendiente(espera)) : null,
     acciones?.length ? h('div', { class: 'row' }, acciones) : null);
 }
@@ -2165,46 +2170,40 @@ function pieNavegacion(anterior, siguiente, extra = []) {
 
 // ----- el alta de un cliente
 
-// Lo que se habla con el cliente en cada paso.
+// Para qué es cada paso, en una o dos líneas.
 const GUIA_ALTA = {
-  sdr: 'Antes de cargar nada: si lo opera Biguá o el cliente, quién aprueba los mensajes y cuántos mails se calibran.',
-  usuario: 'Quién del cliente entra al panel. Recibe un enlace de un solo uso para elegir su contraseña.',
-  empresa: 'Cómo se presenta la empresa y qué hace en general, su dirección postal si va a escribirle a EE.UU. (CAN-SPAM la pide al pie de cada mail), y la firma de los buzones que no tengan una propia. Cómo habla, los casos, las objeciones, a quién se evita y quién toma a los interesados se definen en cada campaña: una campaña en inglés y otra en español, o un responsable por vertical, no comparten nada de eso.',
-  exclusiones: 'Las empresas o personas puntuales a las que no se les escribe nunca, desde ninguna campaña (clientes actuales, competidores, bajas), y si se escribe a mails deducidos. Si el cliente tiene HubSpot, con qué listas o propiedades se lee allá a quién no escribirle: con eso guardian_crm sincroniza «No contactar» cada mañana. Los tipos de empresa y cargos a evitar van en cada campaña.',
-  buzones: 'Las casillas de los dominios secundarios, cada una a nombre de una persona real del equipo del cliente, con su firma. Se cargan de a una o todas juntas con «Importar archivo» (la exportación de Infraforge, Instantly o Mailivery), y se prueban acá mismo.',
-  dominios: 'SPF, DKIM y DMARC de cada dominio de envío: deciden si los mails llegan a la bandeja. Si algo está mal, la ayuda dice qué registro cargar.',
-  linkedin: 'Si se suma LinkedIn: por cada perfil (una cuenta de Dripify), su API key, si invita sin nota, la prueba de conexión y la URL del webhook para su campaña.',
-  asci: 'El usuario de ASCI con el que senales investiga las cuentas y busca a quién escribirle.',
-  token: 'Cómo llega la cuenta de Grok del cliente al gateway: «Conectar» en Grok con tu usuario de Biguá, eligiendo este cliente, o un token.',
-  grok: 'La cuenta de Grok Bot del cliente: los bots, los conectores y la revisión automática. Se comprueba sola.',
-  routines: 'Las routines de los bots, creadas por el orquestador. Se comprueban solas cuando corren.',
-  despertadores: 'La URL y la clave del webhook de cada routine con despertador, copiadas desde la app de Grok.',
+  cliente: 'Activa el SDR para este cliente y dice quién es la empresa. Con eso alcanza para empezar: lo demás (cómo habla, qué ofrece, a quién le escribe) se define en cada campaña.',
+  correo: 'Las casillas desde las que salen los mails y el estado de sus dominios. Si la primera campaña va sólo por LinkedIn, este paso puede esperar.',
+  linkedin: 'Los perfiles de LinkedIn por los que se contacta, cada uno con su cuenta de Dripify. Si el cliente no usa LinkedIn, «No aplica».',
+  exclusiones: 'A quién no se le escribe nunca, desde ninguna campaña: clientes actuales, competidores, bajas. Si el cliente tiene HubSpot, también de dónde se lee eso allá.',
+  bots: 'Los bots viven en una cuenta de Grok Bot. Descargás un archivo con todo lo que hay que crear ahí, se lo pasás a Grok y este paso se va marcando solo a medida que los bots empiezan a trabajar.',
+  usuario: 'Si alguien del cliente va a entrar al panel (para ver cómo va o aprobar mensajes). Recibe un enlace de un solo uso para elegir su contraseña.',
 };
-// Lo que se hace fuera del panel, para tildar.
-const LISTA_ALTA = {
-  asci: [
-    'Desde un cliente MCP conectado a ASCI como administrador, crear_usuario con un email propio del bot (no de una persona), nombre «Bot <Cliente>», rol operador y 365 días.',
-    'La clave se muestra una sola vez: va directo al conector de ASCI en Grok, nunca por chat ni mail.',
-  ],
-  grok: [
-    'Un bot por cada uno de los activos del cliente, con el contexto permanente de su ficha (docs/bots/): orquestador (Director), senales, redactor, linkedin y correo; guardian_crm si tiene HubSpot.',
-    'Conector SDRBOT (https://sdrbot.bigua.lat/mcp) sin cabeceras: «Conectar», tu usuario de Biguá y este cliente. ASCI (https://mcp.bigua.lat/mcp) y Apify en senales; HubSpot en guardian_crm.',
-    'Se marca solo cuando cada bot leyó sus reglas en el gateway.',
-  ],
-  routines: [
-    'En el chat del orquestador: «Hacé el alta: pedí tus reglas con reglas_manual (bot orquestador, tarea alta) y seguilas». Te da las reglas personalizadas para pegar y lo demás que hacés vos.',
-    'Se marca solo cuando cada routine corrió una vez (las de los viernes, el viernes).',
-  ],
+// Lo que conviene tener antes de sentarse a cargar cada paso.
+const NECESITA_ALTA = {
+  cliente: ['El nombre con el que la empresa se presenta y una descripción corta de lo que hace.',
+    'En qué zona horaria trabaja el equipo comercial del cliente.',
+    'Quién aprueba los primeros mensajes: Biguá, el cliente, o cualquiera de los dos.',
+    'Si le va a escribir a EE.UU.: su nombre legal y su dirección postal (los pide la ley CAN-SPAM al pie de cada mail).'],
+  correo: ['Las casillas de los dominios secundarios, cada una a nombre de una persona real, con su contraseña y su firma. Se cargan de a una o con el archivo que exporta Infraforge, Instantly o Mailivery.',
+    'Acceso al DNS de esos dominios, por si falta SPF, DKIM o DMARC: el panel dice qué registro cargar.'],
+  linkedin: ['Una cuenta de Dripify por perfil de LinkedIn, con su API key (Dripify → Settings → Integrations → API Key).',
+    'En Dripify, una campaña activa con la secuencia armada: invitación, mensaje al aceptar y un seguimiento, con el texto tomado de los campos sdr_mensaje1 y sdr_mensaje2.',
+    'El número de esa campaña (está en su URL) y cuántas personas por día se cargan por perfil.'],
+  exclusiones: ['La lista de empresas o personas a las que no se les escribe (se puede pegar o subir en un archivo).',
+    'Si el cliente tiene HubSpot: con qué listas o propiedades marca clientes actuales, pipeline abierto y «no contactar».'],
+  bots: ['Una cuenta de Grok Bot para este cliente y un usuario de Biguá para conectarla al gateway.',
+    'Las claves de los conectores que usen los bots (ASCI, Apify, HubSpot). Las pega una persona en Grok: nunca van por chat ni en el archivo.',
+    'Unos minutos al final para copiar de Grok al panel la URL y la clave del webhook de cada routine con despertador.'],
+  usuario: ['El nombre y el mail de la persona del cliente.'],
 };
 // Los pasos que un cliente puede no usar.
-const PUEDE_NO_APLICAR = new Set(['usuario', 'exclusiones', 'linkedin']);
+const PUEDE_NO_APLICAR = new Set(['usuario', 'exclusiones', 'linkedin', 'correo']);
 
 function navAlta(alta, base, actual) {
   const nav = h('nav', { class: 'sidenav pasos', 'aria-label': 'Pasos del alta' },
     h('a', { href: `${base}/alta`, class: actual ? '' : 'on' }, 'Resumen del alta'));
-  let etapa = null;
   for (const p of alta.pasos) {
-    if (p.etapa !== etapa) { etapa = p.etapa; nav.append(h('div', { class: 'etapa' }, etapa)); }
     nav.append(h('a', { href: `${base}/alta/${p.clave}`, class: p.clave === actual ? 'on' : '' }, pasoIcono(p.estado), p.titulo));
   }
   return nav;
@@ -2246,8 +2245,8 @@ async function altaResumen({ clientId, base }, alta, sdr) {
   return [
     h('section', { class: 'card' },
       h('h2', { class: 'first' }, 'Alta del cliente'),
-      h('p', { class: 'muted small' }, 'Se completa con el cliente en la llamada de inicio. Cada paso guarda donde corresponde (Empresa, Canales, Administración): ',
-        'lo que no se pueda definir en el momento queda pendiente, y se retoma desde acá.'),
+      h('p', { class: 'muted small' }, 'Seis pasos. Cada uno dice para qué es y qué necesitás tener a mano antes de empezar. ',
+        'Lo que no se pueda definir en el momento queda pendiente y se retoma desde acá; lo que el cliente no usa se marca «No aplica».'),
       progreso(alta.listos, alta.total, alta.esperando),
       h('div', { class: 'row' }, seguir
         ? h('a', { class: 'btn primary', href: `${base}/alta/${seguir.clave}` }, alta.listos ? `Seguir: ${seguir.titulo}` : 'Empezar')
@@ -2283,7 +2282,8 @@ async function altaPaso(v, alta, sdr, i) {
   }
   if (PUEDE_NO_APLICAR.has(p.clave)) acciones.push(p.estado === 'no_aplica' ? accion('Vuelve a aplicar', { estado: null }) : accion('No aplica', { estado: 'no_aplica' }));
   const total = alta.pasos.length;
-  const cab = cabeceraPaso({ etapa: p.etapa, n: i + 1, total, titulo: p.titulo, estado: p.estado, guia: GUIA_ALTA[p.clave],
+  const cab = cabeceraPaso({ etapa: 'Alta', n: i + 1, total, titulo: p.titulo, estado: p.estado, guia: GUIA_ALTA[p.clave],
+    necesita: p.estado === 'listo' ? null : NECESITA_ALTA[p.clave], partes: p.partes,
     falta: p.falta, espera: p.que ? p : null, acciones });
   const extra = [];
   if (p.manual && !p.campos.length) {
@@ -2293,34 +2293,88 @@ async function altaPaso(v, alta, sdr, i) {
 }
 
 const faltaSdr = (base) => h('div', { class: 'card empty' }, h('p', {}, 'Primero hay que activar el SDR.'),
-  h('a', { class: 'btn primary', href: `${base}/alta/sdr` }, 'Ir a «Activar el SDR»'));
+  h('a', { class: 'btn primary', href: `${base}/alta/cliente` }, 'Ir a «El cliente»'));
+
+// Un bloque plegado, para lo que casi nunca hace falta tocar.
+const plegado = (titulo, ...contenido) => h('details', { class: 'card plegado' }, h('summary', {}, titulo), h('div', { class: 'stack' }, contenido));
+
+// Activar el SDR con lo recomendado: se elige sólo lo que cambia de un cliente a otro.
+function activarSdr(clientId, sdr, reload) {
+  const form = h('form', { class: 'card stack' },
+    h('h2', { class: 'first' }, 'Activar el SDR'),
+    h('p', { class: 'small muted' }, 'Arranca con lo recomendado: el equipo de bots completo (', (sdr.bots_por_defecto ?? []).join(', '),
+      '), los primeros 20 mails de cada campaña con aprobación, y operado por Biguá. Todo se puede cambiar después en «Opciones avanzadas».'),
+    field('Zona horaria del cliente', h('input', { name: 'zona_horaria', required: true, value: 'America/Argentina/Buenos_Aires' }),
+      'En esta zona corren las routines de los bots y se cuentan los topes del día. Por ejemplo America/Chicago o America/Argentina/Buenos_Aires.'),
+    h('fieldset', {}, h('legend', {}, 'Quién aprueba los mensajes'),
+      [['cliente_y_bigua', 'El cliente o Biguá: vale la primera decisión (recomendado)'], ['bigua', 'Sólo Biguá, en el chat del Director'],
+        ['cliente', 'Sólo el cliente: Biguá puede rechazar, no aprobar']].map(([x, label]) => h('label', { class: 'check' },
+        h('input', { type: 'radio', name: 'aprueba', value: x, checked: x === 'cliente_y_bigua' }), label))));
+  const err = h('p', { class: 'err', role: 'alert' });
+  const btn = h('button', { type: 'submit', class: 'primary' }, 'Activar el SDR');
+  form.append(err, h('div', { class: 'row' }, btn));
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(form);
+    const r = await busy(btn, () => api('PUT', `/clients/${enc(clientId)}/sdr/config`,
+      { zona_horaria: String(fd.get('zona_horaria')).trim(), aprueba: fd.get('aprueba') }), err);
+    if (r) { toast('SDR activado. Ahora, quién es la empresa.'); reload(); }
+  });
+  return form;
+}
+
+// El kit para Grok: un .md con todo lo que hay que crear en la cuenta de Grok Bot del cliente.
+function kitGrokCard(clientId) {
+  const err = h('p', { class: 'err', role: 'alert' });
+  const pedir = () => api('GET', `/clients/${enc(clientId)}/sdr/kit-grok`);
+  const bajar = h('button', { class: 'primary', onclick: async (ev) => {
+    const r = await busy(ev.currentTarget, pedir, err);
+    if (!r) return;
+    const url = URL.createObjectURL(new Blob([r.markdown], { type: 'text/markdown;charset=utf-8' }));
+    const a = h('a', { href: url, download: r.archivo });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Descargado ${r.archivo}.`);
+  } }, 'Descargar el archivo para Grok (.md)');
+  const copiar = h('button', { onclick: async (ev) => {
+    const r = await busy(ev.currentTarget, pedir, err);
+    if (!r) return;
+    try { await navigator.clipboard.writeText(r.markdown); toast('Copiado.'); } catch { err.textContent = 'No se pudo copiar: descargá el archivo.'; }
+  } }, 'Copiar');
+  return h('section', { class: 'card stack' },
+    h('h2', { class: 'first' }, 'El archivo para Grok'),
+    h('p', { class: 'small' }, 'Trae, con los datos de este cliente: los conectores, las reglas personalizadas de la cuenta, cada bot con su nombre, su rol y su contexto, ',
+      'el grupo, las routines que tienen que quedar y cómo comprobar que todo anda. ', h('strong', {}, 'No trae ninguna clave.')),
+    h('ol', { class: 'lista-alta' },
+      h('li', {}, 'Descargá el archivo.'),
+      h('li', {}, 'En la cuenta de Grok Bot del cliente, adjuntalo y pedí: «Configurá esta cuenta de Grok Bot siguiendo el archivo adjunto, en orden. Lo que no puedas hacer vos, listámelo al final».'),
+      h('li', {}, 'Lo que Grok no pueda hacer (pegar una clave, conectar un conector) hacelo vos con el mismo archivo: cada paso dice dónde.'),
+      h('li', {}, 'Cargá acá abajo los despertadores. Lo demás de este paso se marca solo cuando los bots leen sus reglas y corren sus routines.')),
+    err, h('div', { class: 'row' }, bajar, copiar));
+}
+
 
 async function contenidoAlta(v, alta, sdr, p, siguiente, formulario = {}) {
   const { clientId, data, base, reload } = v;
-  if (p.campos.length) {
-    if (!sdr.activo) return faltaSdr(base);
-    const form = camposAlta(v, alta, sdr, p, siguiente, formulario);
-    return p.clave === 'exclusiones' ? h('div', { class: 'stack' }, form, await noContactarCard(clientId)) : form;
-  }
-  if (LISTA_ALTA[p.clave]) {
-    return h('section', { class: 'card' }, h('ol', { class: 'lista-alta' }, LISTA_ALTA[p.clave].map((x) => h('li', {}, x))),
-      h('p', { class: 'small muted' }, p.manual ? 'Se hace fuera del panel. Cuando esté, «Marcar hecho».'
-        : 'Se hace fuera del panel y se comprueba solo: no hace falta marcarlo.'));
-  }
   switch (p.clave) {
-    case 'sdr': return sdrTecnico(clientId, sdr, reload);
-    case 'usuario': return h('section', { class: 'card' }, usersView(data, reload));
-    case 'buzones': return h('section', { class: 'card' }, mailboxesView(data, reload));
-    case 'dominios': return h('section', { class: 'card' }, await domainsView(clientId, reload));
-    case 'token':
-      return h('section', { class: 'card' }, h('p', { class: 'small' }, 'En Grok, el conector https://sdrbot.bigua.lat/mcp → «Conectar» → ',
-        'tu usuario de Biguá → este cliente. Si no, un token «GrokBot <Cliente>» con read, draft, send y sdr (sin manage), 120 días, ',
-        'que se pega en la cabecera del conector.'), tokensView(data, reload));
+    case 'cliente':
+      if (!sdr.activo) return h('div', { class: 'stack' }, activarSdr(clientId, sdr, reload), plegado('Opciones avanzadas', sdrTecnico(clientId, sdr, reload)));
+      return h('div', { class: 'stack' }, camposAlta(v, alta, sdr, p, siguiente, formulario),
+        plegado('Opciones avanzadas: bots activos, calibración, canal de reglas y modo de operación', sdrTecnico(clientId, sdr, reload)));
+    case 'correo':
+      return h('div', { class: 'stack' }, h('section', { class: 'card' }, mailboxesView(data, reload)),
+        h('section', { class: 'card' }, await domainsView(clientId, reload)));
     case 'linkedin': return sdr.activo ? dripifyPerfiles(clientId, sdr, reload) : faltaSdr(base);
-    case 'despertadores': {
+    case 'exclusiones':
       if (!sdr.activo) return faltaSdr(base);
-      return h('div', { class: 'stack' }, despertadoresDe(clientId, sdr, reload));
-    }
+      return h('div', { class: 'stack' }, camposAlta(v, alta, sdr, p, siguiente, formulario), await noContactarCard(clientId));
+    case 'bots':
+      if (!sdr.activo) return faltaSdr(base);
+      return h('div', { class: 'stack' }, kitGrokCard(clientId), despertadoresDe(clientId, sdr, reload),
+        plegado('Si el conector no se puede conectar con «Conectar»: un token', h('p', { class: 'small' },
+          'Un token «GrokBot <Cliente>» con read, draft, send y sdr (sin manage), 120 días, que se pega en la cabecera del conector SDRBOT.'),
+        tokensView(data, reload)));
+    case 'usuario': return h('section', { class: 'card' }, usersView(data, reload));
     default: return h('div');
   }
 }

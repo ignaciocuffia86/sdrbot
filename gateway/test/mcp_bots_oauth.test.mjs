@@ -172,8 +172,8 @@ test('el usuario bot no entra al panel web', async () => {
 test('el alta cuenta a los bots conectados por OAuth; desactivar el usuario bot los desconecta', async () => {
   const t = await conectar(u.bot.email, `${base}/mcp`);
   const alta = await S.altaVer({ user: u.op, params: { client: A } });
-  const paso = alta.pasos.find((p) => p.clave === 'token');
-  assert.equal(paso.estado, 'listo', JSON.stringify(paso));
+  const llegan = (x) => x.pasos.find((p) => p.clave === 'bots').partes.find((y) => y.titulo === 'Los bots llegan al gateway');
+  assert.equal(llegan(alta).hecho, true, JSON.stringify(alta.pasos.find((p) => p.clave === 'bots')));
   // El usuario bot no cuenta como usuario del cliente.
   const usuarios = alta.pasos.find((p) => p.clave === 'usuario');
   assert.ok(usuarios);
@@ -181,7 +181,7 @@ test('el alta cuenta a los bots conectados por OAuth; desactivar el usuario bot 
   await S.usuarioEstado({ user: u.op, params: { id: u.bot.id }, body: { active: false } });
   assert.equal((await rpc('/mcp', t.access_token, 'tools/list')).status, 401);
   const despues = await S.altaVer({ user: u.op, params: { client: A } });
-  assert.notEqual(despues.pasos.find((p) => p.clave === 'token').estado, 'listo');
+  assert.equal(llegan(despues).hecho, false);
 
   // Un cliente sin usuario bot ni token sigue sin el paso.
   await assert.rejects(S.usuarioClienteCrear({ user: { ...u.op, role: 'client_admin', client_id: B }, params: { client: B },

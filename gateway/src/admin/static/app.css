@@ -270,3 +270,11 @@ dialog.ancho { width: min(1000px, 96vw); }
 .carga-tabla { max-height: 340px; overflow: auto; }
 .acciones-carga { white-space: nowrap; text-align: right; }
 .acciones-carga button + button { margin-left: 6px; }
+
+/* El asistente de alta: qué hace falta en cada paso y sus comprobaciones. */
+.paso-cab .necesita { background: var(--bg-soft, rgba(127,127,127,.08)); border-radius: 8px; padding: 10px 12px; font-size: .92em; }
+.paso-cab .necesita ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.paso-cab .partes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+details.plegado > summary { cursor: pointer; font-weight: 600; }
+details.plegado[open] > summary { margin-bottom: 12px; }
+details.plegado .card { box-shadow: none; border: 0; padding: 0; }

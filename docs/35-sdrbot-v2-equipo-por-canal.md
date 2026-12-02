@@ -417,7 +417,7 @@ Sin migración y sin cambio de comportamiento para los equipos de hoy.
 | `trabajo_tomar` admite bots que toman de más de una etapa; un productor se valida por sus orígenes (V11) | `trabajo.mjs`, `store.mjs` |
 | Panel: los bots nuevos en Operación (deshabilitados hasta tener reglas), el control de equipos que no se mezclan, una tarjeta de despertador por bot activo que tiene uno, y el monitor por capacidades (V13) | `servicio.mjs`, `monitor.mjs`, `static/app.js` |
 
-El paso «Despertadores» del alta ya salía de los bots con aviso: con el equipo por canal pide el del
+El paso de los bots del alta (hoy «Bots en Grok», `29`) ya sacaba los despertadores de los bots con aviso: con el equipo por canal pide el del
 `orquestador`, el de `linkedin` y el de `correo`. Los despertadores siguen fuera del MCP del panel
 (la clave del webhook es un secreto).
 

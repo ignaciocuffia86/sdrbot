@@ -78,7 +78,7 @@ No lo hagas vos ni lo cambies: estos son los pasos y los textos que valen.
 
 - Pedile a cada bot que llame `reglas_manual` con su bot y su tarea y te diga el título de la
   primera sección. Si todos contestan, la conexión con el gateway anda.
-- En el panel, el asistente de alta marca solos «Acceso de los bots al gateway», «Cuenta de Grok
-  Bot» (cuando cada bot leyó sus reglas) y «Routines» (cuando cada routine corrió una vez; las que
-  corren sólo los viernes quedan pendientes hasta el viernes). «Despertadores» queda listo cuando
-  el operador cargó el de cada bot que tiene uno. No hace falta marcar nada a mano.
+- En el panel, el paso «Bots en Grok» del alta marca solas sus partes: los bots llegan al gateway,
+  cada bot leyó sus reglas y cada routine corrió una vez (las que corren sólo los viernes quedan
+  pendientes hasta el viernes). Los despertadores quedan listos cuando el operador cargó el de
+  cada bot que tiene uno. No hace falta marcar nada a mano.

@@ -33,6 +33,7 @@ import { createUser, resetSetup, revocarConexiones, tomarUsuario } from './auth.
 import * as mensajes from '../sdr/mensajes.mjs';
 import * as ncSync from '../sdr/no_contactar_sync.mjs';
 import * as metricas from '../sdr/metricas.mjs';
+import { armarKit } from '../sdr/kit_grok.mjs';
 import { BOTS as BOTS_CATALOGO, BOTS_POR_DEFECTO, CATALOGO as CATALOGO_BOTS, faltanEnLaCadena, sinReglas } from '../sdr/bots.mjs';
 
 const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false });
@@ -1688,21 +1689,15 @@ export const aprobacionDecidir = async ({ user, params, body, via = 'panel' }) =
 // Los pasos del alta, por etapa. campos/requeridos: ajustes de Empresa que se cargan en el paso;
 // manual: se marca hecho a mano (no hay un dato que lo compruebe).
 export const PASOS_ALTA = [
-  { etapa: 'Cuenta', clave: 'sdr', titulo: 'Activar el SDR' },
-  { etapa: 'Cuenta', clave: 'usuario', titulo: 'Usuario del cliente' },
-  // Cómo habla, los casos, las objeciones, las exclusiones y quién toma a los interesados son de cada
-  // campaña (migración 024): se cargan en su asistente, no acá.
-  { etapa: 'La empresa', clave: 'empresa', titulo: 'Quién es',
+  // Activar el SDR y decir quién es la empresa. Cómo habla, los casos, las objeciones y quién toma a
+  // los interesados son de cada campaña: se cargan en su asistente, no acá.
+  { clave: 'cliente', titulo: 'El cliente',
     campos: ['nombre_comercial', 'descripcion', 'direccion_postal', 'firma'], requeridos: ['nombre_comercial', 'descripcion'] },
-  { etapa: 'La empresa', clave: 'exclusiones', titulo: 'A quién no escribirle nunca', campos: ['acepta_mails_extrapolados', 'crm_no_contactar'], manual: true },
-  { etapa: 'Correo', clave: 'buzones', titulo: 'Buzones' },
-  { etapa: 'Correo', clave: 'dominios', titulo: 'Dominios: SPF, DKIM y DMARC' },
-  { etapa: 'Canales', clave: 'linkedin', titulo: 'LinkedIn · Dripify' },
-  { etapa: 'Bots', clave: 'asci', titulo: 'Usuario de ASCI', manual: true },
-  { etapa: 'Bots', clave: 'token', titulo: 'Acceso de los bots al gateway' },
-  { etapa: 'Bots', clave: 'grok', titulo: 'Cuenta de Grok Bot' },
-  { etapa: 'Bots', clave: 'routines', titulo: 'Routines' },
-  { etapa: 'Bots', clave: 'despertadores', titulo: 'Despertadores' },
+  { clave: 'correo', titulo: 'Correo' },
+  { clave: 'linkedin', titulo: 'LinkedIn' },
+  { clave: 'exclusiones', titulo: 'A quién no escribirle', campos: ['acepta_mails_extrapolados', 'crm_no_contactar'], manual: true },
+  { clave: 'bots', titulo: 'Bots en Grok' },
+  { clave: 'usuario', titulo: 'Usuario del cliente' },
 ];
 
 const AMBITO = /^(alta|campana:[0-9a-f-]{36})$/;
@@ -1740,27 +1735,37 @@ async function datosDelAlta(c, user, clientId) {
   const titulos = Object.fromEntries(sdr.campos.map((x) => [x.clave, x.titulo]));
   const faltanCampos = (claves) => claves.filter((k) => titulos[k] && vacio(cfg[k])).map((k) => titulos[k]);
   const dominiosBuzones = [...new Set(buzones.map((b) => b.email.split('@')[1]))];
+  // Cada paso junta varias comprobaciones (partes): está listo cuando lo están todas.
+  const parte = (titulo, hecho, falta = null) => ({ titulo, hecho: Boolean(hecho), falta: hecho ? null : falta });
+  const paso = (partes) => {
+    const faltan = partes.filter((x) => !x.hecho);
+    return { hecho: !faltan.length, falta: faltan.length ? faltan.map((x) => x.falta).filter(Boolean).join(' ') || null : null, partes };
+  };
+  const sinSdr = 'Primero hay que activar el SDR (paso «El cliente»).';
   const out = {};
-  out.sdr = sdr.activo ? { hecho: true } : { hecho: false, falta: 'El SDR no está activado.' };
-  out.usuario = usuarios ? { hecho: true } : { hecho: false, falta: 'Todavía no tiene usuario en el panel.' };
-  for (const p of PASOS_ALTA.filter((x) => x.campos)) {
-    if (!sdr.activo) { out[p.clave] = { hecho: false, falta: 'Primero hay que activar el SDR.' }; continue; }
-    const f = faltanCampos(p.requeridos ?? []);
-    out[p.clave] = p.manual ? { hecho: false } : f.length ? { hecho: false, falta: `Falta: ${f.join(', ')}.` } : { hecho: true };
-  }
+
+  const fEmpresa = faltanCampos(PASOS_ALTA.find((x) => x.clave === 'cliente').requeridos);
+  out.cliente = paso([
+    parte('SDR activado', sdr.activo, 'El SDR no está activado.'),
+    parte('Quién es la empresa', sdr.activo && !fEmpresa.length, sdr.activo ? `Falta: ${fEmpresa.join(', ')}.` : null),
+  ]);
+
   const probados = buzones.filter((b) => b.status === 'active' && b.last_ok_at);
-  out.buzones = probados.length ? { hecho: true }
-    : { hecho: false, falta: buzones.length ? 'Ningún buzón activo pasó la prueba de conexión.' : 'Todavía no hay buzones.' };
   const sinVerificar = dominiosBuzones.filter((d) => !dominios.some((x) => x.domain === d && x.status));
   const mal = dominios.filter((x) => dominiosBuzones.includes(x.domain) && x.status === 'error').map((x) => x.domain);
-  out.dominios = !dominiosBuzones.length ? { hecho: false, falta: 'Primero hay que cargar los buzones.' }
-    : mal.length ? { hecho: false, falta: `Con errores: ${mal.join(', ')}.` }
-    : sinVerificar.length ? { hecho: false, falta: `Sin verificar: ${sinVerificar.join(', ')}.` } : { hecho: true };
+  out.correo = paso([
+    parte('Buzones', probados.length, buzones.length ? 'Ningún buzón activo pasó la prueba de conexión.' : 'Todavía no hay buzones.'),
+    parte('Dominios (SPF, DKIM y DMARC)', dominiosBuzones.length && !mal.length && !sinVerificar.length,
+      !dominiosBuzones.length ? null : mal.length ? `Dominios con errores: ${mal.join(', ')}.` : `Dominios sin verificar: ${sinVerificar.join(', ')}.`),
+  ]);
+
   const d = sdr.dripify;
   out.linkedin = d?.api_key && d?.ultimo_ok_at && !d?.ultimo_error ? { hecho: true }
-    : { hecho: false, falta: !d?.api_key ? 'Sin la API key de Dripify.' : d.ultimo_error ? `Error: ${d.ultimo_error}` : 'Falta probar la conexión.' };
-  out.token = Number(tokens) ? { hecho: true }
-    : { hecho: false, falta: 'Los bots no están conectados: en Grok, «Conectar» en el conector SDRBOT con tu usuario de Biguá, eligiendo este cliente (o un token vigente con el permiso sdr).' };
+    : { hecho: false, falta: !sdr.activo ? sinSdr : !d?.api_key ? 'Sin la API key de Dripify.' : d.ultimo_error ? `Error: ${d.ultimo_error}` : 'Falta probar la conexión.' };
+
+  out.exclusiones = { hecho: false, falta: sdr.activo ? null : sinSdr };
+  out.usuario = usuarios ? { hecho: true } : { hecho: false, falta: 'Todavía no tiene usuario en el panel.' };
+
   // La cuenta de Grok y sus routines no se ven desde acá: se comprueban con lo que los bots hacen en
   // el gateway. La cuenta anda cuando cada bot activo leyó sus reglas o abrió una corrida; cada
   // routine, cuando corrió una vez (su bitacora_inicio deja la corrida con su bot y su tarea).
@@ -1770,10 +1775,6 @@ async function datosDelAlta(c, user, clientId) {
      union select detail->>'bot' from mailgw.audit_log
       where client_id = $1 and ok and op in ('reglas_manual', 'reglas_alta') and detail ? 'bot'`, [clientId])).rows.map((r) => r.bot));
   const callados = activos.filter((b) => !hablaron.has(b));
-  out.grok = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
-    : callados.length
-    ? { hecho: false, falta: `Todavía no llamaron al gateway: ${callados.join(', ')}. Se marca solo cuando cada bot lee sus reglas.` }
-    : { hecho: true };
   const version = sdr.tecnico?.version_fija
     ?? (await c.query(`select version from sdr.playbook_canal where canal = $1`, [sdr.tecnico?.canal ?? 'estable'])).rows[0]?.version;
   const rutinas = version ? (await c.query(
@@ -1781,16 +1782,16 @@ async function datosDelAlta(c, user, clientId) {
   const corrieron = new Set((await c.query(`select distinct bot, tarea from sdr.corrida where client_id = $1`, [clientId]))
     .rows.map((r) => `${r.bot}/${r.tarea}`));
   const sinCorrer = rutinas.filter((r) => !corrieron.has(`${r.bot}/${r.tarea}`));
-  out.routines = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
-    : !rutinas.length ? { hecho: false, falta: 'No hay reglas publicadas para este cliente.' }
-    : sinCorrer.length
-      ? { hecho: false, falta: `Todavía no corrieron: ${sinCorrer.map((r) => `${r.nombre} (${r.bot})`).join(', ')}. Se marca solo cuando cada una corre por primera vez.` }
-      : { hecho: true };
   const conAviso = activos.filter((b) => BOTS_CON_AVISO.includes(b));
   const sinDespertador = conAviso.filter((b) => !sdr.despertadores?.[b]);
-  out.despertadores = !sdr.activo ? { hecho: false, falta: 'Primero hay que activar el SDR.' }
-    : sinDespertador.length ? { hecho: false, falta: `Falta el de ${sinDespertador.join(' y ')}.` } : { hecho: true };
-  for (const p of PASOS_ALTA.filter((x) => x.manual && !x.campos)) out[p.clave] = { hecho: false };
+  out.bots = !sdr.activo ? { hecho: false, falta: sinSdr, partes: [] } : paso([
+    parte('Los bots llegan al gateway', Number(tokens),
+      'Los bots no están conectados: en Grok, «Conectar» en el conector SDRBOT con tu usuario de Biguá, eligiendo este cliente.'),
+    parte('Cada bot leyó sus reglas', !callados.length, `Todavía no llamaron al gateway: ${callados.join(', ')}.`),
+    parte('Cada routine corrió una vez', rutinas.length && !sinCorrer.length,
+      !rutinas.length ? 'No hay reglas publicadas para este cliente.' : `Todavía no corrieron: ${sinCorrer.map((r) => `${r.nombre} (${r.bot})`).join(', ')}.`),
+    parte('Despertadores cargados', !sinDespertador.length, `Falta el despertador de ${sinDespertador.join(', ')}.`),
+  ]);
   return { datos: out, titulos };
 }
 
@@ -1811,14 +1812,38 @@ export const altaVer = async ({ user, params }) => {
       if (r?.estado === 'no_aplica') estado = 'no_aplica';
       else if (r?.estado === 'esperando' || pendientes.length) estado = 'esperando';
       else if (d.hecho || (p.manual && r?.estado === 'listo')) estado = 'listo';
-      return { clave: p.clave, etapa: p.etapa, titulo: p.titulo, campos: p.campos ?? [], manual: Boolean(p.manual),
-        estado, falta: d.falta ?? null, que: r?.estado === 'esperando' ? r.que : null, quien: r?.estado === 'esperando' ? r.quien : null,
+      return { clave: p.clave, titulo: p.titulo, campos: p.campos ?? [], manual: Boolean(p.manual),
+        estado, falta: d.falta ?? null, partes: d.partes ?? [], que: r?.estado === 'esperando' ? r.que : null, quien: r?.estado === 'esperando' ? r.quien : null,
         campos_pendientes: pendientes.map(({ clave, titulo, que, quien }) => ({ clave, titulo, que, quien })),
         actualizado_por: r?.actualizado_por ?? null, actualizado_at: r?.actualizado_at ?? null };
     });
     const cuenta = (e) => pasos.filter((p) => p.estado === e).length;
     return { pasos, campos_pendientes: campos.map(({ clave, titulo, que, quien }) => ({ clave, titulo, que, quien })),
       total: pasos.length, listos: cuenta('listo') + cuenta('no_aplica'), esperando: cuenta('esperando') };
+  });
+};
+
+// El kit de alta para Grok (docs/29): un .md con los bots, su contexto, sus conectores, el grupo, las
+// routines y la comprobación de este cliente. No trae ningún secreto.
+export const kitGrok = async ({ user, params }) => {
+  requireBigua(user);
+  return asOwner(async (c) => {
+    await clienteExiste(c, params.client);
+    const cli = (await c.query(`select name from mailgw.client where id = $1`, [params.client])).rows[0];
+    const cfg = (await c.query(`select canal, version_fija, zona_horaria, bots_activos from sdr.cliente_config where client_id = $1`, [params.client])).rows[0];
+    if (!cfg) throw errors.invalid('Primero hay que activar el SDR: el kit sale de los bots activos del cliente.');
+    const version = cfg.version_fija
+      ?? (await c.query(`select version from sdr.playbook_canal where canal = $1`, [cfg.canal])).rows[0]?.version ?? null;
+    const rutinas = version ? (await c.query(
+      `select bot, nombre, cron, timing, disparo from sdr.playbook_rutina where version = $1 and bot = any($2) order by bot, nombre`,
+      [version, cfg.bots_activos])).rows : [];
+    const operador = version ? (await c.query(
+      `select contenido from sdr.playbook_seccion where version = $1 and bot = 'orquestador' and tarea = 'alta' and seccion = 'lo-que-hace-el-operador'`,
+      [version])).rows[0]?.contenido ?? null : null;
+    const markdown = armarKit({ cliente: cli.name, cliente_id: params.client, zona_horaria: cfg.zona_horaria, version,
+      bots: cfg.bots_activos, rutinas, operador, panel: 'https://sdrbot.bigua.lat/admin' });
+    await audit(c, user, params.client, 'admin.sdr.kit_grok', { version, bots: cfg.bots_activos });
+    return { archivo: `alta-grok-${params.client}.md`, version, bots: cfg.bots_activos, markdown };
   });
 };
 
@@ -1887,20 +1912,15 @@ export const asistentePasoGuardar = async ({ user, params, body }) => {
 // test/asistentes.test.mjs falla si un paso no está acá o si un campo de Empresa o de la campaña no
 // está en la ficha.
 export const ALTA_DESDE_CLAUDE = {
-  sdr: { como: 'datos', con: 'sdr' },
+  cliente: { como: 'datos', con: 'cliente, sdr y empresa' },
+  correo: { como: 'fuera', motivo: 'La contraseña de cada buzón es un secreto: se carga en el panel (Alta → Correo, de a uno o con «Importar archivo»), ' +
+    'nunca por el chat. Los dominios se verifican ahí mismo; dominios_ver dice qué publicar en el DNS.' },
+  linkedin: { como: 'fuera', motivo: 'La API key de Dripify es un secreto: se carga en el panel (Alta → LinkedIn).' },
+  exclusiones: { como: 'datos', con: 'empresa y no_contactar', nota: 'Se marca listo con pasos cuando está completo.' },
+  bots: { como: 'fuera', motivo: 'Se hace en Grok y se comprueba solo. alta_kit_grok da el archivo con todo lo que hay que crear ahí ' +
+    '(bots, contexto, conectores, grupo y routines); las claves de los conectores y de los webhooks las carga una persona.' },
   usuario: { como: 'datos', con: 'usuarios',
     nota: 'El usuario se crea sin mostrar su enlace de activación en el chat: se genera en el panel (Usuarios → Nuevo enlace) y se manda por un canal seguro.' },
-  empresa: { como: 'datos', con: 'empresa' },
-  exclusiones: { como: 'datos', con: 'empresa y no_contactar', nota: 'Se marca listo con pasos cuando está completo.' },
-  buzones: { como: 'fuera', motivo: 'La contraseña de cada buzón es un secreto: se carga en el panel (Canales → Correo, de a uno o con «Importar archivo»), nunca por el chat.' },
-  dominios: { como: 'fuera', motivo: 'Se verifican después de cargar los buzones; dominios_ver dice qué publicar en el DNS.' },
-  linkedin: { como: 'fuera', motivo: 'La API key de Dripify es un secreto: se carga en Administración → LinkedIn.' },
-  asci: { como: 'marcar' },
-  token: { como: 'fuera', motivo: 'Se hace en Grok: «Conectar» en el conector SDRBOT, entrando con un usuario de Biguá y eligiendo ' +
-    'el cliente (o con un token mgw_, que se ve una sola vez).' },
-  grok: { como: 'fuera', motivo: 'Se hace en Grok y se comprueba solo: queda listo cuando cada bot activo leyó sus reglas en el gateway.' },
-  routines: { como: 'fuera', motivo: 'Las crean los bots en Grok y se comprueba solo: queda listo cuando cada routine corrió una vez.' },
-  despertadores: { como: 'fuera', motivo: 'La clave del webhook de cada routine es un secreto: se carga en Administración.' },
 };
 
 // Lo de la campaña que no va en la ficha, con su motivo (el resto de sus campos sí).
