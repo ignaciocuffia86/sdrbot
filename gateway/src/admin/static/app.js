@@ -119,8 +119,27 @@ function showSecret(title, value, explanation) {
 
 const activationLink = (token) => `${location.origin}/admin#activar=${token}`;
 
+// La ayuda de un campo: queda a la vista la primera oración; el resto se abre con «?» (y aparece
+// entero al pasar el mouse). Así una pantalla con muchos campos se lee de corrido.
 function field(label, input, hint) {
-  return h('div', {}, h('label', {}, label), input, hint ? h('div', { class: 'small muted' }, hint) : null);
+  const m = typeof hint === 'string' ? /^(.{20,}?\.)\s+(?=[A-ZÁÉÍÓÚÑ«¿])/s.exec(hint) : null;
+  if (!m) return h('div', {}, h('label', {}, label), input, hint ? h('div', { class: 'small muted' }, hint) : null);
+  const resto = h('div', { class: 'small ayuda-mas', hidden: true }, hint.slice(m[0].length));
+  const btn = h('button', { type: 'button', class: 'ayuda-btn', title: hint, 'aria-label': 'Más ayuda', 'aria-expanded': 'false',
+    onclick: () => { resto.hidden = !resto.hidden; btn.setAttribute('aria-expanded', String(!resto.hidden)); } }, '?');
+  return h('div', {}, h('div', { class: 'campo-cab' }, h('label', {}, label), btn), input, h('div', { class: 'small muted' }, m[1]), resto);
+}
+
+// Los campos marcados «opcional» (ajustes.mjs) van plegados en «Más opciones», abiertos si alguno
+// ya tiene valor o espera una definición: lo que hace falta para activar queda primero.
+const conValor = (v) => !(v === undefined || v === null || v === '' || v === false || (Array.isArray(v) && !v.length));
+function partirOpcionales(campos, valorDe, armar, abrir = () => false) {
+  const op = campos.filter((c) => c.opcional);
+  if (!op.length) return campos.map(armar);
+  return [...campos.filter((c) => !c.opcional).map(armar),
+    h('details', { class: 'mas-opciones', open: op.some((c) => conValor(valorDe(c)) || abrir(c)) || null },
+      h('summary', {}, `Más opciones (${op.length})`, h('span', { class: 'small muted' }, ` · ${op.map((c) => c.titulo).join(', ')}`)),
+      op.map(armar))];
 }
 
 // ---------------------------------------------------------------- sesión
@@ -949,7 +968,7 @@ async function empresaView({ clientId, bigua, base, reload }) {
       h('h2', { class: 'first' }, b.titulo),
       h('p', { class: 'muted small' }, b.ayuda),
       b.clave === 'operacion' ? h('p', { class: 'small' }, notaModo) : null,
-      sdr.campos.filter((c) => c.bloque === b.clave).map((c) => field(conCandado(c), campoInput(c, sdr.ajustes[c.clave]), c.ayuda)))),
+      partirOpcionales(sdr.campos.filter((c) => c.bloque === b.clave), (c) => sdr.ajustes[c.clave], (c) => field(conCandado(c), campoInput(c, sdr.ajustes[c.clave]), c.ayuda)))),
     h('div', { class: 'card guardar' },
       field('Nota del cambio', nota),
       err,
@@ -1367,14 +1386,15 @@ function conSecuencia(form) {
 }
 
 // Lo del bloque «Canales y ritmo»: primero los canales y la secuencia, dibujados, y después lo demás.
-function camposRitmo(cols, campos, k, d, envolver = (el) => el) {
+function camposRitmo(cols, campos, k, d, envolver = (el) => el, abrir = () => false) {
   const sec = campos.filter((c) => CAMPOS_SECUENCIA.includes(c.clave));
   const resto = campos.filter((c) => !CAMPOS_SECUENCIA.includes(c.clave));
   const candado = sec.some((c) => !c.editable) ? h('span', { class: 'lock' }, ' 🔒 lo cambia Biguá') : null;
+  const enAjustes = new Set(resto);
   return [
     sec.length ? h('div', {}, h('label', {}, 'Canales y secuencia', candado), secuenciaEditor(sec, k, d)) : null,
-    ...cols.map((c) => field(conCandado(c), columnaInput(c, k, d), pistaColumna(c, d))),
-    ...resto.map((c) => envolver(campoCampana(c, k.ajustes[c.clave], d), c)),
+    ...partirOpcionales([...cols, ...resto], (c) => (enAjustes.has(c) ? k.ajustes[c.clave] : k[c.clave]),
+      (c) => (enAjustes.has(c) ? envolver(campoCampana(c, k.ajustes[c.clave], d), c) : field(conCandado(c), columnaInput(c, k, d), pistaColumna(c, d))), abrir),
   ];
 }
 
@@ -1448,17 +1468,19 @@ async function campanaView({ clientId, bigua, base, reload }, id) {
   const terminada = k.estado === 'terminada';
   const nota = h('input', { name: '_nota', maxlength: 300, placeholder: 'Opcional: por qué el cambio' });
   const btn = h('button', { type: 'submit', class: 'primary' }, 'Guardar');
+  // Se abre sola la primera sección a la que le falta algo; las demás se leen por su resumen.
+  const abierta = d.bloques.find((b) => faltanEn.has(b.clave))?.clave;
   const secciones = d.bloques.map((b) => {
     const cols = d.columnas.filter((c) => c.bloque === b.clave && c.clave !== 'estado');
     const campos = d.campos.filter((c) => c.bloque === b.clave);
     if (!cols.length && !campos.length) return null;
-    return h('details', { class: 'card bloque campana-sec', open: faltanEn.has(b.clave) || k.estado === 'borrador' || null },
+    return h('details', { class: 'card bloque campana-sec', open: b.clave === abierta || null },
       h('summary', {}, h('strong', {}, b.titulo), faltanEn.has(b.clave) ? h('span', { class: 'dot d-warn', title: 'Falta completar' }) : null,
         h('span', { class: 'small muted resumen-sec' }, resumenBloque(b.clave, k, d))),
       h('p', { class: 'muted small' }, b.ayuda),
-      b.clave === 'ritmo' ? camposRitmo(cols, campos, k, d) : [
-        cols.map((c) => field(conCandado(c), columnaInput(c, k, d), pistaColumna(c, d))),
-        campos.map((c) => campoCampana(c, k.ajustes[c.clave], d))]);
+      b.clave === 'ritmo' ? camposRitmo(cols, campos, k, d) : partirOpcionales([...cols, ...campos],
+        (c) => (cols.includes(c) ? k[c.clave] : k.ajustes[c.clave]),
+        (c) => (cols.includes(c) ? field(conCandado(c), columnaInput(c, k, d), pistaColumna(c, d)) : campoCampana(c, k.ajustes[c.clave], d))));
   });
   const form = conSecuencia(h('form', { class: 'stack' }, secciones,
     terminada ? null : h('div', { class: 'card guardar' }, field('Nota del cambio', nota), err,
@@ -3001,7 +3023,8 @@ function camposAlta(v, alta, sdr, p, siguiente, formulario = {}) {
   };
   formulario.guardar = guardar;
   const ctx = { clientId, ambito: 'alta', antes: guardar, despues: reload };
-  form.append(...campos.map((c) => campoConPausa(field(conCandado(c), campoInput(c, sdr.ajustes[c.clave]), c.ayuda), c, pend.get(c.clave), ctx)));
+  form.append(...partirOpcionales(campos, (c) => sdr.ajustes[c.clave],
+    (c) => campoConPausa(field(conCandado(c), campoInput(c, sdr.ajustes[c.clave]), c.ayuda), c, pend.get(c.clave), ctx), (c) => pend.has(c.clave)));
   const btnGuardar = h('button', { type: 'submit', value: 'guardar' }, 'Guardar');
   const btnSeguir = h('button', { type: 'submit', value: 'seguir', class: 'primary' }, 'Guardar y seguir');
   form.append(err, h('div', { class: 'row' }, btnSeguir, btnGuardar));
@@ -3105,12 +3128,12 @@ async function campanaPaso(v, d, pasos, i, { baseA, path, ambito, camposDe, colu
   const pend = new Map(p.pendientes.map((x) => [x.clave, x]));
   const ctx = { clientId, ambito, antes: guardar, despues: reload };
   if (p.clave === 'canales') {
-    form.append(...camposRitmo(cols, campos, k, d, (el, c) => campoConPausa(el, c, pend.get(c.clave), ctx)).filter(Boolean));
+    form.append(...camposRitmo(cols, campos, k, d, (el, c) => campoConPausa(el, c, pend.get(c.clave), ctx), (c) => pend.has(c.clave)).filter(Boolean));
   }
   else {
-    form.append(
-      ...cols.map((c) => field(conCandado(c), columnaInput(c, k, d), pistaColumna(c, d))),
-      ...campos.map((c) => campoConPausa(campoCampana(c, k.ajustes[c.clave], d), c, pend.get(c.clave), ctx)));
+    form.append(...partirOpcionales([...cols, ...campos], (c) => (cols.includes(c) ? k[c.clave] : k.ajustes[c.clave]),
+      (c) => (cols.includes(c) ? field(conCandado(c), columnaInput(c, k, d), pistaColumna(c, d))
+        : campoConPausa(campoCampana(c, k.ajustes[c.clave], d), c, pend.get(c.clave), ctx)), (c) => pend.has(c.clave)));
   }
   if (p.clave === 'canales') {
     form.append(h('p', { class: 'small muted' }, 'Los buzones se cargan y se prueban en Canales; acá se elige cuáles usa esta campaña.'));

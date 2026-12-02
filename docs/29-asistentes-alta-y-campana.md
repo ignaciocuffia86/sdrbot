@@ -125,6 +125,21 @@ Cada dato vive en un solo lugar, según quién lo carga y para qué:
 | Alta | El asistente de alta | Biguá |
 | ⚙ Administración | Operación (los bots activos del catálogo de `35` §4, cada uno con qué hace; no se puede sacar uno que una campaña activa necesita, ni activar un bot que todavía no tiene reglas), bots y routines (las por consulta y cuándo consultaron), **LinkedIn** (por cada perfil: la API key, la campaña, si invita sin nota y el webhook de Dripify), usuarios y tokens | Biguá |
 
+## Formularios cortos
+
+Las pantallas de Empresa, de la campaña y de cada paso de los asistentes se leen de corrido:
+
+- **Ayuda de cada campo.** Queda a la vista la primera oración de su `ayuda`; el resto se abre con el
+  «?» al lado del título (y aparece entero al pasar el mouse). La ayuda se escribe una sola vez, en
+  `gateway/src/sdr/ajustes.mjs`: la primera oración tiene que alcanzar para saber qué va en el campo.
+- **«Más opciones».** Un campo con `opcional: true` en `ajustes.mjs` (lo que casi nunca se toca o no
+  hace falta para activar una campaña: carnada, links, CAN-SPAM, objeciones, derivación, fechas…) va
+  plegado al final de su sección, con los títulos a la vista. Se abre solo si alguno ya tiene valor o
+  espera una definición. Un campo nuevo que haga falta para activar no lleva `opcional`.
+- **La campaña entera** abre sólo la primera sección a la que le falta algo; las demás se leen por el
+  resumen de su título.
+- En los asistentes, «Lo definimos después» va en el renglón del título de cada campo.
+
 ## Desde Claude
 
 El alta también se carga desde Claude, con el MCP del panel (`docs/24` §4.4): `alta_cargar` recibe
