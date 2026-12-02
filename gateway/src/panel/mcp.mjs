@@ -145,9 +145,10 @@ const TOOLS = [
   {
     name: 'alta_kit_grok', soloBigua: true,
     description: 'El archivo de alta para Grok de un cliente (docs/29, «Bots en Grok»): un Markdown con los bots a crear (id, nombre, rol y '
-      + 'contexto permanente), los conectores de la cuenta, las reglas personalizadas, el grupo, las routines que tienen que quedar y la '
-      + 'comprobación, con los datos del cliente ya puestos. Se le pasa a Grok para que configure la cuenta, o lo sigue una persona. No trae '
-      + 'ninguna clave: las de los conectores y las de los webhooks las carga una persona. Necesita el SDR activado.',
+      + 'contexto permanente), los conectores de la cuenta, las reglas personalizadas, el grupo, las routines de horario y por consulta '
+      + '(docs/36) que tienen que quedar y la comprobación, con los datos del cliente ya puestos. Se le pasa a Grok para que configure la '
+      + 'cuenta, o lo sigue una persona. No trae ninguna clave: las de los conectores las carga una persona, y las routines por consulta se '
+      + 'crean desde el chat de cada bot. Necesita el SDR activado.',
     inputSchema: obj({ cliente: CLIENTE }),
     run: async (user, a) => S.kitGrok(await ctxDe(user, a)),
   },
