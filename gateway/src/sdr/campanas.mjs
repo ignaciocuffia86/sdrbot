@@ -11,6 +11,7 @@
 import { GatewayError } from '../errors.mjs';
 import { asRole } from '../store.mjs';
 import * as enCampana from './en_campana.mjs';
+import { describir as describirSecuencia } from './secuencia.mjs';
 import {
   BLOQUES_CAMPANA, CAMPOS_CAMPANA, COLUMNAS_CAMPANA, TIPOS, aplicarCambiosCampana,
   aplicarColumnasCampana, controlarTope, diferencias, editable, faltantesParaActivar, tituloCampana, tituloDe,
@@ -146,6 +147,8 @@ export async function ver(c, clientId, id, { esBigua }) {
     // está en Empresa).
     efectivos: conTitulos(enCampana.efectivos(cfg, k)),
     faltantes: k.estado === 'terminada' ? [] : faltantesParaActivar(k, cfg.ajustes, cfg.bots_activos),
+    // La secuencia en palabras (docs/39 §5).
+    secuencia: describirSecuencia(k),
     buzones_disponibles: await buzonesDelCliente(c, clientId),
     modo: cfg.modo,
     tope_cuentas_dia: cfg.tope_cuentas_dia,

@@ -975,7 +975,7 @@ function pistaColumna(c, d) {
     return `Las demás activas suman ${d.otras_activas}; el tope del cliente es ${d.tope_cuentas_dia}.`;
   }
   if (c.clave === 'dripify_perfil') {
-    return 'Por qué perfil de LinkedIn sale. Elegido, la campaña se puede activar sin buzones (sólo LinkedIn, mientras se calientan las casillas).';
+    return 'Por qué perfil de LinkedIn sale, si la campaña va por LinkedIn (Canales y secuencia, arriba). Sin elegir, el principal.';
   }
   // Como lo que se hereda de Empresa: vacío, vale la de la cuenta de Dripify.
   if (c.clave === 'dripify_campana_id' && d.dripify_defecto !== undefined) {
@@ -1027,6 +1027,174 @@ function leerColumnas(form, columnas) {
   return out;
 }
 
+// ----- canales y secuencia de la campaña (docs/39): el diagrama
+
+// Los campos que se editan sobre el dibujo y no como campos sueltos.
+const CAMPOS_SECUENCIA = ['canales', 'mails_secuencia', 'dias_entre_mails', 'dias_sin_aceptar', 'dias_sin_responder'];
+const DEFECTO_SECUENCIA = { mails_secuencia: 3, dias_entre_mails: 4, dias_sin_aceptar: 7, dias_sin_responder: 7 };
+const OPCIONES_CANALES = [
+  { clave: 'correo', titulo: 'Sólo correo', ayuda: 'Una secuencia de mails, en el mismo hilo.', iconos: ['mail'] },
+  { clave: 'linkedin', titulo: 'Sólo LinkedIn', ayuda: 'Invitación y dos mensajes, por Dripify.', iconos: ['li'] },
+  { clave: 'linkedin_luego_correo', titulo: 'LinkedIn y después correo', ayuda: 'Un canal por vez: si no acepta o no responde, pasa a correo.', iconos: ['li', 'luego', 'mail'] },
+  { clave: 'juntos', titulo: 'Los dos a la vez', ayuda: 'LinkedIn y correo en paralelo con cada persona.', iconos: ['li', 'mas', 'mail'] },
+];
+const DIAS_REINTENTO = 90;
+
+const icono = (x) => ({
+  mail: h('span', { class: 'ic ic-mail', 'aria-hidden': 'true' }, '✉'),
+  li: h('span', { class: 'ic ic-li', 'aria-hidden': 'true' }, 'in'),
+  gw: h('span', { class: 'ic ic-gw', 'aria-hidden': 'true' }, '⏸'),
+  luego: h('span', { class: 'ic-sep', 'aria-hidden': 'true' }, '→'),
+  mas: h('span', { class: 'ic-sep', 'aria-hidden': 'true' }, '+'),
+}[x]);
+
+// Una columna del flujo: entre cada paso, la línea que los une.
+const serie = (...items) => items.flat().filter(Boolean).flatMap((x, i) => (i ? [h('div', { class: 'flujo-linea', 'aria-hidden': 'true' }), x] : [x]));
+const flujoNodo = (canal, titulo, detalle, ...extra) => h('div', { class: `flujo-nodo n-${canal}` },
+  h('div', { class: 'flujo-nodo-cab' }, icono(canal), h('strong', {}, titulo)),
+  detalle ? h('div', { class: 'small muted' }, detalle) : null, ...extra);
+const flujoEspera = (...contenido) => h('div', { class: 'flujo-espera' }, h('span', { 'aria-hidden': 'true' }, '⏱'), ...contenido);
+const flujoFin = (tipo, texto) => h('div', { class: `flujo-fin f-${tipo}` }, texto);
+const flujoAviso = (texto) => h('div', { class: 'flujo-aviso' }, texto);
+// Una bifurcación: cada columna con su etiqueta y su serie. Con unir, las ramas se juntan abajo.
+const flujoRama = (cols, { unir = false } = {}) => h('div', { class: `flujo-rama${unir ? ' unir' : ''}` },
+  cols.map(([etiqueta, ...items]) => h('div', { class: 'flujo-col' }, h('div', { class: 'flujo-etiqueta' }, etiqueta), ...serie(...items),
+    unir ? h('div', { class: 'flujo-relleno', 'aria-hidden': 'true' }) : null)));
+
+// El editor: las tarjetas de los canales y el dibujo de la secuencia, con las esperas editables ahí
+// mismo. Escribe los campos del formulario de la campaña (canales, mails_secuencia, …), así se guarda
+// con el botón de siempre, con su historial y sus permisos.
+function secuenciaEditor(campos, k, d) {
+  const def = Object.fromEntries(campos.map((c) => [c.clave, c]));
+  const v = Object.fromEntries(CAMPOS_SECUENCIA.map((x) => [x, k.ajustes[x] ?? null]));
+  const puede = (x) => Boolean(def[x]?.editable);
+  const caja = h('div', { class: 'secuencia' });
+  const dibujo = h('div', { class: 'flujo-caja' });
+  const valor = (x) => v[x] ?? DEFECTO_SECUENCIA[x];
+
+  const tarjetas = h('div', { class: 'canales-opciones', role: 'radiogroup', 'aria-label': 'Canales de la campaña' },
+    OPCIONES_CANALES.map((o) => h('label', { class: 'canal-opcion' },
+      h('input', { type: 'radio', name: 'canales', value: o.clave, checked: v.canales === o.clave || null, disabled: !puede('canales') || null,
+        onchange: () => { v.canales = o.clave; pintar(); } }),
+      h('span', { class: 'canal-iconos' }, o.iconos.map(icono)),
+      h('strong', {}, o.titulo),
+      h('span', { class: 'small muted' }, o.ayuda))));
+
+  // Un número de días sobre el dibujo: el campo del formulario, una sola vez; las otras veces que
+  // aparece el mismo valor, un eco que se actualiza al escribir.
+  const ecos = new Map();
+  const dias = (clave, { eco = false } = {}) => {
+    if (eco) {
+      const span = h('strong', { class: `eco-${clave}` }, String(valor(clave)));
+      ecos.set(clave, [...(ecos.get(clave) ?? []), span]);
+      return span;
+    }
+    const c = def[clave];
+    return h('input', { type: 'number', class: 'dias', name: clave, min: c?.min, max: c?.max, value: v[clave] ?? '',
+      placeholder: String(DEFECTO_SECUENCIA[clave]), disabled: !puede(clave) || null, 'aria-label': c?.titulo ?? clave,
+      oninput: (ev) => {
+        v[clave] = ev.currentTarget.value === '' ? null : Number(ev.currentTarget.value);
+        for (const span of ecos.get(clave) ?? []) span.textContent = String(valor(clave));
+      } });
+  };
+
+  const buzonesElegidos = () => {
+    const box = caja.closest('form')?.querySelector('[data-col="buzones"]');
+    return box ? box.querySelectorAll('input:checked').length : (k.buzones ?? []).length;
+  };
+  const perfil = d.dripify_perfiles?.find((p) => p.perfil === (k.dripify_perfil ?? 'principal'));
+
+  function correo({ previo = false } = {}) {
+    const n = valor('mails_secuencia');
+    const items = [];
+    for (let i = 1; i <= n; i += 1) {
+      if (i === 2) items.push(flujoEspera(dias('dias_entre_mails'), ' días hábiles sin respuesta'));
+      else if (i > 2) items.push(flujoEspera(dias('dias_entre_mails', { eco: true }), ' días hábiles sin respuesta'));
+      const detalle = i === 1
+        ? `${previo ? 'Menciona lo que ya pasó por LinkedIn. ' : ''}Asunto y texto, por un buzón de la campaña.`
+        : 'Corto, con un ángulo nuevo, en el mismo hilo y por el mismo buzón.';
+      items.push(flujoNodo('mail', `Mail ${i}`, detalle,
+        i === 1 && !buzonesElegidos() ? flujoAviso(previo ? 'Sin buzones, quien pasa a correo espera hasta que la campaña tenga uno.' : 'Falta elegir al menos un buzón (abajo).') : null,
+        i === n && n > 1 && puede('mails_secuencia')
+          ? h('button', { type: 'button', class: 'sm link', onclick: () => { v.mails_secuencia = n - 1; pintar(); } }, 'Quitar este mail') : null));
+    }
+    if (n < 3 && puede('mails_secuencia')) {
+      items.push(h('button', { type: 'button', class: 'sm flujo-agregar', onclick: () => { v.mails_secuencia = n + 1; pintar(); } }, '+ Agregar un mail'));
+    }
+    items.push(flujoFin('sin', `Si no responde: queda sin respuesta y se vuelve a intentar a los ${DIAS_REINTENTO} días.`));
+    return items;
+  }
+
+  function linkedin(modo) {
+    const plazo = modo !== 'juntos';
+    const nota = perfil ? `Perfil ${perfil.nombre ?? perfil.perfil}, ${perfil.sin_nota ? 'sin nota' : 'con una nota corta'}.` : 'Con o sin nota, según el perfil de LinkedIn de la campaña.';
+    const sinPerfil = d.dripify_perfiles && (!perfil || !perfil.listo) ? flujoAviso('El perfil de LinkedIn no está listo: se configura en Administración → LinkedIn.') : null;
+    const cierre = {
+      linkedin: () => flujoFin('sin', `Se frena en Dripify: sin respuesta, nuevo intento a los ${DIAS_REINTENTO} días.`),
+      linkedin_luego_correo: () => flujoFin('pasa', 'Pasa a correo'),
+      juntos: () => flujoFin('sin', 'Termina lo de LinkedIn.'),
+    }[modo];
+    return [
+      flujoNodo('li', 'Invitación a conectar', nota, sinPerfil),
+      flujoRama([
+        ['Acepta',
+          flujoNodo('li', 'Mensaje 1', 'Gracias, la tesis en dos o tres líneas y una pregunta.'),
+          flujoEspera('los días que programa la campaña de Dripify'),
+          flujoNodo('li', 'Mensaje 2', 'Si no contestó: un ángulo nuevo.'),
+          plazo ? flujoEspera(dias('dias_sin_responder'), ' días sin respuesta') : null,
+          cierre()],
+        plazo ? ['No acepta', flujoEspera(dias('dias_sin_aceptar'), ' días sin aceptar'), cierre()]
+          : ['No acepta', flujoFin('sin', 'La invitación queda pendiente en Dripify.')],
+      ], { unir: modo === 'linkedin_luego_correo' }),
+    ];
+  }
+
+  function pintar() {
+    ecos.clear();
+    const modo = v.canales;
+    const inicio = (t) => h('div', { class: 'flujo-inicio' }, t);
+    let cuerpo;
+    if (!modo) cuerpo = [h('p', { class: 'muted small m0' }, 'Elegí por dónde sale la campaña para ver y ajustar su secuencia.')];
+    else if (modo === 'correo') cuerpo = serie(inicio('Persona nueva, con mail'), ...correo());
+    else if (modo === 'linkedin') cuerpo = serie(inicio('Persona nueva, con LinkedIn'), ...linkedin(modo));
+    else if (modo === 'linkedin_luego_correo') {
+      cuerpo = serie(inicio('Persona nueva: con LinkedIn arranca por LinkedIn; sin LinkedIn, directo al mail 1'), ...linkedin(modo),
+        flujoNodo('gw', 'Se frena en Dripify', 'El gateway la pausa en LinkedIn y recién ahí libera el correo.'), ...correo({ previo: true }));
+    } else {
+      cuerpo = serie(inicio('Persona nueva'), flujoRama([['LinkedIn', ...linkedin(modo)], ['Correo', ...correo()]]));
+    }
+    dibujo.replaceChildren(...[
+      h('div', { class: 'flujo' }, cuerpo),
+      modo ? h('p', { class: 'small muted flujo-pie' }, 'En cualquier paso, si la persona responde, sale de la secuencia por todos los canales y la atiende el bot del canal por el que respondió.') : null,
+      // El valor de los mails viaja en un campo oculto: lo cambian «+ Agregar» y «Quitar».
+      h('input', { type: 'hidden', name: 'mails_secuencia', value: v.mails_secuencia ?? '' })].filter(Boolean));
+  }
+  caja.repintar = pintar;
+  pintar();
+  caja.append(tarjetas, dibujo);
+  return caja;
+}
+
+// En el formulario de la campaña: el dibujo avisa si faltan buzones mientras se tildan.
+function conSecuencia(form) {
+  form.addEventListener('change', (ev) => {
+    if (ev.target.closest?.('[data-col="buzones"]')) form.querySelector('.secuencia')?.repintar();
+  });
+  return form;
+}
+
+// Lo del bloque «Canales y ritmo»: primero los canales y la secuencia, dibujados, y después lo demás.
+function camposRitmo(cols, campos, k, d, envolver = (el) => el) {
+  const sec = campos.filter((c) => CAMPOS_SECUENCIA.includes(c.clave));
+  const resto = campos.filter((c) => !CAMPOS_SECUENCIA.includes(c.clave));
+  const candado = sec.some((c) => !c.editable) ? h('span', { class: 'lock' }, ' 🔒 lo cambia Biguá') : null;
+  return [
+    sec.length ? h('div', {}, h('label', {}, 'Canales y secuencia', candado), secuenciaEditor(sec, k, d)) : null,
+    ...cols.map((c) => field(conCandado(c), columnaInput(c, k, d), pistaColumna(c, d))),
+    ...resto.map((c) => envolver(campoCampana(c, k.ajustes[c.clave], d), c)),
+  ];
+}
+
 // Una línea por sección, para leer la campaña entera sin abrir nada (docs/21 §3.2).
 function resumenBloque(b, k, d) {
   const a = k.ajustes;
@@ -1038,7 +1206,13 @@ function resumenBloque(b, k, d) {
     case 'audiencia': return [corto(a.icp, 40), a.roles_objetivo?.length ? plural(a.roles_objetivo.length, 'cargo', 'cargos') : null].filter(Boolean).join(' · ') || 'Sin audiencia';
     case 'mensajes': return corto(d.efectivos.valores.llamado_accion);
     case 'respuestas': return a.positivos?.length ? plural(a.positivos.length, 'positivo definido', 'positivos definidos') : 'Sin positivos propios';
-    case 'ritmo': return `${k.buzones.length ? plural(k.buzones.length, 'buzón', 'buzones') : k.dripify_perfil ? 'sólo LinkedIn' : 'sin buzones'} · ${k.cuentas_por_dia} cuentas por día${k.dripify_perfil ? ` · perfil ${k.dripify_perfil}` : ''}${k.dripify_campana_id ? ` · Dripify ${k.dripify_campana_id}` : d.dripify_defecto ? ` · Dripify por defecto (${d.dripify_defecto})` : ''}`;
+    case 'ritmo': {
+      const canales = OPCIONES_CANALES.find((o) => o.clave === a.canales)?.titulo ?? 'Sin canales';
+      const li = a.canales && a.canales !== 'correo';
+      return [canales, a.canales && a.canales !== 'linkedin' ? (k.buzones.length ? plural(k.buzones.length, 'buzón', 'buzones') : 'sin buzones') : null,
+        `${k.cuentas_por_dia} cuentas por día`, li && k.dripify_perfil ? `perfil ${k.dripify_perfil}` : null,
+        li && k.dripify_campana_id ? `Dripify ${k.dripify_campana_id}` : li && d.dripify_defecto ? `Dripify por defecto (${d.dripify_defecto})` : null].filter(Boolean).join(' · ');
+    }
     case 'avanzado': return `Calibra ${k.calibracion_mails} mails`;
     default: return '';
   }
@@ -1096,12 +1270,13 @@ async function campanaView({ clientId, bigua, base, reload }, id) {
       h('summary', {}, h('strong', {}, b.titulo), faltanEn.has(b.clave) ? h('span', { class: 'dot d-warn', title: 'Falta completar' }) : null,
         h('span', { class: 'small muted resumen-sec' }, resumenBloque(b.clave, k, d))),
       h('p', { class: 'muted small' }, b.ayuda),
-      cols.map((c) => field(conCandado(c), columnaInput(c, k, d), pistaColumna(c, d))),
-      campos.map((c) => campoCampana(c, k.ajustes[c.clave], d)));
+      b.clave === 'ritmo' ? camposRitmo(cols, campos, k, d) : [
+        cols.map((c) => field(conCandado(c), columnaInput(c, k, d), pistaColumna(c, d))),
+        campos.map((c) => campoCampana(c, k.ajustes[c.clave], d))]);
   });
-  const form = h('form', { class: 'stack' }, secciones,
+  const form = conSecuencia(h('form', { class: 'stack' }, secciones,
     terminada ? null : h('div', { class: 'card guardar' }, field('Nota del cambio', nota), err,
-      h('div', { class: 'row' }, btn, h('span', { class: 'small muted' }, bigua ? '' : 'Le avisamos al operador de Biguá.'))));
+      h('div', { class: 'row' }, btn, h('span', { class: 'small muted' }, bigua ? '' : 'Le avisamos al operador de Biguá.')))));
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const body = { ...leerColumnas(form, d.columnas), ajustes: leerCampana(form, d.campos), ...(nota.value.trim() ? { nota: nota.value.trim() } : {}) };
@@ -2664,7 +2839,7 @@ const PASOS_CAMPANA = [
   { clave: 'respuestas', titulo: 'Respuestas e interesados', bloques: ['respuestas'],
     guia: 'Qué cuenta como positivo en esta campaña, las objeciones con su respuesta y quién toma a los interesados: su nombre y su casilla del dominio principal, que va en copia (docs/26), y el link de agenda. Si depende del interesado (un AM por país, por vertical), cada responsable con su condición en «Otros responsables».' },
   { clave: 'canales', titulo: 'Canales y ritmo', bloques: ['ritmo', 'avanzado'],
-    guia: 'Por qué buzones sale, cuántas cuentas nuevas por día, y por LinkedIn: el perfil (sin buzones, la campaña va sólo por LinkedIn) y la campaña de Dripify si no usa la del perfil.' },
+    guia: 'Por dónde sale la campaña (sólo correo, sólo LinkedIn, LinkedIn y después correo, o los dos a la vez) y cómo es su secuencia: cuántos mails, cuántos días entre uno y otro, y cuánto se espera en LinkedIn antes de pasar a correo. Después, por qué buzones sale, el perfil de LinkedIn, la campaña de Dripify si no usa la del perfil y cuántas cuentas nuevas por día.' },
 ];
 
 function navCampana(pasos, base, actual, revisar) {
@@ -2722,13 +2897,18 @@ async function campanaPaso(v, d, pasos, i, { baseA, path, ambito, camposDe, colu
   // «Acepta los mails del archivo» es sólo de una «Lista del cliente».
   const campos = camposDe(p).filter((c) => c.clave !== 'acepta_mails_del_cliente' || k.tipo === 'lista');
   const err = h('p', { class: 'err', role: 'alert' });
-  const form = h('form', { class: 'card stack' });
+  const form = conSecuencia(h('form', { class: 'card stack' }));
   const guardar = () => api('PUT', path, { ...leerColumnas(form, cols), ajustes: leerCampana(form, campos), nota: `Asistente: ${p.titulo}` });
   const pend = new Map(p.pendientes.map((x) => [x.clave, x]));
   const ctx = { clientId, ambito, antes: guardar, despues: reload };
-  form.append(
-    ...cols.map((c) => field(conCandado(c), columnaInput(c, k, d), pistaColumna(c, d))),
-    ...campos.map((c) => campoConPausa(campoCampana(c, k.ajustes[c.clave], d), c, pend.get(c.clave), ctx)));
+  if (p.clave === 'canales') {
+    form.append(...camposRitmo(cols, campos, k, d, (el, c) => campoConPausa(el, c, pend.get(c.clave), ctx)).filter(Boolean));
+  }
+  else {
+    form.append(
+      ...cols.map((c) => field(conCandado(c), columnaInput(c, k, d), pistaColumna(c, d))),
+      ...campos.map((c) => campoConPausa(campoCampana(c, k.ajustes[c.clave], d), c, pend.get(c.clave), ctx)));
+  }
   if (p.clave === 'canales') {
     form.append(h('p', { class: 'small muted' }, 'Los buzones se cargan y se prueban en Canales; acá se elige cuáles usa esta campaña.'));
   }

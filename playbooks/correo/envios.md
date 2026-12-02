@@ -20,16 +20,14 @@
    gateway.
 3. Si el gateway frena, seguí la tabla «Cuando el gateway frena» y pasá al siguiente.
 
-## Dejar el próximo paso
+## El próximo paso lo deja el gateway
 
-> Para que el redactor sepa cuándo escribir el siguiente.
+> Según la secuencia de la campaña: no lo dejes a mano.
 
-Con `registro_guardar_prospecto`, después de cada envío:
-
-- después de **mail 1**: `proximo_paso: "seguimiento mail 2"`, `proximo_canal: "mail"`,
-  `proximo_fecha` a 4 días hábiles;
-- después de **mail 2**: `proximo_paso: "seguimiento mail 3"`, igual, a 4 días hábiles;
-- después de **mail 3**: estado `sin_respuesta` y `proximo_fecha` a 90 días.
+Cada campaña dice cuántos mails tiene su secuencia y cuántos días hábiles hay entre uno y otro
+(«Canales y secuencia», en la sección de la campaña). Cuando sale un mail, el gateway le deja a la
+persona el siguiente (`proximo_paso: "mail-2"` con su fecha) o, después del último, el estado
+`sin_respuesta` con un nuevo intento a los 90 días. No lo cambies con `registro_guardar_prospecto`.
 
 No hace falta `trabajo_dejar`: la cuenta pasa a `en_contacto` sola cuando sale su primer mensaje.
 

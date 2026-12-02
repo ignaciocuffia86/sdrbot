@@ -19,7 +19,7 @@ import { GatewayError } from '../errors.mjs';
 import * as enCampana from './en_campana.mjs';
 import * as noContactar from './no_contactar.mjs';
 import { quienAtiende, quienEnvia } from './bots.mjs';
-import { insertarEvento, pasoDeEtapa, versionActual } from './store.mjs';
+import { hoyEn, insertarEvento, pasoDeEtapa, versionActual } from './store.mjs';
 import { norm, marcadores, textosDeLinkedin } from './textos.mjs';
 import * as secuencia from './secuencia.mjs';
 
@@ -142,6 +142,10 @@ export async function guardar(clientId, a, meta) {
     // Un canal por vez (docs/35 §5): se escribe para el canal que le toca hoy a la persona.
     const toca = await secuencia.canalDe(c, clientId, p, k);
     if (!toca.libre && toca.canal !== canal) throw secuencia.errorDeCanal(p, toca, canal);
+    // Los mails que tiene la secuencia de la campaña (docs/39 §3).
+    if (!secuencia.pasoEnSecuencia(k, a.paso)) {
+      throw err('paso_fuera_de_secuencia', `La secuencia de la campaña tiene ${secuencia.mailsDe(k)} ${secuencia.mailsDe(k) === 1 ? 'mail' : 'mails'}: no lleva ${a.paso}.`, 422);
+    }
     const nuevo = { canal, asunto: null, texto: null, linkedin: null };
     if (canal === 'linkedin') {
       if (!a.linkedin) throw err('invalid_request', 'El paso «linkedin» lleva linkedin: { mensaje1, mensaje2 } (y nota, si el perfil invita con nota).', 400);
@@ -381,8 +385,25 @@ async function promover(c, clientId, prospectoId, meta) {
 async function marcar(c, clientId, mensajeId, ref, meta) {
   const { rows } = await c.query(
     `update sdr.mensaje set estado = 'enviado', enviado_ref = $3, enviado_at = now(), enviado_por = $4, actualizado_at = now()
-      where client_id = $1 and id = $2 and estado = 'listo' returning prospecto_id`, [clientId, mensajeId, ref ?? null, meta.bot ?? null]);
-  if (rows.length) await promover(c, clientId, rows[0].prospecto_id, meta);
+      where client_id = $1 and id = $2 and estado = 'listo' returning prospecto_id, campana_id, paso`, [clientId, mensajeId, ref ?? null, meta.bot ?? null]);
+  if (!rows.length) return;
+  await promover(c, clientId, rows[0].prospecto_id, meta);
+  await siguienteMail(c, clientId, rows[0]);
+}
+
+// Lo que sigue después de un mail de la secuencia lo deja el gateway, según la campaña (docs/39 §3):
+// el próximo mail a sus días hábiles o, después del último, «sin respuesta». Si la persona ya
+// respondió (o se cerró por otro lado) no se toca.
+async function siguienteMail(c, clientId, m) {
+  if (!m.paso?.startsWith('mail-')) return;
+  const k = await enCampana.porId(c, clientId, m.campana_id);
+  const { rows: cfg } = await c.query(`select zona_horaria from sdr.cliente_config where client_id = $1`, [clientId]);
+  const x = secuencia.proximoTrasMail(k, m.paso, hoyEn(cfg[0]?.zona_horaria ?? 'America/Argentina/Buenos_Aires'));
+  if (!x) return;
+  await c.query(
+    `update sdr.prospecto set proximo_paso = $3, proximo_canal = $4, proximo_fecha = $5, estado = coalesce($6, estado), actualizado_at = now()
+      where client_id = $1 and id = $2 and estado in ('investigado', 'en_contacto') and derivado_at is null`,
+    [clientId, m.prospecto_id, x.proximo_paso, x.proximo_canal, x.proximo_fecha, x.estado ?? null]);
 }
 
 export const enviado = (clientId, mensajeId, ref, meta) => asClient(clientId, (c) => marcar(c, clientId, mensajeId, ref, meta));

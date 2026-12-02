@@ -85,14 +85,18 @@ const DEF = {
   // La carnada (docs/35 §8.4): con qué propuesta sale esta campaña, para medirla aparte.
   carnada: { titulo: 'Carnada', tipo: 'texto', max: 40, cliente: false,
     ayuda: 'El nombre corto de la propuesta con la que sale esta campaña, por ejemplo «solucion» o «capacidad». Las métricas se abren por carnada: dos campañas con la misma se suman. La carga Biguá.' },
-  // La secuencia de canales (docs/35 §5). La configura Biguá.
-  secuencia_canales: { titulo: 'Secuencia de canales', tipo: 'opcion', opciones: ['juntos', 'linkedin_primero'], cliente: false,
-    etiquetas: { juntos: 'Correo y LinkedIn juntos', linkedin_primero: 'LinkedIn primero; correo si no acepta o no responde' },
-    ayuda: 'Cómo se combinan los canales con cada persona. Vacío: juntos. Con LinkedIn primero va un canal por vez: quien tiene LinkedIn arranca por ahí y el gateway no deja salir un mail hasta pausarla en Dripify; quien no tiene LinkedIn arranca por correo.' },
-  dias_sin_aceptar: { titulo: 'Días para aceptar la invitación', tipo: 'numero', min: 3, max: 30, cliente: false,
-    ayuda: 'Con LinkedIn primero: cuántos días desde la invitación se espera a que acepte antes de pasar a correo. Vacío: 7.' },
-  dias_sin_responder: { titulo: 'Días para responder por LinkedIn', tipo: 'numero', min: 3, max: 30, cliente: false,
-    ayuda: 'Con LinkedIn primero: si aceptó, cuántos días desde el segundo mensaje se espera una respuesta antes de pasar a correo. Vacío: 7.' },
+  // Los canales y la secuencia de la campaña (docs/39). Hace falta elegir los canales para activarla.
+  canales: { titulo: 'Canales', tipo: 'opcion', opciones: ['correo', 'linkedin', 'linkedin_luego_correo', 'juntos'], autogestion: true,
+    etiquetas: { correo: 'Sólo correo', linkedin: 'Sólo LinkedIn', linkedin_luego_correo: 'LinkedIn y después correo', juntos: 'Correo y LinkedIn a la vez' },
+    ayuda: 'Por dónde sale la campaña. «LinkedIn y después correo» va un canal por vez: quien tiene LinkedIn arranca por ahí y pasa a correo si no acepta o no responde; quien no tiene LinkedIn arranca por correo.' },
+  mails_secuencia: { titulo: 'Mails de la secuencia', tipo: 'numero', min: 1, max: 3, autogestion: true,
+    ayuda: 'Cuántos mails le llegan a cada persona si no responde. Vacío: 3.' },
+  dias_entre_mails: { titulo: 'Días hábiles entre mails', tipo: 'numero', min: 2, max: 15, autogestion: true,
+    ayuda: 'Cuántos días hábiles se espera entre un mail y el siguiente. Vacío: 4.' },
+  dias_sin_aceptar: { titulo: 'Días para aceptar la invitación', tipo: 'numero', min: 3, max: 30, autogestion: true,
+    ayuda: 'Con LinkedIn: cuántos días desde la invitación se espera a que acepte. Después pasa a correo o, si la campaña va sólo por LinkedIn, queda sin respuesta. Vacío: 7.' },
+  dias_sin_responder: { titulo: 'Días para responder por LinkedIn', tipo: 'numero', min: 3, max: 30, autogestion: true,
+    ayuda: 'Con LinkedIn: si aceptó, cuántos días desde el mensaje 2 se espera una respuesta. Después pasa a correo o queda sin respuesta. Vacío: 7.' },
   // «No contactar» desde el CRM (docs/35 §8.1): con qué listas o propiedades del HubSpot del cliente
   // arma guardian_crm la lista. Lo acuerda Biguá con el cliente; el bot no supone nada que no esté acá.
   crm_no_contactar: { titulo: 'A quién no escribirle, según el CRM', tipo: 'parrafo', max: 1500, cliente: false,
@@ -132,7 +136,7 @@ export const BLOQUES_CAMPANA = [
   { clave: 'fuentes', titulo: 'Fuentes', ayuda: 'De dónde salen las cuentas y los contactos: un actor de Apify o el HubSpot del cliente, con el detalle en las palabras del cliente. Lo configura Biguá.' },
   { clave: 'mensajes', titulo: 'Mensajes', ayuda: 'En qué idioma y con qué tono se escribe, qué se le pide al prospecto y qué links pueden ir.' },
   { clave: 'respuestas', titulo: 'Respuestas', ayuda: 'Qué es positivo, las objeciones y quién toma a los interesados.' },
-  { clave: 'ritmo', titulo: 'Canales y ritmo', ayuda: 'Buzones, volumen y LinkedIn.' },
+  { clave: 'ritmo', titulo: 'Canales y ritmo', ayuda: 'Por qué canales sale y cómo es la secuencia, los buzones, el perfil de LinkedIn y el volumen.' },
   { clave: 'avanzado', titulo: 'Avanzado', ayuda: 'Lo que ajusta Biguá.' },
 ];
 
@@ -166,7 +170,9 @@ export const CAMPOS_CAMPANA = armar([
   ['link_agenda', 'respuestas'],
   ['acepta_mails_extrapolados', 'ritmo'],
   ['acepta_mails_del_cliente', 'ritmo'],
-  ['secuencia_canales', 'ritmo'],
+  ['canales', 'ritmo'],
+  ['mails_secuencia', 'ritmo'],
+  ['dias_entre_mails', 'ritmo'],
   ['dias_sin_aceptar', 'ritmo'],
   ['dias_sin_responder', 'ritmo'],
 ]).map((c) => (HEREDABLES.includes(c.clave) ? { ...c, hereda: true } : c));
@@ -191,7 +197,7 @@ export const COLUMNAS_CAMPANA = [
   { clave: 'buzones', bloque: 'ritmo', titulo: 'Buzones', tipo: 'ids', maxItems: 50, autogestion: true },
   { clave: 'cuentas_por_dia', bloque: 'ritmo', titulo: 'Cuentas nuevas por día', tipo: 'numero', min: 0, max: 100, autogestion: true },
   { clave: 'dripify_perfil', bloque: 'ritmo', titulo: 'Perfil de LinkedIn', tipo: 'texto', max: 41, cliente: false,
-    ayuda: 'El perfil de LinkedIn (cuenta de Dripify) por el que sale esta campaña. Sin elegir, el principal. Elegido, la campaña se puede activar sin buzones: va sólo por LinkedIn.' },
+    ayuda: 'El perfil de LinkedIn (cuenta de Dripify) por el que sale esta campaña, si va por LinkedIn. Sin elegir, el principal.' },
   { clave: 'dripify_campana_id', bloque: 'ritmo', titulo: 'Campaña de Dripify', tipo: 'numero', min: 1, max: Number.MAX_SAFE_INTEGER, cliente: false },
   { clave: 'calibracion_mails', bloque: 'avanzado', titulo: 'Mails a calibrar', tipo: 'numero', min: 0, max: 500, cliente: false },
 ];
@@ -509,10 +515,12 @@ export function faltantesParaActivar(campana, empresa = {}, bots) {
     if (!a.origen_cuentas) falta('fuentes', 'origen_cuentas', 'Falta de dónde salen las cuentas (Apify o HubSpot).');
     if (!a.origen_detalle) falta('fuentes', 'origen_detalle', 'Falta cómo se arman las cuentas en su fuente (HubSpot o Apify).');
   }
-  // Sin buzones, la campaña puede ir sólo por LinkedIn si eligió su perfil (docs/32 §6.4: LinkedIn
-  // sale antes, mientras se calientan las casillas).
-  if (!(campana.buzones ?? []).length && !campana.dripify_perfil) {
-    falta('ritmo', 'buzones', 'Falta elegir al menos un buzón, o el perfil de LinkedIn si la campaña va sólo por LinkedIn.');
+  // Los canales (docs/39 §2). Con «LinkedIn y después correo» se puede activar sin buzones: quien
+  // pasa a correo espera hasta que haya uno (docs/35 §5.3, regla 6; docs/32 §6.4: LinkedIn sale
+  // antes, mientras se calientan las casillas).
+  if (!a.canales) falta('ritmo', 'canales', 'Falta elegir por qué canales sale la campaña.');
+  else if (['correo', 'juntos'].includes(a.canales) && !(campana.buzones ?? []).length) {
+    falta('ritmo', 'buzones', 'Falta elegir al menos un buzón: la campaña sale por correo.');
   }
   if (!campana.cuentas_por_dia) falta('ritmo', 'cuentas_por_dia', 'Faltan las cuentas nuevas por día.');
   // Cada paso de la cadena lo hace un bot (docs/35 §4): quien trae las cuentas, quien busca los

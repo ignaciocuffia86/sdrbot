@@ -78,7 +78,7 @@ test('campañas: crear con vista previa, por mail de buzón, y no crea nada hast
   const datos = { cliente: C, nombre: 'Bancos', cuentas_por_dia: 5, buzones: [`hola@${C}.test`],
     ajustes: { propuesta: 'Testing para bancos.', icp: 'Bancos medianos.', roles_objetivo: ['CTO'],
       origen_cuentas: 'apify', origen_detalle: 'actor: empleos; búsqueda: QA en bancos',
-      responsable_positivos: 'Ana Pérez', responsable_email: 'ana@gest.test', idioma: 'español' } };
+      responsable_positivos: 'Ana Pérez', responsable_email: 'ana@gest.test', idioma: 'español', canales: 'correo' } };
   // En modo operado el volumen y los buzones los elige Biguá, como en el panel.
   await assert.rejects(tool(cli, 'campana_crear', { ...datos, cliente: undefined }), (e) => e.code === 'forbidden');
   const previa = await tool(op, 'campana_crear', datos);
@@ -127,7 +127,7 @@ test('campañas: activar sólo en autogestionado, con lo que falta a la vista y 
   await tool(auto, 'campana_crear', { nombre: 'Retail', cuentas_por_dia: 3, ajustes: { propuesta: 'X.' }, confirmar: true });
   const falta = await tool(auto, 'campana_estado', { campana: 'retail', estado: 'activa' });
   assert.equal(falta.se_puede, false);
-  assert.ok(falta.faltantes.some((m) => /buzón/.test(m)) && falta.faltantes.some((m) => /cargos/.test(m)), falta.faltantes.join(' | '));
+  assert.ok(falta.faltantes.some((m) => /canales/.test(m)) && falta.faltantes.some((m) => /cargos/.test(m)), falta.faltantes.join(' | '));
   assert.ok(falta.faltantes.some((m) => /quién toma a los interesados/.test(m)), falta.faltantes.join(' | '));
   assert.ok(falta.faltantes.some((m) => /de dónde salen las cuentas/.test(m)), falta.faltantes.join(' | '));
   // Con confirmar tampoco: lo que falta frena antes.
@@ -135,7 +135,7 @@ test('campañas: activar sólo en autogestionado, con lo que falta a la vista y 
   assert.equal((await q(`select estado from sdr.campana where client_id = $1 and clave = 'retail'`, [AUTO])).rows[0].estado, 'borrador');
 
   await tool(auto, 'campana_editar', { campana: 'retail', cambios: { buzones: [`hola@${AUTO}.test`], ajustes: { icp: 'Retail.', roles_objetivo: ['CMO'],
-    responsable_positivos: 'Bruno Díaz', responsable_email: 'bruno@auto.test', idioma: 'español' } }, confirmar: true });
+    responsable_positivos: 'Bruno Díaz', responsable_email: 'bruno@auto.test', idioma: 'español', canales: 'correo' } }, confirmar: true });
   // De dónde salen las cuentas lo carga Biguá, también en autogestionado: sin eso el cliente no la activa.
   await assert.rejects(tool(auto, 'campana_editar', { campana: 'retail', cambios: { ajustes: { origen_cuentas: 'apify' } }, confirmar: true }), (e) => e.code === 'forbidden');
   const sinFuente = await tool(auto, 'campana_estado', { campana: 'retail', estado: 'activa' });

@@ -30,7 +30,7 @@ import { insertarEvento, aplicarEvento, versionActual, errorsSdr, pideAprobacion
 
 import { norm, textosDeLinkedin } from './textos.mjs';
 import * as mensajes from './mensajes.mjs';
-import { esPrimero } from './secuencia.mjs';
+import { esPrimero, usaLinkedin } from './secuencia.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 
@@ -395,6 +395,7 @@ async function controlarCarga(c, clientId, items, cuenta, k) {
     if (!ESTADOS_CARGABLES.includes(p.estado)) { e(`está en estado ${p.estado}: no entra a la campaña`); continue; }
     if (p.sin_leer) { e('tiene una respuesta sin atender: la lee el bot linkedin antes'); continue; }
     if (p.dripify?.carga) { e(`ya se cargó en Dripify (carga ${p.dripify.carga})`); continue; }
+    if (!usaLinkedin(k)) { e('la campaña sale sólo por correo'); continue; }
     if (esPrimero(k) && p.canal_activo === 'mail') { e('ya está en correo: en esta campaña va un canal por vez'); continue; }
     if (p.email) {
       const { rowCount } = await c.query(`select 1 from sdr.supresion where client_id = $1 and email = $2`, [clientId, p.email]);
@@ -700,10 +701,10 @@ export async function reanudar(clientId, prospectoId, meta) {
   await asClient(clientId, async (c) => {
     await c.query(`update sdr.prospecto set dripify = (coalesce(dripify, '{}'::jsonb) - 'freno') || '{"estado":"cargado"}'::jsonb
                     where client_id = $1 and id = $2`, [clientId, p.id]);
-    // Con LinkedIn primero (docs/35 §5), vuelve a estar en LinkedIn y su plazo corre de nuevo.
+    // Con plazo en LinkedIn (docs/35 §5, docs/39), vuelve a estar en LinkedIn y su plazo corre de nuevo.
     await c.query(
       `update sdr.prospecto p set canal_activo = 'linkedin', canal_desde = now() where p.client_id = $1 and p.id = $2
-          and exists (select 1 from sdr.campana k where k.client_id = p.client_id and k.id = p.campana_id and k.ajustes->>'secuencia_canales' = 'linkedin_primero')`,
+          and exists (select 1 from sdr.campana k where k.client_id = p.client_id and k.id = p.campana_id and k.ajustes->>'canales' in ('linkedin', 'linkedin_luego_correo'))`,
       [clientId, p.id]);
     await insertarEvento(c, clientId, { tipo: 'nota', canal: 'linkedin', prospecto_id: p.id, datos: { dripify: 'reanudado', lead_id: lead } },
       { ...meta, version: await versionActual(c, clientId) });

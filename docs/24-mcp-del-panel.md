@@ -285,12 +285,12 @@ cambia nada (§4.1).
 | `calibracion_correcciones` | Lo que el operador corrigió o rechazó con nota en una campaña, para afinar el tono (`37` §8) | Sí | Sí |
 | `tablero` | Lo que pide atención hoy en todos los clientes (`38` §5.3) | — | Sí |
 | `aprobaciones_listar`, `aprobacion_decidir` | Pendientes con el mensaje completo; aprobar o rechazar con correcciones, con vista previa (§5) | Sí, si su cliente lo permite | Sí |
-| `campanas_listar`, `campana_ver` | Campañas con su estado, sus números, lo que puede editar cada uno y su historial | Sí | Sí |
+| `campanas_listar`, `campana_ver` | Campañas con su estado, sus números, lo que puede editar cada uno y su historial; `campana_ver` trae la secuencia en palabras (`39` §5) | Sí | Sí |
 | `no_contactar_sincronizacion_aceptar` | Aceptar las bajas de una sincronización de «No contactar» desde el CRM que quedó sospechosa (`35` §18), con vista previa | — | Sí |
 | `metricas_ver` | Los números del SDR por campaña, carnada, canal, perfil de LinkedIn y buzón, con las respuestas por clasificación (`35` §19). Sin fechas, los últimos 30 días | Sí | Sí |
 | `campana_mensajes_ver` | Los mensajes guardados de una campaña en un cliente con un bot por canal (`35` §16): cuántos por estado y canal, y los últimos con su texto | Sí | Sí |
 | `campana_crear` | Una campaña nueva en borrador, con vista previa de cómo queda y de lo que le faltaría para activarla. Los buzones van por su mail | Sí, los campos de su rol | Sí |
-| `campana_editar` | Cambiar campos de una campaña, con antes y después. Los mismos permisos del panel (`21` §6.2): en modo operado el cliente cambia lo que dice la campaña, no el volumen, los buzones ni la campaña de Dripify. Desde el 02/12 también los «Ejemplos de cómo escribimos» y el tono que Claude propone a partir de ellos (`37` §5) | Sí, los campos de su rol | Sí, todos |
+| `campana_editar` | Cambiar campos de una campaña, con antes y después. Los mismos permisos del panel (`21` §6.2): en modo operado el cliente cambia lo que dice la campaña, no el volumen, los buzones ni la campaña de Dripify. Desde el 02/12 también los «Ejemplos de cómo escribimos» y el tono que Claude propone a partir de ellos (`37` §5), y los canales y la secuencia (`39` §5; en autogestión los cambia el cliente) | Sí, los campos de su rol | Sí, todos |
 | `campana_estado` | Activar, pausar o terminar. Si le falta algo, no se activa y dice qué. Vista previa con huella obligatoria | En autogestionado | Sí |
 | `campana_duplicar`, `campana_restaurar` | Copia en borrador (así se «reactiva» una terminada); volver lo que dice a una versión del historial | Sí | Sí |
 | `campana_paso_marcar` | El asistente de campaña: un paso o un campo esperando una definición, listo, no aplica o por hacer | Sí | Sí |

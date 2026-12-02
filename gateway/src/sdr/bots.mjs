@@ -77,7 +77,9 @@ export function faltanEnLaCadena(bots = [], campana = {}, tipo = {}) {
     faltan.push({ bot: deContactos[0], motivo: 'busca a quién escribirle en cada cuenta' });
   }
   if (!activos.has('redactor')) faltan.push({ bot: 'redactor', motivo: 'escribe los textos' });
-  if (campana.dripify_perfil && !quienEnvia(bots, 'linkedin')) faltan.push({ bot: 'linkedin', motivo: 'carga los textos en Dripify (la campaña tiene perfil de LinkedIn)' });
-  if ((campana.buzones ?? []).length && !quienEnvia(bots, 'mail')) faltan.push({ bot: 'correo', motivo: 'manda los mails (la campaña tiene buzones)' });
+  // Quien envía por cada canal de la campaña (docs/39 §2).
+  const canales = campana.ajustes?.canales;
+  if (canales && canales !== 'correo' && !quienEnvia(bots, 'linkedin')) faltan.push({ bot: 'linkedin', motivo: 'carga los textos en Dripify (la campaña sale por LinkedIn)' });
+  if (canales && canales !== 'linkedin' && !quienEnvia(bots, 'mail')) faltan.push({ bot: 'correo', motivo: 'manda los mails (la campaña sale por correo)' });
   return faltan;
 }

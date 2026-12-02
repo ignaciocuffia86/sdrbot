@@ -527,7 +527,8 @@ const TOOLS = [
     name: 'campana_crear', escribe: true,
     description: 'Crea una campaña en borrador, como «Nueva campaña» en el panel. El idioma, el tono, los casos, las objeciones, las '
       + 'exclusiones y quién toma a los interesados son de cada campaña: no se heredan de Empresa (para reusarlos, campana_duplicar). '
-      + `Tipos: ${TIPOS_TEXTO}. Primero llamala sin confirmar: devuelve cómo queda y qué le faltaría para activarla, sin crear `
+      + `Tipos: ${TIPOS_TEXTO}. Por dónde sale va en ajustes.canales (correo, linkedin, linkedin_luego_correo o juntos; hace falta `
+      + 'para activarla), con su secuencia en mails_secuencia, dias_entre_mails, dias_sin_aceptar y dias_sin_responder (docs/39). Primero llamala sin confirmar: devuelve cómo queda y qué le faltaría para activarla, sin crear '
       + 'nada; mostráselo a la persona y recién con su OK repetí con confirmar: true. Se activa después con campana_estado.',
     get inputSchema() {
       return obj({ cliente: CLIENTE, ...datosCampana({ editar: false }), nota: NOTA, confirmar: CONFIRMAR }, ['nombre']);
@@ -545,6 +546,9 @@ const TOOLS = [
       + 'que el panel: lo que el cliente no puede cambiar, responde que lo cambia Biguá. Pasá sólo lo que cambia; null borra un '
       + 'campo. Primero llamala sin confirmar: devuelve cada cambio con el valor de antes y el de después, sin guardar; '
       + 'mostráselo a la persona y recién con su OK repetí con confirmar: true. El estado se cambia con campana_estado. '
+      + 'Canales y secuencia (docs/39): ajustes.canales (correo, linkedin, linkedin_luego_correo o juntos), mails_secuencia (1 a 3), '
+      + 'dias_entre_mails (días hábiles) y los días que se espera en LinkedIn (dias_sin_aceptar, dias_sin_responder); la vista previa y '
+      + 'campana_ver traen «secuencia», en palabras, para confirmarla con la persona. '
       + 'Tono desde ejemplos (docs/37): si la persona te pasa mensajes o mails suyos (por ejemplo el export de LinkedIn o un .mbox '
       + 'subido al chat), usá sólo los que mandó quien firma, elegí con ella hasta 12, sacales nombres, empresas, mails, teléfonos y '
       + 'links (poné [nombre], [empresa]) y guardalos en ejemplos_mensajes; los de los demás no se guardan. Con los ejemplos de '

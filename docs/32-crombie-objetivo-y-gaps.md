@@ -56,7 +56,7 @@ empleo, un perfil de LinkedIn, correo desde el día 1). Cada gap dice de dónde 
 | **Invitación sin nota** (F4, F6: mejor aceptación) | La campaña esqueleto asume invitación con nota, mensaje 1 y mensaje 2 (`dripify.mjs`, `20`) | Nota opcional por campaña; sin nota, el texto por persona va recién en el mensaje 1 |
 | **La lista de Lara**: 800 a 1.200 contactos de credit unions con nombre, mail, empresa, URL de LinkedIn, estado y tamaño (F6). Biguá se comprometió a seguir ese proceso | La campaña `lista` carga una fila por contacto con empresa, nombre, cargo, mail y URL de LinkedIn; el mail es opcional si hay LinkedIn (`gateway/src/sdr/carga.mjs`) | Estado (EE.UU.) y tamaño de la credit union como columnas que viajan a la nota de la cuenta; probar la carga con el archivo real de Lara |
 | **Mail a quien aceptó** la invitación (F6: lo que hacía Lara a mano) | Correo y LinkedIn van en paralelo, unidos sólo por el freno cruzado; el mail 1 sale el mismo día que la invitación (`20`) | Un paso de correo con condición «aceptó la invitación» (ver 3.6) |
-| **LinkedIn antes que el correo** (F4: el correo espera el calentamiento) | Una campaña no se activa sin al menos un buzón (faltante `buzones` en `ajustes.mjs`) | Campañas sólo LinkedIn: sin buzón, el faltante pasa a ser el perfil de LinkedIn |
+| **LinkedIn antes que el correo** (F4: el correo espera el calentamiento) | Una campaña no se activa sin al menos un buzón (faltante `buzones` en `ajustes.mjs`) | Campañas sólo LinkedIn: desde el 02/12, con «Canales: sólo LinkedIn» (`39`), no pide buzones |
 
 ### 3.2 HubSpot
 
@@ -217,7 +217,7 @@ del criterio de un bot.
 | **Varios perfiles por cliente.** Una cuenta de Dripify es un perfil de LinkedIn (`21` §6.1). `sdr.dripify_cuenta` pasa a tener un perfil por fila, con su clave, su campaña esqueleto, su cupo y su webhook. La de hoy se migra como perfil «principal» | Migración nueva; `gateway/src/sdr/dripify.mjs` |
 | **Perfil por campaña.** La campaña elige su perfil; sin elegir, el principal. Un perfil restringido no frena a los demás | `sdr.campana`, `ajustes.mjs`, `dripify_cargar` |
 | **Invitación sin nota.** Opción por perfil: si la campaña esqueleto de Dripify invita sin nota, el gateway no pide `sdr_nota` | `dripify.mjs` |
-| **Campaña sólo LinkedIn.** Se activa con un perfil de LinkedIn aunque no tenga buzones | `ajustes.mjs` (faltantes) |
+| **Campaña sólo LinkedIn.** Se activa sin buzones con «Canales: sólo LinkedIn» (`39`; antes, eligiendo el perfil) | `ajustes.mjs` (faltantes) |
 | Panel, asistentes y MCP del panel | Canales → LinkedIn con la lista de perfiles; el perfil en la campaña; `docs/29` (regla de `CLAUDE.md`) |
 
 **Hecho cuando** las dos campañas de Crombie (lenders con el perfil de Lara, tecnología con el de

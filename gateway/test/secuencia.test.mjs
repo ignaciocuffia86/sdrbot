@@ -105,7 +105,7 @@ before(async () => {
   await sdr.setConfig(S, { calibracion_mails: 0, bots_activos: EQUIPO, zona_horaria: 'America/Chicago' });
   principal = (await sql(`select sdr.campana_principal($1) as id`, [S])).rows[0].id;
   await sql(`update sdr.campana set estado = 'activa', cuentas_por_dia = 5,
-                    ajustes = ajustes || '{"secuencia_canales":"linkedin_primero","dias_sin_aceptar":7}'::jsonb where id = $1`, [principal]);
+                    ajustes = ajustes || '{"canales":"linkedin_luego_correo","dias_sin_aceptar":7}'::jsonb where id = $1`, [principal]);
   await sql(`insert into sdr.campana_buzon (client_id, campana_id, account_id) select $1, $2, id from mailgw.account where client_id = $1 on conflict do nothing`, [S, principal]);
   await dripify.configurar(S, { api_key: KEY, campana_id: CAMPANA });
   ruta = (await dripify.generarWebhook(S)).ruta;
@@ -128,9 +128,14 @@ after(async () => {
 });
 
 test('canalQueToca: una sola función decide por dónde se le escribe a cada persona', () => {
-  const primero = { ajustes: { secuencia_canales: 'linkedin_primero' } };
+  const primero = { ajustes: { canales: 'linkedin_luego_correo' } };
   const todo = { conPerfil: true, conBuzones: true };
-  assert.deepEqual(secuencia.canalQueToca({ linkedin_url: 'x', email: 'a@b.c' }, { ajustes: {} }, todo), { canal: null, libre: true }, 'juntos: lo de siempre');
+  assert.deepEqual(secuencia.canalQueToca({ linkedin_url: 'x', email: 'a@b.c' }, { ajustes: { canales: 'juntos' } }, todo), { canal: null, libre: true }, 'juntos: cada canal lo suyo');
+  // Sólo un canal (docs/39): el otro no se usa, aunque la persona lo tenga.
+  assert.deepEqual(secuencia.canalQueToca({ linkedin_url: 'x', email: 'a@b.c' }, { ajustes: { canales: 'correo' } }, todo), { canal: 'mail', solo: true });
+  assert.deepEqual(secuencia.canalQueToca({ linkedin_url: 'x', email: 'a@b.c' }, { ajustes: { canales: 'linkedin' } }, todo), { canal: 'linkedin', solo: true });
+  assert.equal(secuencia.canalQueToca({ email: 'a@b.c' }, { ajustes: { canales: 'linkedin' } }, todo).canal, null, 'sólo LinkedIn y sin URL');
+  assert.equal(secuencia.errorDeCanal({ nombre: 'Ana' }, { canal: 'mail', solo: true }, 'linkedin').code, 'canal_no_toca');
   assert.equal(secuencia.canalQueToca({ linkedin_url: 'x', email: 'a@b.c' }, primero, todo).canal, 'linkedin');
   assert.equal(secuencia.canalQueToca({ email: 'a@b.c' }, primero, todo).canal, 'mail', 'sin URL arranca por correo');
   assert.equal(secuencia.canalQueToca({ linkedin_url: 'x', email: 'a@b.c' }, primero, { conPerfil: false, conBuzones: true }).canal, 'mail', 'campaña sin perfil de LinkedIn');
@@ -315,4 +320,40 @@ test('los frenos que fallan no tapan a los nuevos: una baja en un perfil sano se
   const { rows } = await sql(`select count(*)::int as n, count(dripify->'freno'->>'intento_at')::int as intentados
                                 from sdr.prospecto where client_id = $1 and nombre like 'Trabado %' and dripify->'freno'->>'pendiente' = 'true'`, [S]);
   assert.deepEqual(rows[0], { n: 25, intentados: 25 });
+});
+
+test('sólo correo y sólo LinkedIn (docs/39): el otro canal no se usa, y sin respuesta por LinkedIn se cierra', async () => {
+  const nueva = async (k, nombre) => {
+    P[k] = (await ok(tok.s, 'registro_guardar_prospecto', { nombre, email: `${k}@lender.test`,
+      linkedin_url: `https://www.linkedin.com/in/${k}-sec`, ...SENALES })).prospecto;
+  };
+  await nueva('hugo', 'Hugo');
+  await nueva('ines', 'Ines');
+  const canales = (v) => sql(`update sdr.campana set ajustes = ajustes || jsonb_build_object('canales', $2::text) where id = $1`, [principal, v]);
+  try {
+    // Sólo correo: aunque Hugo tenga LinkedIn, le toca correo y no se le escribe por LinkedIn.
+    await canales('correo');
+    await falla(tok.s, 'mensaje_guardar', { prospecto_id: P.hugo.id, paso: 'linkedin', linkedin: textos('Hugo'), ...REDACTOR }, 'canal_no_toca');
+    await ok(tok.s, 'mensaje_guardar', texto(P.hugo));
+
+    // Sólo LinkedIn: a Ines no se le escribe un mail; va a Dripify y corre su plazo.
+    await canales('linkedin');
+    await falla(tok.s, 'mensaje_guardar', texto(P.ines), 'canal_no_toca');
+    const g = await ok(tok.s, 'mensaje_guardar', { prospecto_id: P.ines.id, paso: 'linkedin', linkedin: textos('Ines'), ...REDACTOR });
+    await ok(tok.s, 'dripify_cargar', { prospectos: [{ prospecto_id: P.ines.id, mensaje_id: g.mensaje.id }], idempotency_key: 'sec-solo-li',
+      bot: 'linkedin', tarea: 'carga' });
+    assert.equal((await persona(P.ines.id)).canal_activo, 'linkedin');
+    await hook('invitacion', 'ines-sec');
+    await haceDias(P.ines.id, 'linkedin.invitacion', 8);
+    const enviados = smtp.received.length;
+    await correo.tick({ fetchImpl });
+    const ines = await persona(P.ines.id);
+    assert.ok(mock.s.blacklist.has(mock.s.leads.get('ines-sec').id), 'frenada en Dripify');
+    assert.equal(ines.estado, 'sin_respuesta', 'no pasa a correo aunque tenga mail');
+    assert.equal(ines.canal_activo, null);
+    assert.equal(ines.proximo_paso, 'sin respuesta por LinkedIn: volver a intentar');
+    assert.equal(smtp.received.length, enviados);
+  } finally {
+    await canales('linkedin_luego_correo');
+  }
 });

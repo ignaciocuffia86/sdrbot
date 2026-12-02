@@ -106,14 +106,16 @@ export async function tomar(clientId, { etapa, campana, cantidad }, meta) {
       `select id, cuenta_id, nombre, cargo, area, seniority, email, email_calidad, linkedin_url, whatsapp, eleccion, estado, canales,
               canal_activo, dripify, campana_id
          from sdr.prospecto where client_id = $1 and cuenta_id = any($2) order by creado_at`, [clientId, ids]);
-    // Con LinkedIn primero (docs/35 §5), por dónde se le escribe hoy a cada persona.
+    // Por dónde se le escribe hoy a cada persona (docs/39): con los dos canales a la vez, no va.
     const canales = new Map();
     for (const p of personas) {
       const kk = cuentas.find((x) => x.id === p.cuenta_id);
       if (etapa === 'con_contactos' && kk) {
         if (!canales.has(kk.campana_id)) {
           const camp = await enCampana.porId(c, clientId, kk.campana_id);
-          canales.set(kk.campana_id, secuencia.esPrimero(camp) ? { camp, ...(await secuencia.canalesDe(c, clientId, camp)) } : null);
+          const modo = secuencia.canalesCampana(camp);
+          canales.set(kk.campana_id, !modo || modo === 'juntos' ? null
+            : { camp, ...(secuencia.esPrimero(camp) ? await secuencia.canalesDe(c, clientId, camp) : {}) });
         }
         const x = canales.get(kk.campana_id);
         if (x) p.canal_que_toca = secuencia.canalQueToca(p, x.camp, x).canal ?? 'ninguno';
@@ -325,7 +327,7 @@ export async function colas(clientId) {
       out.push({ campana: k.clave, nombre: k.nombre, cuentas_por_dia: k.cuentas_por_dia, etapas, crm_pendientes: crm.n,
         ...(ct.n || msj.para_aprobar.mail + msj.para_aprobar.linkedin + msj.listos.mail + msj.listos.linkedin
           ? { con_textos: ct.n, mensajes: { para_aprobar: msj.para_aprobar, listos: msj.listos } } : {}),
-        ...(secuencia.esPrimero(k) ? { secuencia: await secuencia.resumenEn(c, clientId, k) } : {}) });
+        ...(secuencia.conPlazo(k) ? { secuencia: await secuencia.resumenEn(c, clientId, k) } : {}) });
     }
     // La última corrida de cada bot: para ver quién se quedó quieto con trabajo en su cola.
     const { rows: bots } = await c.query(

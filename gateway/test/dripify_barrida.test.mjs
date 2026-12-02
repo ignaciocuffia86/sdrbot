@@ -199,7 +199,7 @@ test('barrida: la invitación queda con su fecha real, y una segunda pasada no l
 });
 
 test('barrida: el plazo para pasar a correo corre desde la invitación real, no desde que el gateway se enteró', async () => {
-  await sql(`update sdr.campana set ajustes = ajustes || '{"secuencia_canales":"linkedin_primero","dias_sin_aceptar":7}'::jsonb where client_id = $1 and clave = 'principal'`, [C]);
+  await sql(`update sdr.campana set ajustes = ajustes || '{"canales":"linkedin_luego_correo","dias_sin_aceptar":7}'::jsonb where client_id = $1 and clave = 'principal'`, [C]);
   await sql(`update sdr.prospecto set canal_activo = 'linkedin', canal_desde = now() where client_id = $1 and id = any($2)`, [C, [P.ana.id, P.beto.id]]);
   try {
     // Beto: Dripify lo invitó hace 8 días y el gateway se entera recién ahora. Ana, hace 3.
@@ -211,7 +211,7 @@ test('barrida: el plazo para pasar a correo corre desde la invitación real, no 
     assert.equal(rows.find((x) => x.nombre === 'Ana').freno, null, 'a Ana le quedan días');
     assert.equal(rows.find((x) => x.nombre === 'Beto').freno.pase, true, 'a Beto se le venció el plazo');
   } finally {
-    await sql(`update sdr.campana set ajustes = ajustes - 'secuencia_canales' - 'dias_sin_aceptar' where client_id = $1 and clave = 'principal'`, [C]);
+    await sql(`update sdr.campana set ajustes = ajustes - 'canales' - 'dias_sin_aceptar' where client_id = $1 and clave = 'principal'`, [C]);
     await sql(`update sdr.prospecto set dripify = dripify - 'freno' where client_id = $1 and id = $2`, [C, P.beto.id]);
     await sql(`update sdr.prospecto set canal_activo = null where client_id = $1 and id = any($2)`, [C, [P.ana.id, P.beto.id]]);
   }

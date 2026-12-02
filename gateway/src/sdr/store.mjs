@@ -153,8 +153,8 @@ export function seccionesCliente(clientId, nombreCliente, cfg, extra = {}) {
       `- Cuentas nuevas por día: ${k.estado === 'activa' ? enCampana.cuentasPorDia(k) : 0}${k.estado === 'activa' ? '' : ' (no está activa)'}.`,
       `- Calibración: ${textoCalibracion(total(k), k.usadas)}`,
       `- Buzones: ${k.buzones?.length ? k.buzones.join(', ') : 'ninguno (no puede mandar mails nuevos)'}.`,
-      `- LinkedIn: perfil «${k.dripify_perfil ?? 'principal'}»${k.dripify_campana_id ? ', con campaña de Dripify propia.' : '.'}` +
-        `${!k.buzones?.length && k.dripify_perfil ? ' Va sólo por LinkedIn.' : ''}`,
+      `- Canales y secuencia: ${secuencia.describir(k)}`,
+      ...(secuencia.usaLinkedin(k) ? [`- LinkedIn: perfil «${k.dripify_perfil ?? 'principal'}»${k.dripify_campana_id ? ', con campaña de Dripify propia.' : '.'}`] : []),
       `- Sus ajustes: \`reglas_manual(…, seccion: "campana-${k.clave}")\`.`);
   }
   out.push({ seccion: 'campanas', titulo: 'Campañas de este cliente',
@@ -305,14 +305,15 @@ export async function aplicarEvento(c, clientId, e) {
         where client_id = $1 and id = $2`,
       [clientId, e.prospecto_id, e.canal ?? null, SALIENTES.has(e.tipo), e.tipo === 'respuesta']);
   }
-  // El canal activo (docs/35 §5), sólo en campañas con LinkedIn primero: la carga en Dripify lo deja
-  // en LinkedIn; el primer mail, en correo; una respuesta, una baja o un positivo lo cierran.
+  // El canal activo (docs/35 §5, docs/39), sólo en campañas con plazo en LinkedIn (sólo LinkedIn, o
+  // LinkedIn y después correo): la carga en Dripify lo deja en LinkedIn; el primer mail, en correo;
+  // una respuesta, una baja o un positivo lo cierran.
   const canal = e.tipo === 'linkedin.cargado' ? 'linkedin' : e.tipo === 'mail.enviado' && !e.datos?.respuesta ? 'mail' : null;
   if (canal) {
     await c.query(
       `update sdr.prospecto p set canal_activo = $3, canal_desde = now()
         where p.client_id = $1 and p.id = $2 and (p.canal_activo is null or $3 = 'linkedin')
-          and exists (select 1 from sdr.campana k where k.client_id = p.client_id and k.id = p.campana_id and k.ajustes->>'secuencia_canales' = 'linkedin_primero')`,
+          and exists (select 1 from sdr.campana k where k.client_id = p.client_id and k.id = p.campana_id and k.ajustes->>'canales' in ('linkedin', 'linkedin_luego_correo'))`,
       [clientId, e.prospecto_id, canal]);
   }
   if (['respuesta', 'baja', 'positivo'].includes(e.tipo)) {
