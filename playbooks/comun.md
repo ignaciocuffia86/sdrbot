@@ -190,6 +190,8 @@ cumplir, **no busques otro camino**: registrá el motivo y seguí con lo siguien
 | `cap_reached` | El buzón llegó a su cupo del día | Queda para mañana: `mensaje_pendientes` lo vuelve a traer |
 | `no_es_tu_tarea` | Esa herramienta es del bot de otro canal o de otra etapa | Es correcto: no busques otro camino |
 | `canal_linkedin_activo` | La persona sigue en LinkedIn | El correo espera: sale cuando pase a correo |
+| `canal_no_toca` | La campaña sale sólo por el otro canal, o la persona ya pasó a correo | No le escribas por este canal: mirá «Canales y secuencia» de su campaña |
+| `paso_fuera_de_secuencia` | La secuencia de la campaña tiene menos mails (un `mail-3` en una de dos) | No escribas ese mail: la secuencia de esa persona terminó |
 | `mensaje_no_listo` | El texto espera su aprobación o fue rechazado | Esperá; si fue rechazado, lo reescribe el `redactor` |
 | `mensaje_ya_guardado` | Ese paso ya tiene un texto en curso para esa persona | No guardes otro |
 | `sincronizacion_sospechosa` | La sincronización de «No contactar» quitaría demasiado de una vez | No insistas: pedido al orquestador |

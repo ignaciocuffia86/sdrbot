@@ -1,17 +1,23 @@
-// La secuencia de canales (docs/35 §5): una persona, un canal activo por vez, con LinkedIn primero.
+// Los canales y la secuencia de cada campaña (docs/39, docs/35 §5).
 //
-// Vale para las campañas con «Secuencia de canales» = linkedin_primero; en las demás («juntos», lo
-// de siempre) nada de esto corre. canalQueToca es la única función que decide por dónde se le puede
+// La campaña elige sus canales (ajustes.canales): sólo correo, sólo LinkedIn, LinkedIn y después
+// correo, o los dos a la vez. canalQueToca es la única función que decide por dónde se le puede
 // escribir hoy a una persona: la consultan mensaje_guardar, enviar, dripify_cargar y lo que se le
 // muestra al redactor, así ninguna puede opinar distinto.
+//
+// Con «LinkedIn y después correo» va un canal por vez:
 //
 //   persona nueva ── con URL de LinkedIn y perfil en la campaña ──▶ linkedin
 //                 └─ sin URL, con mail y buzones en la campaña ───▶ mail
 //   linkedin ── no aceptó en N días, o aceptó y no respondió ──▶ pausa pedida en Dripify
 //            ── pausa confirmada (linkedin.pausado) ──▶ mail (o «sin respuesta» a 90 días, sin mail)
 //
+// Con «sólo LinkedIn» corre el mismo reloj, pero al vencer el plazo la persona queda «sin respuesta».
 // El pase lo hace el reloj: avanzar() pide la pausa (la ejecuta dripify.frenarPendientes, por la API)
-// y liberar() pasa a correo a quien ya quedó pausado. El correo no se libera antes.
+// y liberar() pasa a correo (o cierra) a quien ya quedó pausado. El correo no se libera antes.
+//
+// La secuencia de correo (cuántos mails y cada cuántos días hábiles) también es de la campaña:
+// proximoTrasMail() deja el paso siguiente cuando sale cada mail.
 
 import { asRole, asOwner } from '../store.mjs';
 import { GatewayError } from '../errors.mjs';
@@ -27,14 +33,33 @@ export const PASO_MAIL_1 = 'mail 1 con contexto de LinkedIn';
 export const MARGEN_SIN_INVITACION = 7;
 // Si aceptó y no se registró el mensaje 2, se espera esto desde la conexión además del plazo (días).
 export const MARGEN_SIN_MENSAJE_2 = 14;
-const DIAS_SIN_MAIL = 90;
 
-export const esPrimero = (k) => k?.ajustes?.secuencia_canales === 'linkedin_primero';
+export const CANALES = ['correo', 'linkedin', 'linkedin_luego_correo', 'juntos'];
+// Las campañas con plazo en LinkedIn: el reloj las mira (avanzar y liberar).
+export const CON_PLAZO = ['linkedin', 'linkedin_luego_correo'];
+const SQL_CON_PLAZO = `k.ajustes->>'canales' in ('linkedin', 'linkedin_luego_correo')`;
+
+export const canalesCampana = (k) => k?.ajustes?.canales ?? null;
+export const esPrimero = (k) => canalesCampana(k) === 'linkedin_luego_correo';
+export const conPlazo = (k) => CON_PLAZO.includes(canalesCampana(k));
+// Sin canales elegidos la campaña no se activa (docs/39 §2): una sin el dato no tiene restricciones.
+export const usaCorreo = (k) => canalesCampana(k) !== 'linkedin';
+export const usaLinkedin = (k) => canalesCampana(k) !== 'correo';
 export const diasSinAceptar = (k) => k?.ajustes?.dias_sin_aceptar ?? 7;
 export const diasSinResponder = (k) => k?.ajustes?.dias_sin_responder ?? 7;
+export const mailsDe = (k) => k?.ajustes?.mails_secuencia ?? 3;
+export const diasEntreMails = (k) => k?.ajustes?.dias_entre_mails ?? 4;
+export const DIAS_REINTENTO = 90;
 
-// Por dónde se le puede escribir hoy a una persona. Sin secuencia: { libre: true }.
-export function canalQueToca(p, k, { conPerfil, conBuzones }) {
+// Por dónde se le puede escribir hoy a una persona. Con los dos canales a la vez: { libre: true }.
+export function canalQueToca(p, k, { conPerfil, conBuzones } = {}) {
+  const canales = canalesCampana(k);
+  if (canales === 'correo') {
+    return p.email ? { canal: 'mail', solo: true } : { canal: null, motivo: 'la campaña sale sólo por correo y la persona no tiene mail' };
+  }
+  if (canales === 'linkedin') {
+    return p.linkedin_url ? { canal: 'linkedin', solo: true } : { canal: null, motivo: 'la campaña sale sólo por LinkedIn y la persona no tiene URL de LinkedIn' };
+  }
   if (!esPrimero(k)) return { canal: null, libre: true };
   if (p.canal_activo) return { canal: p.canal_activo };
   if (p.dripify?.estado === 'cargado') return { canal: 'linkedin' };
@@ -54,11 +79,15 @@ export async function canalesDe(c, clientId, k) {
   return { conPerfil: rows[0].con_perfil, conBuzones: rows[0].con_buzones };
 }
 
-export const canalDe = async (c, clientId, p, k) => (esPrimero(k) ? canalQueToca(p, k, await canalesDe(c, clientId, k)) : { canal: null, libre: true });
+export const canalDe = async (c, clientId, p, k) => canalQueToca(p, k, esPrimero(k) ? await canalesDe(c, clientId, k) : {});
 
 // El error cuando se quiere escribir por un canal que hoy no toca.
 export function errorDeCanal(p, toca, pedido) {
   const quien = p.nombre ?? p.email ?? 'Esta persona';
+  if (toca.solo) {
+    return new GatewayError('canal_no_toca',
+      `La campaña de ${quien} sale sólo por ${toca.canal === 'mail' ? 'correo' : 'LinkedIn'}: no se le escribe por ${pedido === 'linkedin' ? 'LinkedIn' : 'correo'}.`, 409);
+  }
   if (toca.canal === 'linkedin') {
     return new GatewayError('canal_linkedin_activo',
       `${quien} está en LinkedIn: en esta campaña va un canal por vez. El correo se libera solo si no acepta o no responde ` +
@@ -97,7 +126,7 @@ export async function toquesPrevios(c, clientId, ids) {
 // ---------------------------------------------------------------- el reloj
 
 const SQL_EN_LINKEDIN = `p.client_id = $1 and p.canal_activo = 'linkedin' and p.estado = 'en_contacto' and p.derivado_at is null
-    and k.estado = 'activa' and k.ajustes->>'secuencia_canales' = 'linkedin_primero'`;
+    and k.estado = 'activa' and ${SQL_CON_PLAZO}`;
 // La fecha de un evento es la de Dripify cuando la barrida la trae (en_dripify): es la real.
 const evento = (tipo, extra = '') => `(select coalesce((e.datos->>'en_dripify')::timestamptz, e.at) from sdr.evento e where e.client_id = p.client_id and e.prospecto_id = p.id and e.tipo = '${tipo}' order by e.id ${extra} limit 1)`;
 
@@ -181,7 +210,7 @@ export async function liberar(clientId) {
     const { rows: cfg } = await c.query(`select zona_horaria from sdr.cliente_config where client_id = $1`, [clientId]);
     const hoy = hoyEn(cfg[0]?.zona_horaria ?? 'America/Argentina/Buenos_Aires');
     const { rows } = await c.query(
-      `select p.id, p.email, p.campana_id, p.dripify,
+      `select p.id, p.email, p.campana_id, p.dripify, k.ajustes->>'canales' = 'linkedin' as solo_linkedin,
               exists (select 1 from sdr.campana_buzon b join mailgw.account a on a.id = b.account_id and a.client_id = b.client_id
                        where b.client_id = p.client_id and b.campana_id = p.campana_id and a.status = 'active') as con_buzones
          from sdr.prospecto p join sdr.campana k on k.client_id = p.client_id and k.id = p.campana_id
@@ -189,7 +218,8 @@ export async function liberar(clientId) {
     const out = { a_correo: 0, sin_mail: 0, esperan_buzones: 0, liberados: 0 };
     const version = rows.length ? await versionActual(c, clientId) : null;
     for (const p of rows) {
-      if (p.email) {
+      // Con «sólo LinkedIn» no hay correo: queda sin respuesta, como quien no tiene mail.
+      if (p.email && !p.solo_linkedin) {
         await c.query(
           `update sdr.prospecto set canal_activo = 'mail', canal_desde = now(), proximo_canal = 'mail', proximo_paso = $3,
                   proximo_fecha = $4, actualizado_at = now() where client_id = $1 and id = $2`,
@@ -199,12 +229,14 @@ export async function liberar(clientId) {
       } else {
         await c.query(
           `update sdr.prospecto set canal_activo = null, canal_desde = now(), estado = 'sin_respuesta', proximo_canal = 'linkedin',
-                  proximo_paso = 'sin respuesta por LinkedIn y sin mail: volver a intentar', proximo_fecha = ($3::date + $4::int), actualizado_at = now()
-            where client_id = $1 and id = $2`, [clientId, p.id, hoy, DIAS_SIN_MAIL]);
+                  proximo_paso = $5, proximo_fecha = ($3::date + $4::int), actualizado_at = now()
+            where client_id = $1 and id = $2`,
+          [clientId, p.id, hoy, DIAS_REINTENTO, p.solo_linkedin ? 'sin respuesta por LinkedIn: volver a intentar' : 'sin respuesta por LinkedIn y sin mail: volver a intentar']);
         out.sin_mail += 1;
       }
       await insertarEvento(c, clientId, { tipo: 'nota', canal: 'linkedin', prospecto_id: p.id,
-        datos: { secuencia: p.email ? 'pasa a correo' : 'sin respuesta, sin mail', ...(p.email && !p.con_buzones ? { espera: 'la campaña todavía no tiene buzones' } : {}) } },
+        datos: { secuencia: p.email && !p.solo_linkedin ? 'pasa a correo' : p.solo_linkedin ? 'sin respuesta por LinkedIn' : 'sin respuesta, sin mail',
+          ...(p.email && !p.solo_linkedin && !p.con_buzones ? { espera: 'la campaña todavía no tiene buzones' } : {}) } },
       { bot: 'gateway', tarea: 'secuencia', version });
     }
     // Los que esperaban buzones, cuando la campaña ya los tiene.
@@ -239,15 +271,15 @@ export async function pausaConfirmar(clientId, prospectoId, meta) {
   return { confirmada: true, ...(await liberar(clientId)) };
 }
 
-// Los clientes con alguna campaña activa con LinkedIn primero.
+// Los clientes con alguna campaña activa con plazo en LinkedIn.
 export async function clientes() {
   return (await asOwner((c) => c.query(
-    `select distinct client_id from sdr.campana where estado = 'activa' and ajustes->>'secuencia_canales' = 'linkedin_primero'`))).rows.map((r) => r.client_id);
+    `select distinct client_id from sdr.campana k where k.estado = 'activa' and ${SQL_CON_PLAZO}`))).rows.map((r) => r.client_id);
 }
 
 // Para las colas del orquestador: cómo viene la secuencia de una campaña.
 export async function resumenEn(c, clientId, k, ahora = new Date()) {
-  if (!esPrimero(k)) return null;
+  if (!conPlazo(k)) return null;
   const { rows: [n] } = await c.query(
     `select count(*) filter (where canal_activo = 'linkedin' and estado = 'en_contacto')::int as en_linkedin,
             count(*) filter (where canal_activo = 'linkedin' and dripify->'freno'->>'pase' = 'true')::int as esperan_pausa,
@@ -262,4 +294,53 @@ export async function resumenEn(c, clientId, k, ahora = new Date()) {
         and not exists (select 1 from sdr.evento e where e.client_id = p.client_id and e.prospecto_id = p.id and e.tipo in ('linkedin.invitacion', 'linkedin.conexion'))`,
     [clientId, k.id, ahora.toISOString(), diasSinAceptar(k)]);
   return { ...n, invitaciones_sin_evento: s.n };
+}
+
+// ---------------------------------------------------------------- la secuencia de correo
+
+// Suma días hábiles (sin sábados ni domingos) a una fecha 'AAAA-MM-DD'.
+export function sumarHabiles(fecha, n) {
+  const d = new Date(`${fecha}T12:00:00Z`);
+  let quedan = n;
+  while (quedan > 0) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const dia = d.getUTCDay();
+    if (dia !== 0 && dia !== 6) quedan -= 1;
+  }
+  return d.toISOString().slice(0, 10);
+}
+
+const numeroDeMail = (paso) => Number(/^mail-(\d)$/.exec(paso ?? '')?.[1] ?? 0);
+
+// Si un paso de mail entra en la secuencia de la campaña (mail-3 en una de dos mails, no).
+export const pasoEnSecuencia = (k, paso) => !numeroDeMail(paso) || numeroDeMail(paso) <= mailsDe(k);
+
+// Lo que sigue después de mandar un mail de la secuencia (docs/39 §3): el próximo mail a
+// dias_entre_mails días hábiles o, después del último, «sin respuesta» con un nuevo intento.
+export function proximoTrasMail(k, paso, hoy) {
+  const n = numeroDeMail(paso);
+  if (!n) return null;
+  if (n < mailsDe(k)) {
+    return { proximo_paso: `mail-${n + 1}`, proximo_canal: 'mail', proximo_fecha: sumarHabiles(hoy, diasEntreMails(k)) };
+  }
+  const d = new Date(`${hoy}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + DIAS_REINTENTO);
+  return { estado: 'sin_respuesta', proximo_paso: 'sin respuesta a la secuencia: volver a intentar', proximo_canal: 'mail',
+    proximo_fecha: d.toISOString().slice(0, 10) };
+}
+
+// La secuencia en palabras, para Claude y para los bots (campana_ver, campana_informe, el manual).
+export function describir(k) {
+  const canales = canalesCampana(k);
+  if (!canales) return 'Sin canales elegidos: la campaña no se puede activar.';
+  const mails = mailsDe(k);
+  const correo = `${mails === 1 ? 'un mail' : `${mails} mails, cada ${diasEntreMails(k)} días hábiles`}; sin respuesta, nuevo intento a los ${DIAS_REINTENTO} días`;
+  const li = 'invitación a conectar (con o sin nota, según el perfil); si acepta, mensaje 1 y, si no contesta, mensaje 2 (cuándo, lo define la campaña de Dripify)';
+  const plazo = `si no acepta en ${diasSinAceptar(k)} días o no responde en ${diasSinResponder(k)} días desde el mensaje 2`;
+  switch (canales) {
+    case 'correo': return `Sólo correo: ${correo}.`;
+    case 'linkedin': return `Sólo LinkedIn: ${li}; ${plazo}, queda sin respuesta y se vuelve a intentar a los ${DIAS_REINTENTO} días.`;
+    case 'linkedin_luego_correo': return `LinkedIn y después correo, un canal por vez. LinkedIn: ${li}. ${plazo[0].toUpperCase()}${plazo.slice(1)}, se frena en Dripify y pasa a correo: ${correo}. Quien no tiene LinkedIn arranca por correo.`;
+    default: return `Correo y LinkedIn a la vez. Correo: ${correo}. LinkedIn: ${li}.`;
+  }
 }

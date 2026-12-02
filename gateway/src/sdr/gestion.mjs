@@ -17,6 +17,7 @@ import * as mensajes from './mensajes.mjs';
 import * as metricas from './metricas.mjs';
 import * as trabajo from './trabajo.mjs';
 import * as ncSync from './no_contactar_sync.mjs';
+import * as secuencia from './secuencia.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 const noExiste = (que) => new GatewayError('not_found', `No existe ${que}.`, 404);
@@ -229,7 +230,7 @@ export async function correcciones(clientId, { campana_id, limite = 30 } = {}) {
 // pedidos abiertos. Lo que dice la campaña y sus faltantes los pone el panel (campanaVer).
 export async function informe(clientId, campanaId) {
   return asClient(clientId, async (c) => {
-    const k = (await c.query(`select id, clave, nombre, estado, calibracion_mails from sdr.campana where client_id = $1 and id = $2`,
+    const k = (await c.query(`select id, clave, nombre, estado, calibracion_mails, ajustes from sdr.campana where client_id = $1 and id = $2`,
       [clientId, campanaId])).rows[0];
     if (!k) throw noExiste('esa campaña');
     const cfg = await configDe(c, clientId);
@@ -271,6 +272,7 @@ export async function informe(clientId, campanaId) {
     const porTotal = (lista, k2) => Object.fromEntries(lista.map((r) => [r[k2], r.n]));
     return {
       campana: { id: k.id, clave: k.clave, nombre: k.nombre, estado: k.estado },
+      secuencia: secuencia.describir(k),
       embudo: ESTADOS_PROSPECTO.filter((e) => embudo.some((r) => r.estado === e))
         .map((e) => ({ estado: e, titulo: TITULO_ESTADO[e], n: embudo.find((r) => r.estado === e).n })),
       cuentas: porTotal(cuentas, 'etapa'),

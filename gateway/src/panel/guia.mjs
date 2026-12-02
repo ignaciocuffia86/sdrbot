@@ -122,6 +122,12 @@ function campanas(user, modo) {
     quien_activa: activa ? 'Esta persona puede activarla con campana_estado (vista previa y huella).' : 'La activa Biguá: el cliente arma el borrador y avisa.',
     tono: 'El tono es de cada campaña. «Ejemplos de cómo escribimos» guarda hasta 12 mensajes reales de quien firma; a partir de ellos se '
       + 'propone el «Tono» (docs/37). Si la persona sube su export de LinkedIn o sus mails, usá sólo lo que mandó ella, anonimizado.',
+    canales: 'Cada campaña elige por dónde sale (ajustes.canales, hace falta para activarla): correo (sólo correo), linkedin (sólo '
+      + 'LinkedIn), linkedin_luego_correo (LinkedIn y, si no acepta o no responde, correo; un canal por vez) o juntos (los dos a la vez). '
+      + 'La secuencia también es de la campaña: mails_secuencia (1 a 3), dias_entre_mails (días hábiles, 2 a 15), dias_sin_aceptar y '
+      + 'dias_sin_responder (días que se espera en LinkedIn antes de pasar a correo o cerrar). Se cambian con campana_editar; campana_ver '
+      + 'devuelve «secuencia», la secuencia en palabras. En el panel se ven y se ajustan sobre un diagrama (docs/39). '
+      + (activa ? 'Esta persona los puede cambiar.' : 'En modo operado los cambia Biguá.'),
     reusar: 'Para usar en otra campaña los mismos casos, tono u objeciones: campana_duplicar.',
     como_va: 'campana_informe: el embudo, los números por canal, las respuestas de la semana, la calibración y lo que viene, en una llamada. '
       + 'calibracion_correcciones: lo que se corrigió al aprobar, para afinar el tono.',

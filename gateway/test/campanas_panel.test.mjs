@@ -59,7 +59,7 @@ before(async () => {
     propuesta: 'QA tercerizado', icp: 'Software B2B', roles_objetivo: ['CTO'],
     origen_cuentas: 'apify', origen_detalle: 'actor: empleos; búsqueda: QA',
     prueba_social: ['Banca: 5 días a 6 horas (caso publicado)', 'Retail: 40 % menos de regresión'],
-    responsable_positivos: 'Ana Pérez', responsable_email: 'ana@cp-a.test', idioma: 'español',
+    responsable_positivos: 'Ana Pérez', responsable_email: 'ana@cp-a.test', idioma: 'español', canales: 'correo',
   }]);
   u.bigua = await loggedIn('operador@cp.test', 'bigua_admin');
   u.a = await loggedIn('usuario@cp-a.test', 'client_admin', A);
@@ -136,7 +136,7 @@ test('campañas: el cliente operado crea un borrador; el volumen y la activació
   assert.deepEqual(d.efectivos.valores.prueba_social, ['Retail: 40 % menos de regresión']);
   // Quién toma a los interesados es de cada campaña: el de la «principal» no le vale al webinar.
   assert.equal(webinar.tipo, 'prospeccion');
-  assert.deepEqual(d.faltantes.map((f) => f.clave), ['roles_objetivo', 'icp', 'origen_cuentas', 'origen_detalle', 'buzones', 'cuentas_por_dia',
+  assert.deepEqual(d.faltantes.map((f) => f.clave), ['roles_objetivo', 'icp', 'origen_cuentas', 'origen_detalle', 'canales', 'cuentas_por_dia',
     'responsable_positivos', 'responsable_email', 'idioma']);
   // De dónde salen las cuentas no lo carga el cliente.
   assert.equal((await u.a.call('PUT', `/clients/${A}/sdr/campanas/${webinar.id}`, { ajustes: { origen_cuentas: 'apify' } })).status, 403);
@@ -162,7 +162,9 @@ test('campañas: activar pide todo lo que falta y respeta el tope de cuentas del
 
   const falta = await u.bigua.call('PUT', url, { estado: 'activa' });
   assert.equal(falta.status, 400);
-  assert.match(falta.body.error.message, /No se puede activar la campaña\. .*buzón/);
+  assert.match(falta.body.error.message, /No se puede activar la campaña\. .*Falta elegir por qué canales sale la campaña/);
+  ok(await u.bigua.call('PUT', url, { ajustes: { canales: 'correo' } }));
+  assert.match((await u.bigua.call('PUT', url, { estado: 'activa' })).body.error.message, /Falta elegir al menos un buzón: la campaña sale por correo/);
 
   const ajeno = await u.bigua.call('PUT', url, { buzones: [buzon.b1] });
   assert.equal(ajeno.status, 400);
@@ -394,12 +396,12 @@ test('campañas: el perfil de LinkedIn lo elige Biguá, tiene que existir, y alc
     dripify_perfil: 'lara', cuentas_por_dia: 0,
     ajustes: { propuesta: 'Integración para lenders', icp: 'Credit unions de EE.UU.', roles_objetivo: ['Chief Lending Officer'],
       origen_cuentas: 'apify', origen_detalle: 'actor: empleos; búsqueda: loan servicing',
-      responsable_positivos: 'Lara', responsable_email: 'lara@cp-a.test', idioma: 'inglés' },
+      responsable_positivos: 'Lara', responsable_email: 'lara@cp-a.test', idioma: 'inglés', canales: 'linkedin' },
   }));
   const k = ok(await u.bigua.call('GET', url));
   assert.equal(k.campana.dripify_perfil, 'lara');
   assert.equal(k.dripify_defecto, 88);
-  // Sin buzones ya no falta nada de canales: lo que queda es el volumen.
+  // Sólo LinkedIn no pide buzones (docs/39 §2): lo que queda es el volumen.
   const falta = await u.bigua.call('PUT', url, { estado: 'activa' });
   assert.doesNotMatch(falta.body.error.message, /buzón/);
   assert.equal(falta.body.error.message, 'No se puede activar la campaña. Faltan las cuentas nuevas por día.');

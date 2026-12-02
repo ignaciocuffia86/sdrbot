@@ -65,6 +65,9 @@ de la nota.
 3. **Mail 1:** 60 a 120 palabras, asunto de 3 a 7 palabras, una sola idea, un pedido simple al
    final.
 4. **Mail 2 y mail 3:** cortos, con un ángulo nuevo. Van en el mismo hilo: no les pongas asunto.
+   Cuántos mails tiene la secuencia y cada cuántos días va cada uno lo dice la campaña («Canales y
+   secuencia»): escribí el que `registro_agenda` trae como `proximo_paso` (`mail-2`, `mail-3`), no
+   uno más.
 
 ## Guardar
 
@@ -77,7 +80,8 @@ de la nota.
 
 Si la campaña está en calibración, el texto queda `para_aprobar` y la aprobación se crea sola: no
 la pidas aparte. Si no, queda `listo`. Si responde `mensaje_ya_guardado`, ese paso ya tiene un
-texto en curso: no guardes otro. Si responde `canal_linkedin_activo`, a esa persona todavía no le
+texto en curso: no guardes otro. Si responde `canal_no_toca`, la campaña no sale por ese canal: no
+lo intentes de nuevo. Si responde `canal_linkedin_activo`, a esa persona todavía no le
 toca correo.
 
 ## Dejar la cuenta

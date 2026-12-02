@@ -298,11 +298,15 @@ test('catálogo por capacidades: quién produce, toma, envía y atiende (docs/35
 
   // La cadena de una campaña: quien trae las cuentas, quien busca contactos, el redactor y quien
   // envía por cada canal que la campaña usa.
-  const apify = { tipo: 'prospeccion', ajustes: { origen_cuentas: 'apify' }, dripify_perfil: 'lara', buzones: ['b1'] };
+  // Los canales los dice la campaña (docs/39 §2), no lo que tiene cargado.
+  const apify = { tipo: 'prospeccion', ajustes: { origen_cuentas: 'apify', canales: 'juntos' }, dripify_perfil: 'lara', buzones: ['b1'] };
+  const con = (canales) => ({ ...apify, ajustes: { ...apify.ajustes, canales } });
   assert.deepEqual(faltanEnLaCadena(EQUIPO, apify, TIPOS.prospeccion), []);
   assert.deepEqual(faltanEnLaCadena(['orquestador', 'redactor', 'linkedin'], apify, TIPOS.prospeccion).map((f) => f.bot), ['senales', 'correo']);
   assert.deepEqual(faltanEnLaCadena(['orquestador', 'senales', 'redactor', 'correo'], apify, TIPOS.prospeccion).map((f) => f.bot), ['linkedin']);
-  assert.deepEqual(faltanEnLaCadena(['orquestador', 'senales', 'redactor', 'linkedin'], { ...apify, buzones: [] }, TIPOS.prospeccion), [], 'sólo LinkedIn: no hace falta correo');
+  assert.deepEqual(faltanEnLaCadena(['orquestador', 'senales', 'redactor', 'correo'], con('linkedin_luego_correo'), TIPOS.prospeccion).map((f) => f.bot), ['linkedin']);
+  assert.deepEqual(faltanEnLaCadena(['orquestador', 'senales', 'redactor', 'linkedin'], con('linkedin'), TIPOS.prospeccion), [], 'sólo LinkedIn: no hace falta correo');
+  assert.deepEqual(faltanEnLaCadena(['orquestador', 'senales', 'redactor', 'correo'], con('correo'), TIPOS.prospeccion), [], 'sólo correo: no hace falta linkedin');
 
   // senales toma candidatas, no cuentas con contactos; guardian_crm, la cola del CRM.
   const deOtro = await call(tok.a, 'trabajo_tomar', { etapa: 'con_contactos', bot: 'senales', tarea: 'contactos' });

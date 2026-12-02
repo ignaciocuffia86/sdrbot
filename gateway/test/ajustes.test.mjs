@@ -21,7 +21,7 @@ test('ajustes: cada campo vive en su nivel', () => {
     'crm_no_contactar']);
   assert.deepEqual(claves(CAMPOS_CAMPANA), ['propuesta', 'carnada', 'prueba_social', 'icp', 'roles_objetivo', 'excluir', 'origen_cuentas', 'origen_detalle', 'apify_tope_dia', 'enriquecimiento', 'llamado_accion', 'idioma', 'tono', 'ejemplos_mensajes', 'links_permitidos', 'can_spam', 'positivos', 'objeciones',
     'responsable_positivos', 'responsable_email', 'derivacion', 'link_agenda', 'acepta_mails_extrapolados', 'acepta_mails_del_cliente',
-    'secuencia_canales', 'dias_sin_aceptar', 'dias_sin_responder']);
+    'canales', 'mails_secuencia', 'dias_entre_mails', 'dias_sin_aceptar', 'dias_sin_responder']);
   for (const k of ['tono', 'idioma', 'prueba_social', 'excluir', 'objeciones', 'responsable_positivos', 'responsable_email', 'derivacion', 'link_agenda']) {
     assert.ok(!claves(CAMPOS_EMPRESA).includes(k) && claves(CAMPOS_CAMPANA).includes(k), k);
   }
@@ -79,11 +79,14 @@ test('ajustes: permisos de la campaña según el modo (decisión 13)', () => {
   // En autogestionado, además, el ritmo.
   assert.throws(() => aplicarCambiosCampana({}, { acepta_mails_del_cliente: false }, OPERADO), /lo cambia Biguá/);
   assert.equal(aplicarCambiosCampana({}, { acepta_mails_del_cliente: false }, AUTO).acepta_mails_del_cliente, false);
-  // Siempre Biguá: las fuentes y la secuencia de canales.
+  // Siempre Biguá: las fuentes. Los canales y la secuencia, como el volumen: en autogestión, el cliente (docs/39).
+  assert.equal(aplicarCambiosCampana({}, { canales: 'correo', mails_secuencia: 2 }, AUTO).canales, 'correo');
+  assert.throws(() => aplicarCambiosCampana({}, { canales: 'correo' }, OPERADO), /lo cambia Biguá/);
+  assert.throws(() => aplicarCambiosCampana({}, { canales: 'whatsapp' }, BIGUA), /es uno de/);
+  assert.throws(() => aplicarCambiosCampana({}, { mails_secuencia: 4 }, BIGUA));
   assert.throws(() => aplicarCambiosCampana({}, { origen_detalle: 'actor: x' }, AUTO), /lo cambia Biguá/);
   assert.equal(aplicarCambiosCampana({}, { origen_detalle: 'actor: x' }, BIGUA).origen_detalle, 'actor: x');
   assert.throws(() => aplicarCambiosCampana({}, { origen_cuentas: 'apify' }, AUTO), /lo cambia Biguá/);
-  assert.throws(() => aplicarCambiosCampana({}, { secuencia_canales: 'linkedin_primero' }, AUTO), /lo cambia Biguá/);
   // El origen es Apify o HubSpot, nada más.
   assert.throws(() => aplicarCambiosCampana({}, { origen_cuentas: 'avisos_asci' }, BIGUA), /es uno de: apify, hubspot/);
   assert.equal(aplicarCambiosCampana({}, { origen_cuentas: 'hubspot' }, BIGUA).origen_cuentas, 'hubspot');
@@ -146,15 +149,15 @@ test('ajustes: lo que falta para activar una campaña', () => {
   const empresa = { nombre_comercial: 'Acme' };
   const vacia = { tipo: 'prospeccion', ajustes: {}, buzones: [], cuentas_por_dia: 0 };
   assert.deepEqual(faltantesParaActivar(vacia, empresa).map((f) => f.clave), ['propuesta', 'roles_objetivo', 'icp', 'origen_cuentas',
-    'origen_detalle', 'buzones', 'cuentas_por_dia', 'responsable_positivos', 'responsable_email', 'idioma']);
+    'origen_detalle', 'canales', 'cuentas_por_dia', 'responsable_positivos', 'responsable_email', 'idioma']);
 
   const lista = { tipo: 'prospeccion', ajustes: { propuesta: 'QA', icp: 'Software', roles_objetivo: ['CTO'],
     origen_cuentas: 'apify', origen_detalle: 'actor: avisos; búsqueda: qa',
-    responsable_positivos: 'Ana Pérez', responsable_email: 'ana@acme.test', idioma: 'español' },
+    responsable_positivos: 'Ana Pérez', responsable_email: 'ana@acme.test', idioma: 'español', canales: 'correo' },
     buzones: ['00000000-0000-0000-0000-000000000001'], cuentas_por_dia: 5 };
   assert.deepEqual(faltantesParaActivar(lista, empresa), []);
   // Quién toma a los interesados es de la campaña: el de Empresa ya no cuenta.
-  const sinResponsable = { ...lista, ajustes: { propuesta: 'QA', icp: 'Software', roles_objetivo: ['CTO'], idioma: 'inglés',
+  const sinResponsable = { ...lista, ajustes: { propuesta: 'QA', icp: 'Software', roles_objetivo: ['CTO'], idioma: 'inglés', canales: 'correo',
     origen_cuentas: 'apify', origen_detalle: 'actor: avisos' } };
   assert.deepEqual(faltantesParaActivar(sinResponsable, { ...empresa, responsable_positivos: 'Ana', responsable_email: 'ana@acme.test' })
     .map((f) => f.clave), ['responsable_positivos', 'responsable_email']);
@@ -172,15 +175,22 @@ test('ajustes: lo que falta para activar una campaña', () => {
   assert.match(faltantesParaActivar(conHubspot, empresa, ['orquestador', 'senales', 'redactor', 'correo'])[0].mensaje, /guardian_crm, que trae las cuentas/);
   assert.deepEqual(faltantesParaActivar(conHubspot, empresa, ['orquestador', 'senales', 'guardian_crm', 'redactor', 'correo']), []);
   assert.match(faltantesParaActivar(lista, empresa, ['orquestador', 'senales', 'redactor'])[0].mensaje, /correo, que manda los mails/);
-  assert.match(faltantesParaActivar({ ...lista, dripify_perfil: 'lara' }, empresa, ['orquestador', 'senales', 'redactor', 'correo'])[0].mensaje, /linkedin, que carga los textos/);
+  const conLinkedin = (canales) => ({ ...lista, ajustes: { ...lista.ajustes, canales } });
+  assert.match(faltantesParaActivar(conLinkedin('juntos'), empresa, ['orquestador', 'senales', 'redactor', 'correo'])[0].mensaje, /linkedin, que carga los textos/);
+  assert.deepEqual(faltantesParaActivar(conLinkedin('linkedin'), empresa, ['orquestador', 'senales', 'redactor', 'linkedin']), [], 'sólo LinkedIn no pide el bot de correo');
   // Una «Lista del cliente» no busca cuentas: no pide audiencia ni fuente, pero sí los cargos y su lista cargada.
-  const deLista = { ...lista, tipo: 'lista', ajustes: { propuesta: 'QA', responsable_positivos: 'Ana', responsable_email: 'ana@acme.test', idioma: 'español' } };
+  const deLista = { ...lista, tipo: 'lista', ajustes: { propuesta: 'QA', responsable_positivos: 'Ana', responsable_email: 'ana@acme.test', idioma: 'español', canales: 'correo' } };
   assert.deepEqual(faltantesParaActivar(deLista, empresa).map((f) => f.clave), ['roles_objetivo']);
   assert.deepEqual(faltantesParaActivar({ ...deLista, cuentas_de_lista: 0, ajustes: { ...deLista.ajustes, roles_objetivo: ['CTO'] } }, empresa).map((f) => f.clave), ['lista']);
   assert.deepEqual(faltantesParaActivar({ ...deLista, cuentas_de_lista: 3, ajustes: { ...deLista.ajustes, roles_objetivo: ['CTO'] } }, empresa), []);
-  // Sin buzones, una campaña con su perfil de LinkedIn elegido va sólo por LinkedIn (docs/32 §6.4).
-  assert.deepEqual(faltantesParaActivar({ ...lista, buzones: [] }, empresa).map((f) => f.clave), ['buzones']);
-  assert.deepEqual(faltantesParaActivar({ ...lista, buzones: [], dripify_perfil: 'lara' }, empresa), []);
+  // Los canales (docs/39 §2): sin elegirlos no se activa; con correo hace falta un buzón, salvo con
+  // LinkedIn primero (quien pasa a correo espera, docs/32 §6.4); sólo LinkedIn no pide buzones.
+  const sin = (canales) => faltantesParaActivar({ ...conLinkedin(canales), buzones: [] }, empresa).map((f) => f.clave);
+  assert.deepEqual(sin(undefined), ['canales']);
+  assert.deepEqual(sin('correo'), ['buzones']);
+  assert.deepEqual(sin('juntos'), ['buzones']);
+  assert.deepEqual(sin('linkedin'), []);
+  assert.deepEqual(sin('linkedin_luego_correo'), []);
 });
 
 test('ajustes: lo que leen los bots, quién es la empresa y lo de la campaña', () => {
@@ -235,7 +245,7 @@ test('ajustes: CAN-SPAM, el pie del mail en el idioma de la campaña', () => {
 
   // Activar una campaña con CAN-SPAM pide la dirección postal de Empresa.
   const k = { tipo: 'lista', buzones: ['00000000-0000-0000-0000-000000000001'], cuentas_por_dia: 5,
-    ajustes: { propuesta: 'X', roles_objetivo: ['CTO'], idioma: 'English', responsable_positivos: 'Ana', responsable_email: 'ana@x.test', can_spam: true } };
+    ajustes: { propuesta: 'X', roles_objetivo: ['CTO'], idioma: 'English', responsable_positivos: 'Ana', responsable_email: 'ana@x.test', can_spam: true, canales: 'correo' } };
   assert.deepEqual(faltantesParaActivar(k, { nombre_comercial: 'Acme' }).map((f) => [f.bloque, f.clave]), [['empresa', 'direccion_postal']]);
   assert.deepEqual(faltantesParaActivar(k, { nombre_comercial: 'Acme', direccion_postal: '1 Main St' }), []);
   assert.throws(() => aplicarCambiosCampana({}, { can_spam: true }, OPERADO), /lo cambia Biguá/);

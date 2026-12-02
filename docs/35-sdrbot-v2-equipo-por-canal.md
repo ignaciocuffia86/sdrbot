@@ -110,8 +110,10 @@ Los ids de hoy no se renombran y `bairesqa` no cambia de equipo.
 
 ### 5.1 Datos
 
-- Campaña (`ajustes.mjs`, bloque «Canales y ritmo»): `secuencia_canales` (`juntos` por defecto, o
-  `linkedin_primero`), `dias_sin_aceptar` (7) y `dias_sin_responder` (7, D3).
+- Campaña (`ajustes.mjs`, bloque «Canales y ritmo»): ~~`secuencia_canales`~~ (desde el 02/12/2026,
+  `canales`: `correo`, `linkedin`, `linkedin_luego_correo` o `juntos`, con la secuencia de correo
+  configurable y un diagrama en el panel; ver `39`), `dias_sin_aceptar` (7) y `dias_sin_responder`
+  (7, D3). Lo que sigue describe `linkedin_luego_correo`.
 - `sdr.prospecto`: `canal_activo` (`linkedin`, `mail` o nulo) y `canal_desde`. El buzón del hilo (D7)
   sale de los envíos ya registrados, sin columna propia.
 

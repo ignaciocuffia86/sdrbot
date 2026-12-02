@@ -46,6 +46,7 @@ orquestador que lo decida.
 | Error | Qué hacer |
 |---|---|
 | `canal_linkedin_activo` | La persona sigue en LinkedIn. No insistas: sale cuando pase a correo |
+| `canal_no_toca` | La campaña de esa persona no sale por correo. No le escribas |
 | `cap_reached` | El buzón llegó a su tope del día. Queda para mañana: no lo mandes por otro buzón |
 | `buzon_del_hilo` | Un seguimiento sale por el buzón de su mail 1: usá el que trae el mensaje |
 | `prospecto_respondio`, `respuesta_sin_atender` | No va otro mail de la secuencia: atendé la respuesta |

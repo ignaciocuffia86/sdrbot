@@ -12,6 +12,7 @@ import * as dripify from '../src/sdr/dripify.mjs';
 import { newToken, aadFor, encryptSecret } from '../src/crypto.mjs';
 import { startServer } from '../src/server.mjs';
 import { campanaMensajesVer } from '../src/admin/servicio.mjs';
+import * as secuencia from '../src/sdr/secuencia.mjs';
 import { startSmtp, gw, EQUIPO, HOST, PORTS, USERS } from './helpers.mjs';
 
 const M = 'msj-m';
@@ -248,6 +249,13 @@ test('correo envía exactamente lo guardado, por el buzón que le toca, y el mis
   assert.equal(m.estado, 'enviado');
   assert.equal(m.enviado_ref, r.message_id);
   assert.equal(m.buzon, BUZON);
+  // El próximo paso lo deja el gateway, con la secuencia de la campaña (docs/39 §3): sin decir nada,
+  // tres mails cada cuatro días hábiles.
+  const tz = (await sql(`select zona_horaria from sdr.cliente_config where client_id = $1`, [M])).rows[0].zona_horaria;
+  const hoy = sdr.hoyEn(tz ?? 'America/Argentina/Buenos_Aires');
+  const proximo = async () => (await sql(`select estado, proximo_paso, proximo_canal, to_char(proximo_fecha, 'YYYY-MM-DD') as fecha
+    from sdr.prospecto where id = $1`, [P.beto.id])).rows[0];
+  assert.deepEqual(await proximo(), { estado: 'en_contacto', proximo_paso: 'mail-2', proximo_canal: 'mail', fecha: secuencia.sumarHabiles(hoy, 4) });
 
   // Con otra clave, el mensaje ya salió: no sale de nuevo.
   const otra = await ok(tok.m, 'send', { mailbox: BUZON, mensaje_id: X.beto.id, idempotency_key: 'beto-mail-1-reintento', ...CORREO });
@@ -256,6 +264,8 @@ test('correo envía exactamente lo guardado, por el buzón que le toca, y el mis
   assert.equal(smtp.received.length, 1);
 
   // El mail 2 sigue el hilo: mismo buzón, Re: y las cabeceras del hilo, sin que el bot las arme.
+  // La campaña pasa a dos mails: el 2 es el último.
+  await sql(`update sdr.campana set ajustes = ajustes || '{"mails_secuencia":2}'::jsonb where id = $1`, [principal]);
   const dos = await ok(tok.m, 'mensaje_guardar', { prospecto_id: P.beto.id, paso: 'mail-2', texto: 'Beto, retomo mi mail anterior.', ...REDACTOR });
   assert.equal(dos.mensaje.estado, 'listo');
   const c2 = await ok(tok.m, 'mensaje_pendientes', { canal: 'mail', ...CORREO });
@@ -266,7 +276,14 @@ test('correo envía exactamente lo guardado, por el buzón que le toca, y el mis
   const seguimiento = smtp.received[1].raw;
   assert.match(seguimiento, /Subject: Re: Una idea para Lender Uno/);
   assert.ok(seguimiento.includes(`In-Reply-To: ${r.message_id}`), 'sigue el hilo del mail 1');
-  // El mail 3 no sale antes de escribirse, y el historial tiene los dos mails.
+  // Después del último mail, «sin respuesta» con un nuevo intento a los 90 días; y el mail 3 no
+  // entra en una secuencia de dos.
+  const fin = await proximo();
+  assert.equal(fin.estado, 'sin_respuesta');
+  assert.equal(fin.proximo_paso, 'sin respuesta a la secuencia: volver a intentar');
+  await falla(tok.m, 'mensaje_guardar', { prospecto_id: P.beto.id, paso: 'mail-3', texto: 'Beto, último intento.', ...REDACTOR }, 'paso_fuera_de_secuencia');
+  await sql(`update sdr.campana set ajustes = ajustes - 'mails_secuencia' where id = $1`, [principal]);
+  // El historial tiene los dos mails.
   const h = await ok(tok.m, 'registro_historia', { prospecto_id: P.beto.id, ...CORREO });
   assert.equal(h.eventos.filter((e) => e.tipo === 'mail.enviado').length, 2);
 });
