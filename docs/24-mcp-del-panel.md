@@ -271,6 +271,7 @@ cambia nada (§4.1).
 
 | Herramienta | Qué hace | Cliente | Biguá |
 |---|---|---|---|
+| `guia` | La ayuda para el onboarding desde Claude (`38` §5.6): qué es SDRBot, el equipo de bots, qué puede hacer la persona según su rol y su modo, campañas, aprobaciones, leads, alta y lo que va por el panel | Sí | Sí |
 | `clientes_listar` | Clientes con su id, nombre, buzones y usuarios | — | Sí |
 | `alta_ver`, `alta_cargar` | El asistente de alta desde Claude: ver los 6 pasos, y cargar o completar un alta con una ficha, con vista previa (§4.4) | — | Sí |
 | `alta_kit_grok` | El archivo para Grok de un cliente: los bots, su contexto, los conectores, el grupo, las routines y la comprobación, sin ninguna clave (`29`) | — | No (lectura) |
@@ -300,6 +301,11 @@ su motivo: los secretos (§4.3), lo que no se deshace (borrar un buzón, dar de 
 los enlaces de activación, los archivos (subir un Excel, bajar un informe) y el CRM, que queda para
 después. `gateway/test/asistentes.test.mjs` falla si una ruta nueva del panel no está en una
 herramienta ni en `SIN_MCP`.
+
+Además de las herramientas, el servidor publica sus **instrucciones** (lo que Claude lee al
+conectarse, según quién es la persona) y unos **atajos** (prompts del MCP: primeros pasos, resumen de
+la semana, revisar aprobaciones, armar una campaña, el tono desde ejemplos y, para Biguá, el alta).
+Están en `gateway/src/panel/guia.mjs` y se describen en `38` §5.5 y §5.6.
 
 ### 4.3 Lo que no pasa por el MCP
 

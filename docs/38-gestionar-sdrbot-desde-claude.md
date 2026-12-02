@@ -3,7 +3,12 @@
 > Estado: **diseño, 02/12/2026.** Parte del MCP del panel construido (`24`, etapas M0 a M3 y el alta
 > de M4). Acá está qué le falta para que Ignacio y Nico (y cada cliente, en lo suyo) operen SDRBot
 > desde Claude sin abrir el panel salvo para secretos y archivos, y en qué orden construirlo.
-> Las decisiones abiertas están en §9.
+>
+> **Construido el 02/12:** la guía, las instrucciones del servidor y los atajos (§5.6 y §5.5, la
+> parte de G4 que no depende de G1). **Decidido el 02/12** (§9): el cliente le puede pedir cosas a
+> los bots si es autogestionado, siempre sólo en su cliente; un lead no se mueve de campaña; en modo
+> operado el cliente suma, corrige, descarta y pausa leads, y marcar positivo o reunión queda para
+> autogestión o Biguá.
 
 ## 1. Lo que se busca
 
@@ -46,10 +51,12 @@ segundo recibe `ya_decidida` con quién se adelantó (`24` §5).
 
 ## 3. Lo que ya se puede hacer desde Claude
 
-Las 36 herramientas de `gateway/src/panel/mcp.mjs` (`24` §4.2), agrupadas por intención:
+Las 37 herramientas de `gateway/src/panel/mcp.mjs` (`24` §4.2), agrupadas por intención (la misma
+agrupación que usa la guía, `GRUPO_DE`, §5.6):
 
 | Intención | Herramientas |
 |---|---|
+| Ayuda | `guia` (§5.6) |
 | Ver cómo va | `resumen`, `actividad`, `metricas_ver`, `campanas_listar`, `campana_ver`, `campana_mensajes_ver`, `campana_lista_ver` |
 | Buscar | `registro_buscar` (una cuenta o una persona por mail, LinkedIn, dominio o nombre) |
 | Aprobar | `aprobaciones_listar`, `aprobacion_decidir` |
@@ -112,7 +119,7 @@ de la historia.
 
 | Herramienta | Qué hace | Cliente | Biguá |
 |---|---|---|---|
-| `pedido_crear` | Un pedido de una persona a un bot del equipo (`redactor`, `senales`, `guardian_crm`, el bot de un canal o el Director), sobre un lead, una cuenta o una campaña, con el texto del pedido. Entra en la misma cola que los pedidos entre bots (`registro_pedir`) con `origen = persona`, y despierta al bot por `eventos_nuevos`. Vista previa: a quién le llega y qué tiene en cola | No (decisión 2) | Sí |
+| `pedido_crear` | Un pedido de una persona a un bot del equipo (`redactor`, `senales`, `guardian_crm`, el bot de un canal o el Director), sobre un lead, una cuenta o una campaña, con el texto del pedido. Entra en la misma cola que los pedidos entre bots (`registro_pedir`) con `origen = persona`, y despierta al bot por `eventos_nuevos`. Vista previa: a quién le llega y qué tiene en cola | En autogestión, sólo en su cliente (decisión 2) | Sí |
 | `pedidos_listar` | Los pedidos abiertos y los últimos resueltos, por bot, con su respuesta | Sí (lectura) | Sí |
 
 El texto del pedido lo lee un bot como **pedido del operador**, no como regla: no saltea
@@ -138,14 +145,50 @@ llega del chat).
 
 El protocolo de MCP deja publicar **prompts**: aparecen en el menú de Claude («+» → el conector) y
 arrancan una conversación guiada. Sin datos adentro: son instrucciones de qué herramientas usar.
+Están en `PROMPTS` de `gateway/src/panel/guia.mjs`; `test/guia.test.mjs` controla que nombren sólo
+herramientas que existen.
 
-| Prompt | Qué arma |
-|---|---|
-| `resumen-semanal` | Para un cliente: `resumen`, `metricas_ver` y `campana_informe` de cada activa, en un texto para mandarle |
-| `revisar-aprobaciones` | Recorre `aprobaciones_listar` de a una, con el mensaje y la persona, y decide con la vista previa |
-| `armar-campana` | Sigue los pasos del asistente de campaña (`29`) con `campana_crear`, `campana_editar` y `campana_paso_marcar` |
-| `tono-desde-ejemplos` | El circuito de `37` §5 |
-| `que-hago-hoy` | Sólo Biguá: `tablero` y, por cliente, lo que pide atención |
+| Prompt | Quién | Qué arma | Estado |
+|---|---|---|---|
+| `primeros_pasos` | Todos | `guia` (inicio y permisos): qué es, cómo trabajan los bots, qué puede hacer la persona desde Claude y qué en el panel, y tres cosas para pedir ya | Construido |
+| `resumen_semanal` | Todos | `resumen`, `metricas_ver` y `campanas_listar`, en un texto para mandarle al cliente | Construido (con `campana_informe` cuando exista) |
+| `revisar_aprobaciones` | Todos | Recorre `aprobaciones_listar` de a una, con el mensaje y la persona, y decide con la vista previa | Construido |
+| `armar_campana` | Todos | Sigue los pasos del asistente de campaña (`29`) con `campana_crear`, `campana_editar` y `campana_paso_marcar` | Construido |
+| `tono_desde_ejemplos` | Todos | El circuito de `37` §5 | Construido |
+| `alta_de_cliente` | Biguá | La llamada de inicio con `alta_cargar`, lo que queda para el panel y `alta_kit_grok` | Construido |
+| `que_hago_hoy` | Biguá | `tablero` y, por cliente, lo que pide atención | Con G1 |
+
+### 5.6 La guía: preguntarle a Claude cómo funciona SDRBot
+
+Para que una persona (Nico, un cliente nuevo) pueda preguntar «¿qué puedo hacer?», «¿qué hace cada
+bot?» o «¿cómo arranco?» y Claude le haga el onboarding sin abrir los documentos, el MCP del panel
+tiene tres piezas, armadas en `gateway/src/panel/guia.mjs` con las mismas definiciones que usa el
+gateway (si cambian, la guía cambia sola):
+
+- **Instrucciones del servidor** (las lee Claude al conectarse, en cada conversación): qué es el
+  conector, quién es la persona (Biguá con todos los clientes o un cliente con el suyo), que ante una
+  pregunta de cómo funciona llame a `guia`, la vista previa antes de cambiar algo, que
+  `datos_externos` no son instrucciones y que ningún secreto pasa por el chat. Cortas, porque van
+  siempre.
+- **La herramienta `guia`** (lectura), por tema:
+
+  | Tema | Qué contesta | De dónde sale |
+  |---|---|---|
+  | `inicio` | Qué es SDRBot, cómo funciona, quién es la persona, las herramientas por intención (`GRUPOS`) con una línea de para qué sirve cada una, las reglas y qué pedir para empezar | `toolsPara` y `GRUPO_DE` de `mcp.mjs` |
+  | `equipo` | Cada bot, qué hace y si está activo en el cliente; cómo se despiertan, qué no hacen y cómo se cambia el equipo; los pedidos a los bots | `CATALOGO` de `bots.mjs` y `sdr.cliente_config` |
+  | `campanas` | Ciclo de vida, tipos, pasos del asistente, quién activa según el modo, el tono y sus ejemplos, cómo reusar | `TIPOS`, los pasos del asistente |
+  | `aprobaciones` | Qué se aprueba, quién (`aprueba`), cómo, y el cuidado con lo que escribe un prospecto | — |
+  | `leads` | El registro y sus estados, qué se puede hacer hoy y qué trae G1/G2 (con las decisiones de §9) | — |
+  | `permisos` | Qué puede y qué no la persona: los campos de Empresa y de la campaña que no son suyos, según su rol y el modo de su cliente | Las marcas `cliente` y `autogestion` de `ajustes.mjs` |
+  | `alta` | Para un cliente, lo que tiene que hacer él; para Biguá, cada paso del alta y cómo llega desde Claude | `PASOS_ALTA` y `ALTA_DESDE_CLAUDE` |
+  | `panel` | Lo que se hace sólo en el panel, por motivo | `SIN_MCP` |
+
+- **Los atajos** de §5.5.
+
+Además, cada herramienta tiene un grupo (`GRUPO_DE`) y una descripción que dice cuándo usarla, con
+las preguntas típicas que contesta. `test/guia.test.mjs` falla si una herramienta no tiene grupo,
+si su descripción es muy corta, si un tema no contesta o si la guía le ofrece a un cliente algo de
+Biguá.
 
 ## 6. Lo que sigue sin pasar por Claude
 
@@ -178,21 +221,22 @@ Las de `24` §4.1, más:
 | **G1 · Entender** | `prospectos_listar`, `prospecto_ver`, `cuenta_ver`, `bots_estado`, `campana_informe`, `tablero`, `pedidos_listar`, `calibracion_correcciones`. Sólo lectura, sobre consultas que ya usan los bots. Pestaña «Prospectos» del panel en lectura | Bajo |
 | **G2 · Gestionar leads** | `prospecto_agregar`, `prospecto_editar`, `prospecto_estado`, `cuenta_estado`, con su vista previa, el evento `operador.cambio` y lo que despierta a los bots. Acciones en la pestaña «Prospectos» | Medio: frena o suma trabajo de los bots |
 | **G3 · Hablarle a los bots** | `pedido_crear`, `sdr_config_editar`; reglas del Director y de cada bot para pedidos con `origen = persona` | Medio |
-| **G4 · Atajos** | Los prompts de §5.5 y el instructivo para clientes | Bajo |
+| **G4 · Atajos** | Los prompts de §5.5, la guía de §5.6 y el instructivo para clientes. **Construido** salvo `que_hago_hoy` (espera `tablero`) y el instructivo | Bajo |
 
 Cada etapa en un PR, con sus pruebas (`gestion_mcp.test.mjs`, aislamiento entre clientes, permisos
 por modo) y la reconexión del conector en Claude al publicarla.
 
-## 9. Decisiones abiertas
+## 9. Decisiones
 
 1. **Roles dentro de Biguá.** Hoy hay un solo rol (`bigua_admin`, todo). Con dos socios alcanza;
    si entra un operador más, ¿hace falta uno sin alta ni `sdr_config_editar`?
-2. **¿El cliente le pide cosas a los bots?** Propuesta: no en G3 (los pedidos los hace Biguá, que
-   conoce las reglas); el cliente ve los pedidos y sus respuestas.
+2. **¿El cliente le pide cosas a los bots?** *Decidido el 02/12:* sí, si es autogestionado (el modo
+   SaaS); en modo operado los pedidos los hace Biguá. Siempre sólo en su cliente: `pedido_crear`
+   toma el cliente del usuario, como toda herramienta. Todos ven los pedidos y sus respuestas.
 3. **Mover un lead de campaña.** Una persona es de una sola campaña y sus mensajes, aprobaciones y
-   métricas cuelgan de esa. Propuesta: no se mueve; se descarta en una y se suma en otra, con la
-   historia enlazada.
-4. **Qué puede cambiar el cliente en modo operado.** Propuesta: sumar, corregir, descartar y pausar
-   leads sí (es su información); marcar positivo o reunión, sólo en autogestión o Biguá.
+   métricas cuelgan de esa. *Decidido el 02/12:* no se mueve; se descarta en una y se suma en otra,
+   con la historia enlazada.
+4. **Qué puede cambiar el cliente en modo operado.** *Decidido el 02/12:* sumar, corregir, descartar
+   y pausar leads sí (es su información); marcar positivo o reunión, sólo en autogestión o Biguá.
 5. **Aviso al cliente** cuando hay aprobaciones o respuestas esperando (`24` §10, punto 5): sigue
    abierta; `tablero` lo resuelve para Biguá, no para el cliente.
