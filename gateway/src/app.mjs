@@ -41,6 +41,7 @@ const ADMIN_HEADERS = {
 const STATIC = {
   '/admin': ['index.html', 'text/html; charset=utf-8'],
   '/admin/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/admin/ejemplos.js': ['ejemplos.js', 'text/javascript; charset=utf-8'],
   '/admin/app.css': ['app.css', 'text/css; charset=utf-8'],
 };
 const staticCache = new Map();

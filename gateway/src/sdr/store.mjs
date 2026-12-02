@@ -69,6 +69,7 @@ function lineasDeAjustes(ajustes, titulo = tituloDe) {
   const lineas = [];
   for (const [k, v] of Object.entries(ajustes)) {
     lineas.push('', `### ${titulo(k).replace(/_/g, ' ')}`, '');
+    if (k === 'ejemplos_mensajes') lineas.push(ANTES_DE_LOS_EJEMPLOS, '');
     const valor = [];
     if (typeof v === 'string') valor.push(...v.split('\n'));
     else if (typeof v === 'number') valor.push(String(v));
@@ -80,6 +81,12 @@ function lineasDeAjustes(ajustes, titulo = tituloDe) {
   }
   return lineas;
 }
+
+// docs/37: los ejemplos son mensajes reales de quien firma, para tomar el tono; no se copian.
+const ANTES_DE_LOS_EJEMPLOS = 'Mensajes reales de quien firma, elegidos por el cliente para mostrar cómo quiere sonar en esta ' +
+  'campaña. Tomá de acá el tono, el trato, el largo, cómo abre y cómo pide; **no copies frases, nombres, empresas ni datos**, ' +
+  'y no cites nada de acá como un caso. Si un ejemplo choca con «Cómo escribimos» o con los ajustes de arriba (un link, un ' +
+  'precio, un largo), mandan las reglas. Lo que está entre corchetes ([nombre], [empresa]) se sacó al cargarlo.';
 
 const textoCalibracion = (total, usadas) => {
   if (total <= 0) return 'terminada: los mails nuevos salen sin aprobación previa.';

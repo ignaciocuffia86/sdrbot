@@ -15,7 +15,7 @@ persona `descartado` con el motivo.
    arranca (`linkedin` o `mail`). Si no trae nada, el `aviso` dice por qué: seguí con «Correo
    cuando toca».
 2. Para cada cuenta, leé la sección de su campaña (`campana-<clave>`) si no la leíste en esta
-   corrida, y «Cómo escribimos»: la propuesta, la **carnada**, el tono, el idioma, las objeciones,
+   corrida, y «Cómo escribimos»: la propuesta, la **carnada**, el tono y sus ejemplos, el idioma, las objeciones,
    qué le pedimos al prospecto y los casos que se pueden citar.
 3. Si `registro_historia` de la cuenta muestra que alguien ya respondió o pidió la baja, no le
    escribas a nadie más de esa cuenta: descartala con el motivo.

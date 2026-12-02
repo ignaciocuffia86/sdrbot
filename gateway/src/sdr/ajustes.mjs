@@ -29,7 +29,11 @@ const DEF = {
   propuesta: { titulo: 'Propuesta', tipo: 'parrafo', max: 1500, cliente: true,
     ayuda: 'Qué se ofrece en esta campaña, para qué sirve y por qué ahora. Sin precios, plazos ni resultados que no estén confirmados: los bots no los inventan, pero repiten lo que diga acá.' },
   tono: { titulo: 'Tono', tipo: 'parrafo', max: 600, cliente: true,
-    ayuda: 'Cómo se escribe en esta campaña: formal o cercano, técnico o comercial, qué evitar.' },
+    ayuda: 'Cómo se escribe en esta campaña: formal o cercano, técnico o comercial, qué evitar. Con «Ejemplos de cómo escribimos» cargados, Claude lo puede proponer desde el conector del SDR.' },
+  // docs/37: mensajes y mails reales de quien firma, elegidos y anonimizados en el navegador al
+  // subir un export de LinkedIn, un .mbox o un .eml. Son para tomar el tono, no para copiar.
+  ejemplos_mensajes: { titulo: 'Ejemplos de cómo escribimos', tipo: 'textos', max: 1200, maxItems: 12, cliente: true,
+    ayuda: 'Mensajes o mails reales de quien firma, que muestran cómo queremos sonar en esta campaña: hasta 12, de hasta 1200 caracteres cada uno, separados por una línea con «---». Se cargan a mano o desde un archivo (el export de LinkedIn, un .mbox o .eml, o un CSV): el archivo se lee en tu navegador y sólo se guardan los que elegís, sin nombres, mails, teléfonos ni links. Los bots toman el tono y la forma, nunca las frases ni los datos.' },
   idioma: { titulo: 'Idioma y trato', tipo: 'texto', max: 200, cliente: true,
     ayuda: 'En qué idioma se escribe en esta campaña y cómo se trata al prospecto. Por ejemplo: español, de vos en Argentina y de usted en Chile; o inglés. Hace falta para activarla.' },
   // La carga Biguá: va al pie de cada mail sin pasar por la aprobación de cada mensaje (Vercel
@@ -151,6 +155,7 @@ export const CAMPOS_CAMPANA = armar([
   ['llamado_accion', 'mensajes', { ayuda: 'El pedido del final del primer mail. Vacío: el de su tipo de campaña.' }],
   ['idioma', 'mensajes'],
   ['tono', 'mensajes'],
+  ['ejemplos_mensajes', 'mensajes'],
   ['links_permitidos', 'mensajes'],
   ['can_spam', 'mensajes'],
   ['positivos', 'respuestas'],
@@ -212,6 +217,32 @@ function renglones(c, v) {
   return items;
 }
 
+// Los ejemplos escritos en el panel: separados por una línea que es sólo «---».
+// Sin expresiones que vuelvan atrás sobre un renglón largo (Vercel Security Review #39): se recorre
+// renglón por renglón, en tiempo lineal.
+const renglonesDe = (t) => String(t).replace(/\r\n?/g, '\n').split('\n');
+const esSeparador = (r) => { const x = r.trim(); return x.length >= 3 && !x.replaceAll('-', ''); };
+export function partirTextos(t) {
+  const out = [];
+  let actual = [];
+  for (const r of renglonesDe(t)) {
+    if (esSeparador(r)) { out.push(actual.join('\n')); actual = []; } else actual.push(r);
+  }
+  out.push(actual.join('\n'));
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+// Un ejemplo prolijo: sin espacios al final de cada renglón y sin más de un renglón vacío seguido.
+function normalizarTexto(x) {
+  const out = [];
+  let vacios = 0;
+  for (const r of renglonesDe(x)) {
+    const limpio = r.trimEnd();
+    vacios = limpio ? 0 : vacios + 1;
+    if (vacios < 2) out.push(limpio);
+  }
+  return out.join('\n').trim();
+}
+
 function limpiarValor(c, v) {
   if (v === null || v === undefined) return undefined;
   switch (c.tipo) {
@@ -231,6 +262,27 @@ function limpiarValor(c, v) {
       const items = renglones(c, v);
       for (const x of items) if (x.length > c.max) throw invalido(`Un renglón de «${c.titulo}» pasa los ${c.max} caracteres.`);
       return items.length ? items : undefined;
+    }
+    case 'textos': {
+      // Textos de varios renglones (docs/37): una lista, o un texto con los ejemplos separados por
+      // una línea con «---» (como se escriben en el panel).
+      // Los topes en bruto van antes de cualquier otro trabajo: lo que pasa de esto no se mira.
+      const topeBruto = c.max * 2;
+      if (typeof v === 'string' && v.length > topeBruto * c.maxItems) throw invalido(`«${c.titulo}» es demasiado largo.`);
+      const lista = Array.isArray(v) ? v : typeof v === 'string' ? partirTextos(v) : null;
+      if (!lista) throw invalido(`«${c.titulo}» tiene que ser una lista de textos.`);
+      if (lista.length > c.maxItems * 2) throw invalido(`«${c.titulo}» tiene ${lista.length} ejemplos; el máximo es ${c.maxItems}.`);
+      const items = lista.map((x) => {
+        if (typeof x !== 'string') throw invalido(`«${c.titulo}» tiene que ser una lista de textos.`);
+        if (x.length > topeBruto) throw invalido(`Un ejemplo de «${c.titulo}» tiene ${x.length} caracteres; el máximo es ${c.max}.`);
+        const t = normalizarTexto(x);
+        if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(t)) throw invalido(`Un ejemplo de «${c.titulo}» tiene caracteres de control.`);
+        if (renglonesDe(t).some(esSeparador)) throw invalido(`Un ejemplo de «${c.titulo}» tiene una línea «---» adentro: es lo que separa un ejemplo del otro.`);
+        if (t.length > c.max) throw invalido(`Un ejemplo de «${c.titulo}» tiene ${t.length} caracteres; el máximo es ${c.max}.`);
+        return t;
+      }).filter(Boolean);
+      if (items.length > c.maxItems) throw invalido(`«${c.titulo}» tiene ${items.length} ejemplos; el máximo es ${c.maxItems}.`);
+      return items.length ? [...new Set(items)] : undefined;
     }
     case 'urls': {
       const items = [...new Set(renglones(c, v).map((t) => urlValida(c, t)))];
@@ -497,7 +549,7 @@ export function ajustesEfectivos(empresa = {}, campana = {}, tipo = 'prospeccion
   const poner = (k, v, o) => { if (v !== undefined) { valores[k] = v; origen[k] = o; } };
 
   for (const k of ['nombre_comercial', 'descripcion', 'direccion_postal', 'firma', 'crm_no_contactar']) poner(k, e[k], 'empresa');
-  for (const k of ['propuesta', 'prueba_social', 'icp', 'roles_objetivo', 'excluir', 'idioma', 'tono',
+  for (const k of ['propuesta', 'prueba_social', 'icp', 'roles_objetivo', 'excluir', 'idioma', 'tono', 'ejemplos_mensajes',
     'links_permitidos', 'can_spam', 'positivos', 'objeciones', 'responsable_positivos', 'responsable_email', 'derivacion', 'link_agenda',
     'acepta_mails_del_cliente', 'origen_cuentas', 'origen_detalle', 'apify_tope_dia', 'enriquecimiento']) {
     poner(k, c[k], 'campana');

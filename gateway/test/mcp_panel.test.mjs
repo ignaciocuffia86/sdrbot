@@ -269,6 +269,31 @@ test('herramientas: el cliente ve sólo su cliente; Biguá, todos', async () => 
   assert.equal((await tool(top, 'resumen', { cliente: 'no-existe' })).data.error.code, 'not_found');
 });
 
+test('guía, prompts e instrucciones: el onboarding desde Claude, cada uno con lo suyo', async () => {
+  const { access_token: ta } = await conectar(u.a.email);
+  const { access_token: top } = await conectar(u.op.email);
+  const saludo = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } };
+  const ia = (await mcp(ta, 'initialize', saludo)).body.result;
+  assert.ok(ia.capabilities.prompts, 'anuncia prompts');
+  assert.match(ia.instructions, new RegExp(`cliente ${A}`));
+  assert.match(ia.instructions, /guia/);
+  assert.match((await mcp(top, 'initialize', saludo)).body.result.instructions, /operador de Biguá/);
+
+  const g = await tool(ta, 'guia');
+  assert.equal(g.isError, false);
+  assert.equal(g.data.tema, 'inicio');
+  assert.match(g.data.quien_sos, /modo/);
+  assert.equal((await tool(ta, 'guia', { tema: 'equipo', cliente: B })).data.error.code, 'not_found');
+  assert.equal((await tool(top, 'guia', { tema: 'alta' })).isError, false, 'Biguá, sin cliente, también');
+
+  const pa = (await mcp(ta, 'prompts/list')).body.result.prompts.map((p) => p.name);
+  assert.ok(pa.includes('primeros_pasos') && !pa.includes('alta_de_cliente'));
+  assert.ok((await mcp(top, 'prompts/list')).body.result.prompts.some((p) => p.name === 'alta_de_cliente'));
+  const p = (await mcp(ta, 'prompts/get', { name: 'tono_desde_ejemplos', arguments: { campana: 'principal' } })).body.result;
+  assert.match(p.messages[0].content.text, /«principal»/);
+  assert.ok((await mcp(ta, 'prompts/get', { name: 'alta_de_cliente', arguments: {} })).body.error, 'el alta no es del cliente');
+});
+
 test('lo de terceros va en datos_externos', async () => {
   const { access_token: ta } = await conectar(u.a.email);
   const r = await tool(ta, 'aprobaciones_listar');

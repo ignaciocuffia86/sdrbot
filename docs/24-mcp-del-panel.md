@@ -271,6 +271,7 @@ cambia nada (§4.1).
 
 | Herramienta | Qué hace | Cliente | Biguá |
 |---|---|---|---|
+| `guia` | La ayuda para el onboarding desde Claude (`38` §5.6): qué es SDRBot, el equipo de bots, qué puede hacer la persona según su rol y su modo, campañas, aprobaciones, leads, alta y lo que va por el panel | Sí | Sí |
 | `clientes_listar` | Clientes con su id, nombre, buzones y usuarios | — | Sí |
 | `alta_ver`, `alta_cargar` | El asistente de alta desde Claude: ver los 6 pasos, y cargar o completar un alta con una ficha, con vista previa (§4.4) | — | Sí |
 | `alta_kit_grok` | El archivo para Grok de un cliente: los bots, su contexto, los conectores, el grupo, las routines y la comprobación, sin ninguna clave (`29`) | — | No (lectura) |
@@ -283,7 +284,7 @@ cambia nada (§4.1).
 | `metricas_ver` | Los números del SDR por campaña, carnada, canal, perfil de LinkedIn y buzón, con las respuestas por clasificación (`35` §19). Sin fechas, los últimos 30 días | Sí | Sí |
 | `campana_mensajes_ver` | Los mensajes guardados de una campaña en un cliente con un bot por canal (`35` §16): cuántos por estado y canal, y los últimos con su texto | Sí | Sí |
 | `campana_crear` | Una campaña nueva en borrador, con vista previa de cómo queda y de lo que le faltaría para activarla. Los buzones van por su mail | Sí, los campos de su rol | Sí |
-| `campana_editar` | Cambiar campos de una campaña, con antes y después. Los mismos permisos del panel (`21` §6.2): en modo operado el cliente cambia lo que dice la campaña, no el volumen, los buzones ni la campaña de Dripify | Sí, los campos de su rol | Sí, todos |
+| `campana_editar` | Cambiar campos de una campaña, con antes y después. Los mismos permisos del panel (`21` §6.2): en modo operado el cliente cambia lo que dice la campaña, no el volumen, los buzones ni la campaña de Dripify. Desde el 02/12 también los «Ejemplos de cómo escribimos» y el tono que Claude propone a partir de ellos (`37` §5) | Sí, los campos de su rol | Sí, todos |
 | `campana_estado` | Activar, pausar o terminar. Si le falta algo, no se activa y dice qué. Vista previa con huella obligatoria | En autogestionado | Sí |
 | `campana_duplicar`, `campana_restaurar` | Copia en borrador (así se «reactiva» una terminada); volver lo que dice a una versión del historial | Sí | Sí |
 | `campana_paso_marcar` | El asistente de campaña: un paso o un campo esperando una definición, listo, no aplica o por hacer | Sí | Sí |
@@ -293,13 +294,18 @@ cambia nada (§4.1).
 | `cargas_listar`, `carga_deshacer` | Las cargas (archivos y listas pegadas) y deshacer una, con vista previa de qué sale | Sí | Sí |
 | `buzones_listar`, `buzon_probar`, `buzon_estado` | Estado, prueba de conexión con la contraseña guardada, y pausar o reactivar. **Sin alta ni contraseña** (§4.3) | Sí | Sí |
 | `dominios_ver`, `dominio_verificar`, `dominio_selectores` | SPF, DKIM, DMARC y MX: el último chequeo, volver a chequear, y los selectores DKIM | Sí | Sí |
-| `whatsapp_configurar` | Las reglas del turno de WhatsApp (`22`): número, horario, días, pausas, topes, aprobar primero, reanudar | — | Sí |
+| ~~`whatsapp_configurar`~~ | Ya no está: WhatsApp salió con el diseño v2 (`35`). Lo que falta para gestionar todo desde Claude está en `38` | — | — |
 
 Lo que el panel hace y el MCP no está en `SIN_MCP` (`gateway/src/panel/mcp.mjs`), cada operación con
 su motivo: los secretos (§4.3), lo que no se deshace (borrar un buzón, dar de baja a una persona),
 los enlaces de activación, los archivos (subir un Excel, bajar un informe) y el CRM, que queda para
 después. `gateway/test/asistentes.test.mjs` falla si una ruta nueva del panel no está en una
 herramienta ni en `SIN_MCP`.
+
+Además de las herramientas, el servidor publica sus **instrucciones** (lo que Claude lee al
+conectarse, según quién es la persona) y unos **atajos** (prompts del MCP: primeros pasos, resumen de
+la semana, revisar aprobaciones, armar una campaña, el tono desde ejemplos y, para Biguá, el alta).
+Están en `gateway/src/panel/guia.mjs` y se describen en `38` §5.5 y §5.6.
 
 ### 4.3 Lo que no pasa por el MCP
 

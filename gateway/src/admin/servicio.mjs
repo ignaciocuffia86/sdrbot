@@ -1921,6 +1921,8 @@ export const esquemaCampo = (c) => {
   switch (c.tipo) {
     case 'numero': return { type: 'integer', minimum: c.min, maximum: c.max, ...desc };
     case 'si_no': return { type: 'boolean', ...desc };
+    case 'textos':
+      return { type: 'array', items: { type: 'string', maxLength: c.max }, maxItems: c.maxItems, ...desc };
     case 'lista': case 'urls': case 'derivacion': case 'ids':
       return { type: 'array', items: { type: 'string', maxLength: c.max ?? 300 }, maxItems: c.maxItems ?? 50, ...desc };
     case 'opcion': return { enum: c.opciones, ...desc };

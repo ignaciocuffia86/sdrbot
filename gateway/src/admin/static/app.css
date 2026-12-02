@@ -278,3 +278,11 @@ dialog.ancho { width: min(1000px, 96vw); }
 details.plegado > summary { cursor: pointer; font-weight: 600; }
 details.plegado[open] > summary { margin-bottom: 12px; }
 details.plegado .card { box-shadow: none; border: 0; padding: 0; }
+
+/* Ejemplos de cómo escribimos (docs/37) */
+.stack-sm { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+textarea.textos { font-family: inherit; min-height: 8rem; }
+.ejemplos-lista { max-height: 50vh; overflow-y: auto; }
+.ejemplo-candidato { display: flex; gap: 10px; align-items: flex-start; font-weight: normal; }
+.ejemplo-candidato input { margin-top: 14px; }
+.ejemplo-candidato pre.mensaje { flex: 1; margin: 4px 0; }
