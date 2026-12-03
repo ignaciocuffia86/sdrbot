@@ -355,3 +355,10 @@ textarea.textos { font-family: inherit; min-height: 8rem; }
 details.mas-opciones { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
 details.mas-opciones > summary { cursor: pointer; color: var(--accent); font-size: .9rem; font-weight: 600; }
 details.mas-opciones > summary .muted { font-weight: 400; }
+
+/* Fichas de un campo (ofertas, primer paso, guion; docs/40) */
+.fichas { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.fichas > .stack-sm { width: 100%; }
+details.ficha { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+details.ficha > summary { cursor: pointer; font-weight: 600; }
+details.ficha[open] > summary { margin-bottom: 8px; }

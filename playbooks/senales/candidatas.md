@@ -47,6 +47,12 @@ Para cada empresa, pensando en la propuesta y en «A quién le venden» de la ca
 Con ASCI, lo que no gasta: `resolver_cuentas` (el dominio, si falta), `novedades`, `rotacion`,
 `presencia`, `evidencia`. Anotá la fecha y la URL de lo que encuentres.
 
+Si la campaña trae «Qué averiguar de cada cuenta», buscá cada dato de esa lista (qué sistema usa,
+qué búsquedas tiene abiertas) en su web, sus avisos y sus novedades. Cada uno que encuentres va
+como una señal más de la cuenta, de tipo `dato`, con el dato en el resumen («Core bancario:
+Symitar») y la URL donde se ve como evidencia. Con eso el `redactor` elige la oferta y personaliza.
+**El que no aparece no se guarda ni se supone.**
+
 ## Dejar la candidata
 
 > Con su señal, su evidencia y su tesis.

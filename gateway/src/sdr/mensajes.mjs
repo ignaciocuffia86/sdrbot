@@ -22,6 +22,7 @@ import { quienAtiende, quienEnvia } from './bots.mjs';
 import { hoyEn, insertarEvento, pasoDeEtapa, versionActual } from './store.mjs';
 import { norm, marcadores, textosDeLinkedin } from './textos.mjs';
 import * as secuencia from './secuencia.mjs';
+import * as brief from './brief.mjs';
 
 const asClient = (clientId, fn) => asRole('mailgw_app', clientId, fn);
 const err = (code, msg, status = 409, extra) => new GatewayError(code, msg, status, extra);
@@ -92,6 +93,7 @@ export async function exigirMensaje(clientId, args) {
 function publico(m) {
   return {
     id: m.id, prospecto_id: m.prospecto_id, canal: m.canal, paso: m.paso, estado: m.estado, aprobacion_id: m.aprobacion_id,
+    ...(m.oferta ? { oferta: m.oferta } : {}),
     ...(m.canal === 'mail' ? { asunto: m.asunto, texto: m.texto } : { linkedin: m.linkedin }),
     creado_at: m.creado_at, enviado_at: m.enviado_at,
   };
@@ -165,6 +167,27 @@ export async function guardar(clientId, a, meta) {
       nuevo.texto = String(a.texto).replace(/\r\n/g, '\n').trim();
     }
 
+    // El brief de la campaña (docs/40): con ofertas, el texto se escribe sobre lo que aprobó el
+    // cliente, con una oferta de la campaña, y la misma en toda la secuencia de la persona.
+    const { valores } = enCampana.efectivos(cfg, k);
+    if (brief.ofertasDe(k.ajustes).length && !k.ajustes.brief_aprobacion) {
+      throw err('brief_sin_aprobar', `Lo que dice la campaña ${enCampana.citaNombre(k.nombre)} cambió y espera la aprobación del cliente: no se escriben textos nuevos hasta que el operador la registre.`, 422);
+    }
+    const oferta = brief.ofertaDelMensaje(k.ajustes, a.oferta);
+    if (oferta.error) throw err(oferta.error, oferta.mensaje, 422);
+    if (oferta.clave) {
+      const { rows: otras } = await c.query(
+        `select oferta from sdr.mensaje where client_id = $1 and prospecto_id = $2 and campana_id = $3 and estado <> 'descartado'
+            and oferta is not null and oferta <> $4 limit 1`, [clientId, p.id, k.id, oferta.clave]);
+      if (otras.length) throw err('oferta_distinta', `${p.nombre} ya tiene textos con la oferta «${otras[0].oferta}»: la secuencia de una persona no cambia de oferta.`, 422);
+    }
+    // Una cifra de resultado sólo va si está en lo que el cliente cargó como citable.
+    const sinRespaldo = brief.cifrasSinRespaldo(
+      canal === 'linkedin' ? Object.values(nuevo.linkedin) : [nuevo.asunto ?? '', nuevo.texto], k.ajustes, valores);
+    if (sinRespaldo.length) {
+      throw err('cifra_sin_respaldo', `El texto tiene cifras que no están en lo que la campaña permite citar (propuesta, casos, ofertas): ${sinRespaldo.slice(0, 5).join(', ')}. Sacalas o usá las de la campaña tal cual.`, 422, { cifras: sinRespaldo.slice(0, 10) });
+    }
+
     // Un mensaje en curso por persona y paso; y un paso que ya salió no se escribe de nuevo.
     const { rows: previos } = await c.query(
       `select * from sdr.mensaje where client_id = $1 and prospecto_id = $2 and paso = $3 and estado <> 'descartado' order by creado_at desc limit 1 for update`,
@@ -191,15 +214,15 @@ export async function guardar(clientId, a, meta) {
         : { destinatario: p.email, ...(nuevo.asunto ? { asunto: nuevo.asunto } : {}), texto: nuevo.texto };
       const { rows } = await c.query(
         `insert into sdr.aprobacion (client_id, tipo, prospecto_id, pedida_por, contenido, campana_id) values ($1, 'calibracion_mail', $2, $3, $4, $5) returning id`,
-        [clientId, p.id, meta.bot, JSON.stringify({ ...contenido, datos: { paso: a.paso } }), k.id]);
+        [clientId, p.id, meta.bot, JSON.stringify({ ...contenido, datos: { paso: a.paso, ...(oferta.clave ? { oferta: oferta.clave } : {}) } }), k.id]);
       aprobacion = rows[0].id;
       await insertarEvento(c, clientId, { tipo: 'aprobacion.pedida', prospecto_id: p.id, datos: { aprobacion, tipo: 'calibracion_mail' } }, { ...meta, version });
     }
     const { rows } = await c.query(
-      `insert into sdr.mensaje (client_id, campana_id, prospecto_id, canal, paso, asunto, texto, linkedin, estado, aprobacion_id, escrito_por, corrida, version_reglas, carnada)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning *`,
+      `insert into sdr.mensaje (client_id, campana_id, prospecto_id, canal, paso, asunto, texto, linkedin, estado, aprobacion_id, escrito_por, corrida, version_reglas, carnada, oferta)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) returning *`,
       [clientId, k.id, p.id, canal, a.paso, nuevo.asunto, nuevo.texto, nuevo.linkedin ? JSON.stringify(nuevo.linkedin) : null,
-        aprobacion ? 'para_aprobar' : 'listo', aprobacion, meta.bot, meta.corrida ?? null, version, k.ajustes?.carnada ?? null]);
+        aprobacion ? 'para_aprobar' : 'listo', aprobacion, meta.bot, meta.corrida ?? null, version, k.ajustes?.carnada ?? null, oferta.clave]);
     return {
       repetido: false, mensaje: publico(rows[0]),
       nota: aprobacion

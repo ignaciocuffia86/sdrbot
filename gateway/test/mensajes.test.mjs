@@ -310,3 +310,30 @@ test('el panel muestra los mensajes de la campaña, y otro cliente no los ve ni 
   const dejar = await call(tok.v, 'trabajo_dejar', { items: [{ id: k.id, etapa: 'con_textos' }], ...REDACTOR });
   assert.equal(dejar.data.resultados[0].ok, false, 'sin reserva no pasa a con_textos');
 });
+
+test('el brief de la campaña: la oferta de cada persona, la aprobación del cliente y las cifras (docs/40)', async () => {
+  // Una cifra que la campaña no permite citar no pasa, tenga ofertas o no.
+  const mail = { prospecto_id: P.ana.id, paso: 'mail-1', asunto: 'Una idea', ...REDACTOR };
+  const cifra = await falla(tok.m, 'mensaje_guardar', { ...mail, texto: 'Ana, bajamos 83% el tiempo de originación.' }, 'cifra_sin_respaldo');
+  assert.match(JSON.stringify(cifra), /83%/);
+
+  const ofertas = [{ clave: 'los', nombre: 'Integración de LOS', dolor: 'd', solucion: 's', beneficios: 'Hasta 83% menos de tiempo' },
+    { clave: 'core', nombre: 'Modernización del core', dolor: 'd', solucion: 's' }];
+  const poner = (aj) => sql(`update sdr.campana set ajustes = ajustes || $2::jsonb where id = $1`, [principal, JSON.stringify(aj)]);
+  // Con ofertas y sin la aprobación del cliente, no se escribe.
+  await poner({ ofertas, oferta_entrada: 'los' });
+  await falla(tok.m, 'mensaje_guardar', { ...mail, texto: 'Hola Ana.', oferta: 'los' }, 'brief_sin_aprobar');
+  await poner({ brief_aprobacion: 'Lara, 05/12, por mail' });
+  // Con varias, el redactor dice cuál eligió, y es una de la campaña.
+  await falla(tok.m, 'mensaje_guardar', { ...mail, texto: 'Hola Ana.' }, 'falta_oferta');
+  await falla(tok.m, 'mensaje_guardar', { ...mail, texto: 'Hola Ana.', oferta: 'otra' }, 'oferta_desconocida');
+  // La cifra de la oferta ya se puede citar; otra, no.
+  await falla(tok.m, 'mensaje_guardar', { ...mail, texto: 'Ana, 900% de crecimiento.', oferta: 'los' }, 'cifra_sin_respaldo');
+  // Guardado con su oferta; el paso siguiente de la misma persona no cambia de oferta.
+  const g = await ok(tok.m, 'mensaje_guardar', { ...mail, texto: 'Ana, hasta 83% menos de tiempo.', oferta: 'core' });
+  assert.equal(g.mensaje.oferta, 'core');
+  const { rows: [fila] } = await sql(`select oferta from sdr.mensaje where id = $1`, [g.mensaje.id]);
+  assert.equal(fila.oferta, 'core');
+  await falla(tok.m, 'mensaje_guardar', { ...mail, paso: 'mail-2', texto: 'Ana, vuelvo sobre esto.', oferta: 'los' }, 'oferta_distinta');
+  await sql(`update sdr.campana set ajustes = ajustes - 'ofertas' - 'oferta_entrada' - 'brief_aprobacion' where id = $1`, [principal]);
+});

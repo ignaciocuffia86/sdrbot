@@ -19,7 +19,7 @@ test('ajustes: cada campo vive en su nivel', () => {
   // los interesados son de cada campaña.
   assert.deepEqual(claves(CAMPOS_EMPRESA), ['nombre_comercial', 'descripcion', 'direccion_postal', 'firma', 'acepta_mails_extrapolados',
     'crm_no_contactar']);
-  assert.deepEqual(claves(CAMPOS_CAMPANA), ['propuesta', 'carnada', 'prueba_social', 'icp', 'roles_objetivo', 'excluir', 'origen_cuentas', 'origen_detalle', 'apify_tope_dia', 'enriquecimiento', 'llamado_accion', 'idioma', 'tono', 'ejemplos_mensajes', 'links_permitidos', 'can_spam', 'positivos', 'objeciones',
+  assert.deepEqual(claves(CAMPOS_CAMPANA), ['propuesta', 'carnada', 'prueba_social', 'ofertas', 'oferta_entrada', 'brief_aprobacion', 'icp', 'roles_objetivo', 'excluir', 'datos_a_investigar', 'origen_cuentas', 'origen_detalle', 'apify_tope_dia', 'enriquecimiento', 'llamado_accion', 'primer_paso', 'guion', 'idioma', 'tono', 'ejemplos_mensajes', 'vocabulario', 'links_permitidos', 'can_spam', 'positivos', 'objeciones',
     'responsable_positivos', 'responsable_email', 'derivacion', 'link_agenda', 'acepta_mails_extrapolados', 'acepta_mails_del_cliente',
     'canales', 'mails_secuencia', 'dias_entre_mails', 'dias_sin_aceptar', 'dias_sin_responder']);
   for (const k of ['tono', 'idioma', 'prueba_social', 'excluir', 'objeciones', 'responsable_positivos', 'responsable_email', 'derivacion', 'link_agenda']) {

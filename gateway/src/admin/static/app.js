@@ -897,6 +897,7 @@ function campoInput(c, valor) {
       placeholder: `[LinkedIn · abrió la conversación · tuvo respuesta]\nHola [nombre], …\n${SdrEjemplos.SEPARADOR}\n[Mail]\nAsunto: …\n…` },
     Array.isArray(valor) ? SdrEjemplos.unir(valor) : (valor ?? ''));
   }
+  if (c.tipo === 'fichas') return fichasInput(c, valor);
   if (c.tipo === 'numero') return h('input', { name: c.clave, type: 'number', min: c.min, max: c.max, value: valor ?? '', disabled: dis });
   if (c.tipo === 'si_no') {
     return h('label', { class: 'check' }, h('input', { name: c.clave, type: 'checkbox', checked: valor === true, disabled: dis }), 'Sí');
@@ -911,10 +912,45 @@ function campoInput(c, valor) {
   return h('input', { name: c.clave, maxlength: c.max, value: valor ?? '', disabled: dis });
 }
 
+// Un campo de fichas (docs/40): una tarjeta por ficha, con sus campos, «Quitar» y «Agregar».
+function fichasInput(c, valor) {
+  const lista = h('div', { class: 'stack-sm' });
+  const cabeza = c.campos[0];
+  const tarjeta = (f = {}, abierta = false) => {
+    const titulo = h('span', {}, f[cabeza.clave] ? (cabeza.etiquetas?.[f[cabeza.clave]] ?? f[cabeza.clave]) : `(nueva)`);
+    const cuerpo = c.campos.map((s) => {
+      const input = campoInput({ ...s, clave: `${c.clave}·${s.clave}`, editable: c.editable }, f[s.clave]);
+      input.dataset.sub = s.clave;
+      if (s === cabeza) input.addEventListener('input', () => { titulo.textContent = input.selectedOptions?.[0]?.textContent ?? (input.value || '(nueva)'); });
+      return field(s.requerido ? `${s.titulo} *` : s.titulo, input, s.ayuda);
+    });
+    const quitar = c.editable ? h('button', { type: 'button', class: 'sm link', onclick: () => card.remove() }, 'Quitar') : null;
+    const card = h('details', { class: 'ficha', open: abierta }, h('summary', {}, titulo), h('div', { class: 'stack-sm' }, cuerpo, quitar));
+    return card;
+  };
+  for (const f of valor ?? []) lista.append(tarjeta(f));
+  const agregar = c.editable ? h('button', { type: 'button', class: 'sm', onclick: () => {
+    if (lista.children.length >= c.maxItems) return toast(`Hasta ${c.maxItems}.`);
+    lista.append(tarjeta({}, true));
+  } }, '+ Agregar') : null;
+  return h('div', { class: 'fichas', 'data-fichas': c.clave }, lista,
+    !(valor ?? []).length && !c.editable ? h('div', { class: 'small muted' }, '(ninguna)') : null, agregar);
+}
+function leerFichas(form, c) {
+  const cont = form.querySelector(`[data-fichas="${c.clave}"]`);
+  if (!cont) return undefined;
+  return [...cont.querySelectorAll('details.ficha')].map((card) => {
+    const f = {};
+    for (const el of card.querySelectorAll('[data-sub]')) if (el.value.trim()) f[el.dataset.sub] = el.value.trim();
+    return f;
+  }).filter((f) => Object.keys(f).length);
+}
+
 function leerCampos(form, campos) {
   const out = {};
   for (const c of campos) {
     if (!c.editable) continue;
+    if (c.tipo === 'fichas') { const v = leerFichas(form, c); if (v) out[c.clave] = v; continue; }
     const el = form.elements[c.clave];
     if (!el) continue;
     if (c.tipo === 'si_no') out[c.clave] = el.checked;
@@ -1046,7 +1082,7 @@ async function campanasView({ clientId, bigua, base, reload }) {
 }
 
 const valorTexto = (v) => (v === undefined || v === null || v === '' ? '(vacío)'
-  : Array.isArray(v) ? v.join(' · ') : typeof v === 'boolean' ? (v ? 'Sí' : 'No') : String(v));
+  : Array.isArray(v) ? v.map((x) => (x && typeof x === 'object' ? (x.nombre ?? x.paso ?? JSON.stringify(x)) : x)).join(' · ') : typeof v === 'boolean' ? (v ? 'Sí' : 'No') : String(v));
 
 // Un campo de la campaña. Los que se heredan de Empresa (si se aceptan mails deducidos) muestran el
 // valor de Empresa hasta que se cambian para esta campaña. Lo demás es sólo de la campaña.
@@ -3051,7 +3087,7 @@ const PASOS_CAMPANA = [
   { clave: 'objetivo', titulo: 'Objetivo', bloques: ['objetivo'],
     guia: 'Qué se busca con esta campaña: prospectar por una señal o trabajar una lista de cuentas del cliente. El nombre y, si tiene, las fechas.' },
   { clave: 'audiencia', titulo: 'Para quién', bloques: ['audiencia'],
-    guia: 'A quién se le escribe: país, industrias, tamaño, los cargos y la señal que dispara el primer contacto. Qué tipos de empresa y cargos se evitan en esta campaña (las empresas puntuales van en «No contactar», en Empresa, y valen para todas).' },
+    guia: 'A quién se le escribe: país, industrias, tamaño, los cargos y la señal que dispara el primer contacto. Qué tipos de empresa y cargos se evitan en esta campaña (las empresas puntuales van en «No contactar», en Empresa, y valen para todas). En «Más opciones», qué averiguar de cada cuenta para elegir la oferta y personalizar el mensaje.' },
   { clave: 'fuentes', titulo: 'Fuentes', bloques: ['fuentes'],
     guia: 'De dónde salen las cuentas (un actor de Apify o el HubSpot del cliente; hace falta para activarla) y los contactos. El detalle va con los nombres del cliente: su lista, propiedad o valor en HubSpot, o el actor y la búsqueda de Apify. Lo carga Biguá.' },
   // Las cuentas que vienen de un archivo (docs/27): en una «Lista del cliente», las que se prospectan
@@ -3059,9 +3095,9 @@ const PASOS_CAMPANA = [
   { clave: 'cuentas', titulo: 'Cuentas', bloques: ['lista'], archivo: true,
     guia: 'Las empresas que el cliente ya tiene identificadas, desde un Excel o un CSV.' },
   { clave: 'propuesta', titulo: 'Qué ofrecemos', bloques: ['propuesta'],
-    guia: 'Qué se ofrece en esta campaña, para qué sirve y por qué ahora, y los casos y datos que se pueden citar, con su fuente. Si otra campaña ya los tiene, conviene duplicarla.' },
+    guia: 'Qué se ofrece en esta campaña, para qué sirve y por qué ahora, y los casos y datos que se pueden citar, con su fuente. Si otra campaña ya los tiene, conviene duplicarla. Si la campaña vende más de una cosa (docs/40), en «Más opciones» va una ficha por oferta, cuál es la de entrada y, cuando el cliente aprobó todo, quién lo aprobó y cuándo.' },
   { clave: 'mensajes', titulo: 'Mensaje y llamado a la acción', bloques: ['mensajes'],
-    guia: 'En qué idioma y con qué tono se escribe en esta campaña (el idioma hace falta para activarla), qué se le pide al prospecto al final del primer mail, qué links pueden ir y, si va a EE.UU., el pie de CAN-SPAM (dirección postal y baja, en el idioma de la campaña).' },
+    guia: 'En qué idioma y con qué tono se escribe en esta campaña (el idioma hace falta para activarla), qué se le pide al prospecto al final del primer mail, qué links pueden ir y, si va a EE.UU., el pie de CAN-SPAM (dirección postal y baja, en el idioma de la campaña). En «Más opciones»: el primer paso que se puede ofrecer (una demo, un assessment), el guion de la secuencia y el vocabulario del rubro.' },
   { clave: 'respuestas', titulo: 'Respuestas e interesados', bloques: ['respuestas'],
     guia: 'Qué cuenta como positivo en esta campaña, las objeciones con su respuesta y quién toma a los interesados: su nombre y su casilla del dominio principal, que va en copia (docs/26), y el link de agenda. Si depende del interesado (un AM por país, por vertical), cada responsable con su condición en «Otros responsables».' },
   { clave: 'canales', titulo: 'Canales y ritmo', bloques: ['ritmo', 'avanzado'],

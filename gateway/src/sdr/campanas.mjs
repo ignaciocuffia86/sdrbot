@@ -311,12 +311,14 @@ export async function duplicar(c, clientId, id, { nombre } = {}, { user }) {
   const base = propio ? nombre : `${String(k.nombre).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim()} (copia)`.slice(0, 120);
   const { nombre: nuevoNombre } = aplicarColumnasCampana(null, { nombre: base }, { esBigua: true });
   const clave = await claveNueva(c, clientId, nuevoNombre);
+  // La aprobación del cliente es de la campaña que aprobó (docs/40 §4): la copia la pide de nuevo.
+  const { brief_aprobacion: _, ...ajustes } = k.ajustes ?? {};
   const { rows } = await c.query(
     `insert into sdr.campana (client_id, clave, nombre, tipo, ajustes, cuentas_por_dia, duplicada_de, dripify_perfil)
      values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
-    [clientId, clave, nuevoNombre, k.tipo, JSON.stringify(k.ajustes), k.cuentas_por_dia, k.id, k.dripify_perfil ?? null]);
+    [clientId, clave, nuevoNombre, k.tipo, JSON.stringify(ajustes), k.cuentas_por_dia, k.id, k.dripify_perfil ?? null]);
   const nuevo = rows[0].id;
   if (k.buzones.length) await ponerBuzones(c, clientId, nuevo, k.buzones);
-  await historial(c, clientId, nuevo, k.ajustes, ['creada'], user, `Copia de «${k.nombre}»`);
+  await historial(c, clientId, nuevo, ajustes, ['creada'], user, `Copia de «${k.nombre}»`);
   return { id: nuevo, clave, de: k.nombre };
 }

@@ -105,7 +105,55 @@ const DEF = {
     ayuda: 'Con los nombres del HubSpot del cliente, un criterio por renglón: clientes actuales, pipeline abierto, cuentas que trabaja otro proveedor y contactos marcados «No contactar», cada uno con su lista o su propiedad y valor. Por ejemplo «Clientes actuales: empresas con lifecyclestage = customer». Con esto guardian_crm sincroniza «No contactar» cada mañana; vacío, no sincroniza.' },
   acepta_mails_del_cliente: { opcional: true, titulo: 'Acepta los mails del archivo', tipo: 'si_no', autogestion: true,
     ayuda: 'En una campaña «Lista del cliente»: si el primer mail puede ir al mail que trae el archivo, sin verificarlo. Si no dice nada, sí.' },
+  // El brief de la campaña (docs/40): lo que el cliente manda en presentaciones, one-pagers y guiones,
+  // cargado en fichas y aprobado por él. El redactor elige una oferta por persona y sigue el guion;
+  // el gateway controla que la oferta sea de la campaña y que las cifras estén entre lo citable.
+  ofertas: { opcional: true, titulo: 'Ofertas', tipo: 'fichas', maxItems: 12, unico: 'clave', cliente: true,
+    ayuda: 'Cuando la campaña vende más de una cosa: una ficha por oferta. El redactor elige una por persona, según su cargo y lo que se encontró de la cuenta, y la mantiene en toda la secuencia. Sin precios, plazos ni resultados que no estén confirmados.',
+    campos: [
+      { clave: 'nombre', titulo: 'Nombre', tipo: 'texto', max: 80, requerido: true },
+      { clave: 'clave', titulo: 'Clave', tipo: 'texto', max: 40, slug: true,
+        ayuda: 'Corta, en minúsculas y con guiones. Vacía, sale del nombre. Las métricas se abren por esta clave.' },
+      { clave: 'dolor', titulo: 'Problema que resuelve', tipo: 'parrafo', max: 400, requerido: true,
+        ayuda: 'Como lo diría el prospecto.' },
+      { clave: 'solucion', titulo: 'Qué hacemos', tipo: 'parrafo', max: 400, requerido: true },
+      { clave: 'beneficios', titulo: 'Qué gana', tipo: 'parrafo', max: 400 },
+      { clave: 'para_quien', titulo: 'A qué cargos les habla', tipo: 'texto', max: 200 },
+      { clave: 'cuando', titulo: 'Cuándo usarla', tipo: 'parrafo', max: 300,
+        ayuda: 'Qué tiene que verse en la cuenta: una búsqueda abierta, un sistema, un tipo de empresa.' },
+      { clave: 'gancho', titulo: 'Pregunta de entrada', tipo: 'texto', max: 200 },
+    ] },
+  oferta_entrada: { opcional: true, titulo: 'Oferta de entrada', tipo: 'texto', max: 40, cliente: true,
+    ayuda: 'La clave de la oferta que se usa cuando nada de la cuenta apunta a otra. Con más de una oferta, hace falta para activar la campaña.' },
+  primer_paso: { opcional: true, titulo: 'Primer paso que se puede ofrecer', tipo: 'fichas', maxItems: 3, unico: 'nombre', cliente: true,
+    ayuda: 'Una demo, un assessment, un diagnóstico: algo concreto y de bajo riesgo para ofrecer antes de una reunión de venta. El redactor lo ofrece recién desde el paso que diga la ficha, con lo que incluye y sus condiciones tal cual.',
+    campos: [
+      { clave: 'nombre', titulo: 'Nombre', tipo: 'texto', max: 80, requerido: true },
+      { clave: 'que_incluye', titulo: 'Qué incluye', tipo: 'parrafo', max: 400, requerido: true,
+        ayuda: 'Duración, qué se lleva el prospecto, qué no hace falta de su lado.' },
+      { clave: 'condiciones', titulo: 'Condiciones', tipo: 'texto', max: 200,
+        ayuda: 'Si tiene costo, cupo o requisitos. Vacío: no se promete que sea gratis.' },
+      { clave: 'desde', titulo: 'Desde qué paso se ofrece', tipo: 'opcion', opciones: ['mail-1', 'mail-2', 'mail-3', 'respuesta'],
+        etiquetas: { 'mail-1': 'Desde el primer mail', 'mail-2': 'Desde el segundo mail', 'mail-3': 'En el último mail', respuesta: 'Sólo al responder a un interesado' } },
+    ] },
+  guion: { opcional: true, titulo: 'Guion de la secuencia', tipo: 'fichas', maxItems: 6, unico: 'paso', cliente: true,
+    ayuda: 'Qué busca cada paso, en una o dos líneas: por ejemplo, el primer mail plantea el problema, el segundo trae un dato del rubro y el tercero ofrece el primer paso. El redactor escribe cada texto de cero siguiendo esta intención.',
+    campos: [
+      { clave: 'paso', titulo: 'Paso', tipo: 'opcion', requerido: true, opciones: ['linkedin-nota', 'linkedin-1', 'linkedin-2', 'mail-1', 'mail-2', 'mail-3'],
+        etiquetas: { 'linkedin-nota': 'LinkedIn: nota de la invitación', 'linkedin-1': 'LinkedIn: mensaje 1', 'linkedin-2': 'LinkedIn: mensaje 2', 'mail-1': 'Mail 1', 'mail-2': 'Mail 2', 'mail-3': 'Mail 3' } },
+      { clave: 'intencion', titulo: 'Qué busca', tipo: 'parrafo', max: 300, requerido: true },
+    ] },
+  vocabulario: { opcional: true, titulo: 'Vocabulario del rubro y lo que no se dice', tipo: 'lista', max: 200, maxItems: 20, cliente: true,
+    ayuda: 'Uno por renglón: «members, no customers», «no nombrar competidores», «nunca "rip and replace"».' },
+  datos_a_investigar: { opcional: true, titulo: 'Qué averiguar de cada cuenta', tipo: 'lista', max: 200, maxItems: 12, cliente: true,
+    ayuda: 'Uno por renglón: lo que sirve para elegir la oferta y personalizar el mensaje, por ejemplo «qué core bancario usa» o «si tiene búsquedas abiertas de integraciones». Lo busca senales al investigar; si no aparece, no se supone.' },
+  brief_aprobacion: { opcional: true, titulo: 'Aprobación del cliente', tipo: 'texto', max: 200, cliente: false,
+    ayuda: 'Quién del cliente aprobó lo que dice esta campaña, cuándo y por qué medio: «Lara Gómez, 05/12, por mail». Con ofertas cargadas, hace falta para activarla y para que el redactor escriba. Se borra sola si cambia la propuesta, los casos, las ofertas, el primer paso, el guion o el vocabulario: hay que volver a registrarla.' },
 };
+
+// Lo que el cliente aprueba de una campaña con ofertas (docs/40): si cambia, la aprobación se cae.
+export const CAMPOS_DEL_BRIEF = ['propuesta', 'prueba_social', 'ofertas', 'oferta_entrada', 'primer_paso', 'guion', 'vocabulario'];
+export const definicionDe = (k) => DEF[k];
 
 const armar = (lista) => lista.map(([clave, bloque, extra = {}]) => ({ clave, bloque, ...DEF[clave], ...extra }));
 
@@ -133,10 +181,10 @@ export const CAMPOS_EMPRESA = armar([
 // Las secciones del editor de la campaña (docs/21 §3.2).
 export const BLOQUES_CAMPANA = [
   { clave: 'objetivo', titulo: 'Objetivo', ayuda: 'Tipo, estado y fechas.' },
-  { clave: 'propuesta', titulo: 'Propuesta', ayuda: 'Qué se ofrece en esta campaña y qué casos se citan.' },
+  { clave: 'propuesta', titulo: 'Propuesta', ayuda: 'Qué se ofrece en esta campaña, sus ofertas si son varias, y qué casos se citan.' },
   { clave: 'audiencia', titulo: 'Audiencia', ayuda: 'A quién se le escribe, a quién no y qué dispara el primer contacto. «No contactar», en Empresa, vale además para todas las campañas.' },
   { clave: 'fuentes', titulo: 'Fuentes', ayuda: 'De dónde salen las cuentas y los contactos: un actor de Apify o el HubSpot del cliente, con el detalle en las palabras del cliente. Lo configura Biguá.' },
-  { clave: 'mensajes', titulo: 'Mensajes', ayuda: 'En qué idioma y con qué tono se escribe, qué se le pide al prospecto y qué links pueden ir.' },
+  { clave: 'mensajes', titulo: 'Mensajes', ayuda: 'En qué idioma y con qué tono se escribe, qué se le pide al prospecto, qué primer paso se le puede ofrecer y qué links pueden ir.' },
   { clave: 'respuestas', titulo: 'Respuestas', ayuda: 'Qué es positivo, las objeciones y quién toma a los interesados.' },
   { clave: 'ritmo', titulo: 'Canales y ritmo', ayuda: 'Por qué canales sale y cómo es la secuencia, los buzones, el perfil de LinkedIn y el volumen.' },
   { clave: 'avanzado', titulo: 'Avanzado', ayuda: 'Lo que ajusta Biguá.' },
@@ -151,17 +199,24 @@ export const CAMPOS_CAMPANA = armar([
   ['propuesta', 'propuesta'],
   ['carnada', 'propuesta'],
   ['prueba_social', 'propuesta'],
+  ['ofertas', 'propuesta'],
+  ['oferta_entrada', 'propuesta'],
+  ['brief_aprobacion', 'propuesta'],
   ['icp', 'audiencia'],
   ['roles_objetivo', 'audiencia'],
   ['excluir', 'audiencia'],
+  ['datos_a_investigar', 'audiencia'],
   ['origen_cuentas', 'fuentes'],
   ['origen_detalle', 'fuentes'],
   ['apify_tope_dia', 'fuentes'],
   ['enriquecimiento', 'fuentes'],
   ['llamado_accion', 'mensajes', { ayuda: 'El pedido del final del primer mail. Vacío: el de su tipo de campaña.' }],
+  ['primer_paso', 'mensajes'],
+  ['guion', 'mensajes'],
   ['idioma', 'mensajes'],
   ['tono', 'mensajes'],
   ['ejemplos_mensajes', 'mensajes'],
+  ['vocabulario', 'mensajes'],
   ['links_permitidos', 'mensajes'],
   ['can_spam', 'mensajes'],
   ['positivos', 'respuestas'],
@@ -251,6 +306,10 @@ function normalizarTexto(x) {
   return out.join('\n').trim();
 }
 
+// Una clave corta: minúsculas, números y guiones («HELOC DTI Optimizer» → «heloc-dti-optimizer»).
+export const slug = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
 function limpiarValor(c, v) {
   if (v === null || v === undefined) return undefined;
   switch (c.tipo) {
@@ -338,6 +397,40 @@ function limpiarValor(c, v) {
         throw invalido(`«${c.titulo}» es una fecha AAAA-MM-DD.`);
       }
       return v;
+    }
+    case 'fichas': {
+      // Una lista de fichas con sus campos (docs/40). Una ficha vacía no cuenta.
+      if (!Array.isArray(v)) throw invalido(`«${c.titulo}» es una lista de fichas.`);
+      if (v.length > c.maxItems * 2) throw invalido(`«${c.titulo}» va hasta ${c.maxItems}.`);
+      const fichas = [];
+      for (const x of v) {
+        if (!x || typeof x !== 'object' || Array.isArray(x)) throw invalido(`Cada ficha de «${c.titulo}» lleva sus campos.`);
+        const ajena = Object.keys(x).find((k) => !c.campos.some((s) => s.clave === k));
+        if (ajena) throw invalido(`«${c.titulo}» no tiene el campo «${ajena.slice(0, 40)}».`);
+        const f = {};
+        for (const s of c.campos) {
+          const limpio = limpiarValor({ ...s, titulo: `${s.titulo} (${c.titulo})` }, x[s.clave] === '' ? undefined : x[s.clave]);
+          if (limpio !== undefined) f[s.clave] = limpio;
+        }
+        if (!Object.keys(f).length) continue;
+        for (const s of c.campos.filter((y) => y.slug)) {
+          f[s.clave] = slug(f[s.clave] ?? f.nombre ?? '').slice(0, s.max);
+          if (!f[s.clave]) throw invalido(`Una ficha de «${c.titulo}» necesita nombre.`);
+        }
+        const falta = c.campos.find((s) => s.requerido && f[s.clave] === undefined);
+        if (falta) throw invalido(`A una ficha de «${c.titulo}»${f.nombre ? ` («${f.nombre}»)` : ''} le falta «${falta.titulo}».`);
+        fichas.push(Object.fromEntries(c.campos.filter((s) => f[s.clave] !== undefined).map((s) => [s.clave, f[s.clave]])));
+      }
+      if (fichas.length > c.maxItems) throw invalido(`«${c.titulo}» va hasta ${c.maxItems}.`);
+      if (c.unico) {
+        const vistos = new Set();
+        for (const f of fichas) {
+          const k = String(f[c.unico] ?? '').toLowerCase();
+          if (vistos.has(k)) throw invalido(`«${c.titulo}» tiene dos fichas con el mismo ${c.campos.find((s) => s.clave === c.unico).titulo.toLowerCase()}: «${f[c.unico]}».`);
+          vistos.add(k);
+        }
+      }
+      return fichas.length ? fichas : undefined;
     }
     case 'ids': {
       if (!Array.isArray(v)) throw invalido(`«${c.titulo}» es una lista.`);
@@ -427,7 +520,25 @@ export const FORMULARIO_EMPRESA = { bloques: BLOQUES_EMPRESA, campos: CAMPOS_EMP
 export const ordenarEmpresa = (a) => ordenarSegun(CAMPOS_EMPRESA, a);
 
 // Los ajustes de una campaña.
-export const aplicarCambiosCampana = (actuales, cambios, permiso) => aplicar(CAMPOS_CAMPANA, actuales, cambios, permiso);
+export function aplicarCambiosCampana(actuales, cambios, permiso) {
+  const nuevo = aplicar(CAMPOS_CAMPANA, actuales, cambios, permiso);
+  // La oferta de entrada es una de las ofertas (docs/40 §3).
+  if (nuevo.oferta_entrada !== undefined) {
+    nuevo.oferta_entrada = slug(nuevo.oferta_entrada);
+    const claves = (nuevo.ofertas ?? []).map((o) => o.clave);
+    if (!claves.includes(nuevo.oferta_entrada)) {
+      throw invalido(claves.length
+        ? `«${DEF.oferta_entrada.titulo}» tiene que ser la clave de una de las ofertas: ${claves.join(', ')}.`
+        : `«${DEF.oferta_entrada.titulo}» va con las ofertas cargadas.`);
+    }
+  }
+  // Lo que el cliente aprobó cambió: la aprobación se cae, salvo que este mismo cambio registre otra.
+  if (nuevo.brief_aprobacion !== undefined && igual(nuevo.brief_aprobacion, actuales?.brief_aprobacion)
+      && CAMPOS_DEL_BRIEF.some((k) => !igual(nuevo[k], actuales?.[k]))) {
+    delete nuevo.brief_aprobacion;
+  }
+  return nuevo;
+}
 export const ordenarCampana = (a) => ordenarSegun(CAMPOS_CAMPANA, a);
 
 // Las columnas de una campaña (nombre, tipo, estado, fechas, buzones, volumen, Dripify,
@@ -507,6 +618,11 @@ export function faltantesParaActivar(campana, empresa = {}, bots) {
   const faltan = [];
   const falta = (bloque, clave, mensaje) => faltan.push({ bloque, clave, mensaje });
   if (!a.propuesta) falta('propuesta', 'propuesta', 'Falta la propuesta de la campaña.');
+  // Con ofertas (docs/40): cuál es la de entrada y la aprobación del cliente de lo que se va a decir.
+  if (a.ofertas?.length) {
+    if (a.ofertas.length > 1 && !a.oferta_entrada) falta('propuesta', 'oferta_entrada', 'Falta elegir la oferta de entrada: la que se usa cuando nada de la cuenta apunta a otra.');
+    if (!a.brief_aprobacion) falta('propuesta', 'brief_aprobacion', 'Falta registrar la aprobación del cliente de lo que dice la campaña (quién, cuándo y por qué medio).');
+  }
   if (!a.roles_objetivo?.length) falta('audiencia', 'roles_objetivo', 'Faltan los cargos a los que se escribe.');
   if (tipo.lista) {
     // Al menos una cuenta cargada (campana.cuentas_de_lista la cuenta quien llama; sin el dato, no se exige).
@@ -559,7 +675,8 @@ export function ajustesEfectivos(empresa = {}, campana = {}, tipo = 'prospeccion
   const poner = (k, v, o) => { if (v !== undefined) { valores[k] = v; origen[k] = o; } };
 
   for (const k of ['nombre_comercial', 'descripcion', 'direccion_postal', 'firma', 'crm_no_contactar']) poner(k, e[k], 'empresa');
-  for (const k of ['propuesta', 'prueba_social', 'icp', 'roles_objetivo', 'excluir', 'idioma', 'tono', 'ejemplos_mensajes',
+  for (const k of ['propuesta', 'prueba_social', 'ofertas', 'oferta_entrada', 'icp', 'roles_objetivo', 'excluir', 'datos_a_investigar',
+    'primer_paso', 'guion', 'idioma', 'tono', 'ejemplos_mensajes', 'vocabulario',
     'links_permitidos', 'can_spam', 'positivos', 'objeciones', 'responsable_positivos', 'responsable_email', 'derivacion', 'link_agenda',
     'acepta_mails_del_cliente', 'origen_cuentas', 'origen_detalle', 'apify_tope_dia', 'enriquecimiento']) {
     poner(k, c[k], 'campana');

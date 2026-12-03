@@ -6,7 +6,7 @@
 
 import { asRole, asOwner } from '../store.mjs';
 import { errors, GatewayError } from '../errors.mjs';
-import { CAMPOS_CAMPANA, CAMPOS_EMPRESA, idiomaCorto, leerRegla, ordenarEmpresa, pieDelMail, tituloCampana, tituloDe } from './ajustes.mjs';
+import { CAMPOS_CAMPANA, CAMPOS_EMPRESA, definicionDe, idiomaCorto, leerRegla, ordenarEmpresa, pieDelMail, tituloCampana, tituloDe } from './ajustes.mjs';
 import * as noContactar from './no_contactar.mjs';
 import * as enCampana from './en_campana.mjs';
 import { BOTS, BOTS_POR_DEFECTO, esProductor, produce, productoresDe } from './bots.mjs';
@@ -70,10 +70,12 @@ function lineasDeAjustes(ajustes, titulo = tituloDe) {
   for (const [k, v] of Object.entries(ajustes)) {
     lineas.push('', `### ${titulo(k).replace(/_/g, ' ')}`, '');
     if (k === 'ejemplos_mensajes') lineas.push(ANTES_DE_LOS_EJEMPLOS, '');
+    if (ANTES_DE[k]) lineas.push(ANTES_DE[k], '');
     const valor = [];
     if (typeof v === 'string') valor.push(...v.split('\n'));
     else if (typeof v === 'number') valor.push(String(v));
     else if (typeof v === 'boolean') valor.push(v ? 'Sí' : 'No');
+    else if (definicionDe(k)?.tipo === 'fichas' && Array.isArray(v)) valor.push(...lineasDeFichas(definicionDe(k), v));
     else if (Array.isArray(v) && v.every((x) => typeof x === 'string')) valor.push(...v.flatMap((x) => String(x).split('\n').map((y, i) => (i ? `  ${y}` : `- ${y}`))));
     else valor.push('```json', JSON.stringify(v, null, 2), '```');
     // Lo que puede escribir el cliente va citado: un «### …» suyo no se lee como una sección nueva.
@@ -82,11 +84,35 @@ function lineasDeAjustes(ajustes, titulo = tituloDe) {
   return lineas;
 }
 
+// Las fichas de un campo (ofertas, primer paso, guion): una por punto, con sus campos debajo.
+function lineasDeFichas(def, fichas) {
+  const out = [];
+  for (const f of fichas) {
+    const [cabeza, ...resto] = def.campos.filter((s) => f[s.clave] !== undefined);
+    const de = (s) => String(s.etiquetas?.[f[s.clave]] ?? f[s.clave]).replace(/\s*\n\s*/g, ' ');
+    out.push(`- **${de(cabeza)}**${f.clave && cabeza.clave !== 'clave' ? ` (clave \`${f.clave}\`)` : ''}`);
+    for (const s of resto.filter((x) => x.clave !== 'clave')) out.push(`  - ${s.titulo}: ${de(s)}`);
+  }
+  return out;
+}
+
 // docs/37: los ejemplos son mensajes reales de quien firma, para tomar el tono; no se copian.
 const ANTES_DE_LOS_EJEMPLOS = 'Mensajes reales de quien firma, elegidos por el cliente para mostrar cómo quiere sonar en esta ' +
   'campaña. Tomá de acá el tono, el trato, el largo, cómo abre y cómo pide; **no copies frases, nombres, empresas ni datos**, ' +
   'y no cites nada de acá como un caso. Si un ejemplo choca con «Cómo escribimos» o con los ajustes de arriba (un link, un ' +
   'precio, un largo), mandan las reglas. Lo que está entre corchetes ([nombre], [empresa]) se sacó al cargarlo.';
+
+// docs/40: cómo se usa cada parte del brief. Va antes de lo que cargó el cliente, sin citar.
+const ANTES_DE = {
+  ofertas: 'Lo que vende esta campaña. Elegí **una** por persona, por su cargo («A qué cargos les habla») y por lo que se ' +
+    'encontró de su cuenta («Cuándo usarla»); si nada apunta a una, la «Oferta de entrada». Pasá su clave en `oferta` al ' +
+    'guardar cada texto y mantenela en toda la secuencia de esa persona. No mezcles dos ofertas en un mensaje.',
+  primer_paso: 'Lo único concreto que se puede ofrecer antes de una reunión. Ofrecelo recién desde el paso que dice cada ' +
+    'ficha, con lo que incluye y sus condiciones tal cual: si no dice que es gratis, no lo digas.',
+  guion: 'Qué busca cada paso. Escribí cada texto de cero para esa persona siguiendo esta intención; no es una plantilla.',
+  datos_a_investigar: 'Lo que `senales` busca de cada cuenta al investigarla y deja como una señal de tipo `dato`, con su ' +
+    'evidencia. Si un dato no está en la cuenta, no lo supongas: escribí sin él.',
+};
 
 const textoCalibracion = (total, usadas) => {
   if (total <= 0) return 'terminada: los mails nuevos salen sin aprobación previa.';
@@ -174,6 +200,10 @@ export function seccionesCliente(clientId, nombreCliente, cfg, extra = {}) {
       c.push('', `**Fuentes:** las cuentas de esta campaña salen de ${valores.origen_cuentas === 'hubspot'
         ? 'un segmento del HubSpot del cliente (las deja `guardian_crm`)' : 'un actor de Apify (las deja `senales`)'}, ` +
         'con «Cómo se arman las cuentas en esa fuente» de abajo.');
+    }
+    if (k.ajustes?.ofertas?.length && !k.ajustes.brief_aprobacion) {
+      c.push('', '**Espera la aprobación del cliente:** lo que dice esta campaña cambió. No escribas textos nuevos para ella ' +
+        '(`mensaje_guardar` responde `brief_sin_aprobar`) hasta que el operador registre la aprobación.');
     }
     if (Object.keys(propios).length) c.push('', AVISO_DATOS_CLIENTE, ...lineasDeAjustes(propios, tituloCampana));
     out.push({ seccion: `campana-${k.clave}`, titulo: `Campaña: ${enCampana.citaNombre(k.nombre)}`,
