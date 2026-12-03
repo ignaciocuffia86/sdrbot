@@ -2318,6 +2318,10 @@ export const esquemaCampo = (c) => {
     case 'lista': case 'urls': case 'derivacion': case 'ids':
       return { type: 'array', items: { type: 'string', maxLength: c.max ?? 300 }, maxItems: c.maxItems ?? 50, ...desc };
     case 'opcion': return { enum: c.opciones, ...desc };
+    case 'fichas':
+      return { type: 'array', maxItems: c.maxItems, ...desc, items: { type: 'object', additionalProperties: false,
+        required: c.campos.filter((s) => s.requerido && !s.slug).map((s) => s.clave),
+        properties: Object.fromEntries(c.campos.map((s) => [s.clave, esquemaCampo(s)])) } };
     case 'fecha': return { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', ...desc };
     default: return { type: 'string', maxLength: c.max ?? 1500, ...desc };
   }

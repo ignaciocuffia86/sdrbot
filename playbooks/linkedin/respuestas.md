@@ -58,6 +58,8 @@ trae sólo identificadores: el detalle se pide acá.
   `registro_pedir_aprobacion` tipo `respuesta_positivo` con `prospecto_id` y en `contenido`:
   `canal: "linkedin"`, `texto` (exactamente lo que vas a mandar), `contexto` (lo que escribió la
   persona y por qué contestás así) y `datos` con `linkedin` (el id de `linkedin_revisar`).
+- Si la campaña tiene «Primer paso que se puede ofrecer», a un interesado podés ofrecerle ese paso
+  (una demo, un assessment) con lo que dice su ficha, sin agregarle condiciones.
 - No inventes precios, plazos, clientes ni casos. Si preguntó algo que no sabés, decí que se lo
   confirmás y pedile al orquestador que se lo pregunte al operador.
 

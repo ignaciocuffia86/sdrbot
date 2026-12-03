@@ -56,6 +56,8 @@ alguna está en LinkedIn, pedile a `linkedin` que la frene.
 - Como dice «Cómo escribimos»: corto, en su tono, contestando lo que preguntó.
 - **A un positivo:** la reunión con quien dice «Quién toma a los interesados», por su nombre, y el
   «Link de agenda» de la campaña para que elija horario.
+- Si la campaña tiene «Primer paso que se puede ofrecer» (una demo, un assessment), a un interesado
+  se le puede ofrecer, con lo que incluye y sus condiciones tal cual.
 - **Con copia** a quien toma a los interesados: su mail está en «Mail de quien toma a los
   interesados». Si la campaña tiene «Otros responsables, según el interesado» y la persona cumple
   una condición, el responsable es ese; contá en `contexto` qué regla usaste. Presentalo en el

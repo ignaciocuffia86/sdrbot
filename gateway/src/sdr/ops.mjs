@@ -220,10 +220,13 @@ export const SDR_OPS = [
       'campaña invita con nota). paso «mail-1»: asunto y texto; «mail-2» y «mail-3»: texto (sin asunto siguen el hilo con ' +
       '«Re:»). Van textos completos, sin marcadores, y con los links permitidos de la campaña. Si la campaña está en ' +
       'calibración, el mensaje nace con su aprobación y queda «para_aprobar»: no hay que pedirla aparte; si no, queda ' +
-      '«listo». Un paso tiene un solo mensaje en curso por persona (mensaje_ya_guardado).',
+      '«listo». Un paso tiene un solo mensaje en curso por persona (mensaje_ya_guardado). Si la campaña tiene «Ofertas», ' +
+      'pasá «oferta» con la clave de la que elegiste para esa persona: es la misma en todos sus pasos (oferta_distinta). ' +
+      'Un porcentaje, un múltiplo o un monto sólo pasa si está en la propuesta, los casos o las ofertas de la campaña (cifra_sin_respaldo).',
     schema: obj({
       prospecto_id: uuid, paso: { enum: mensajes.PASOS }, asunto: texto(500), texto: texto(20000),
       linkedin: obj({ nota: texto(300), mensaje1: texto(1000), mensaje2: texto(1000) }, ['mensaje1', 'mensaje2']),
+      oferta: { ...texto(40), description: 'La clave de la oferta de la campaña con la que escribiste (sección de la campaña, «Ofertas»).' },
       campana, ...META, bot: META.bot,
     }, ['prospecto_id', 'paso', 'bot']),
     handler: (ctx, a) => mensajes.guardar(ctx.clientId, a, meta(a)),

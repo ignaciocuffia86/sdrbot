@@ -34,6 +34,31 @@ persona `descartado` con el motivo.
 - Lo que la campaña reserva para cuando hay conversación (un diagnóstico, una oferta puntual) **no
   va en frío**.
 
+## Campañas con ofertas
+
+> Una oferta por persona, la misma en toda su secuencia.
+
+Si la sección de la campaña trae «Ofertas», la campaña vende más de una cosa y vos elegís cuál va
+para cada persona:
+
+1. **Elegí una.** Primero por su cargo («A qué cargos les habla»), después por lo que hay de su
+   cuenta: la señal, la tesis y los datos que dejó `senales` contra «Cuándo usarla». Si nada apunta
+   a una, va la «Oferta de entrada». Dos personas de la misma cuenta pueden llevar ofertas
+   distintas si sus cargos lo piden.
+2. **No las mezcles.** Un mensaje habla de una oferta. El problema, lo que hacemos y lo que gana
+   salen de su ficha, con tus palabras y para esa empresa; la «Pregunta de entrada» es una idea, no
+   una frase para copiar.
+3. **El guion manda en la intención.** Si la campaña trae «Guion de la secuencia», cada paso busca
+   lo que dice ahí (plantear el problema, traer un dato del rubro, ofrecer el primer paso). El
+   texto se escribe de cero cada vez: el guion no es una plantilla.
+4. **El primer paso, cuando toca.** Lo de «Primer paso que se puede ofrecer» (una demo, un
+   assessment) va recién desde el paso que dice su ficha, con lo que incluye y sus condiciones tal
+   cual. Si no dice que es gratis, no lo digas. Si dice «sólo al responder a un interesado», no va
+   en la secuencia.
+5. **El vocabulario del rubro** («Vocabulario del rubro y lo que no se dice») se respeta siempre.
+6. **Un dato que no está, no se supone.** Si el mensaje pedía nombrar un sistema o un proveedor de
+   la cuenta y `senales` no lo encontró, escribí sin él.
+
 ## Textos de LinkedIn
 
 > Para cada persona a la que le toca LinkedIn. Si el perfil invita sin nota, son dos.
@@ -76,7 +101,18 @@ de la nota.
 `mensaje_guardar` con `prospecto_id` y `paso`:
 
 - `linkedin`: `linkedin` con `mensaje1` y `mensaje2` (y `nota`, sólo si el perfil invita con nota);
-- `mail-1`: `asunto` y `texto`; `mail-2` y `mail-3`: `texto`.
+- `mail-1`: `asunto` y `texto`; `mail-2` y `mail-3`: `texto`;
+- `oferta`: en una campaña con ofertas, la clave de la que elegiste, la misma en todos los pasos de
+  esa persona.
+
+Cuando el gateway no lo guarda:
+
+| Error | Qué hacer |
+|---|---|
+| `falta_oferta`, `oferta_desconocida` | Pasá en `oferta` una de las claves de la campaña |
+| `oferta_distinta` | Esa persona ya tiene textos con otra oferta: seguí con esa |
+| `cifra_sin_respaldo` | El texto tiene un porcentaje, un múltiplo o un monto que la campaña no permite citar: sacalo o usá el de «Casos y datos que se pueden citar» tal cual |
+| `brief_sin_aprobar` | Lo que dice la campaña espera la aprobación del cliente: liberá la cuenta y avisale al orquestador |
 
 Si la campaña está en calibración, el texto queda `para_aprobar` y la aprobación se crea sola: no
 la pidas aparte. Si no, queda `listo`. Si responde `mensaje_ya_guardado`, ese paso ya tiene un
