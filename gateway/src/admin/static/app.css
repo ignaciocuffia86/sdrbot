@@ -254,7 +254,8 @@ pre.mensaje { white-space: pre-wrap; font: inherit; background: var(--panel); bo
 .progreso { height: 8px; border-radius: 999px; background: var(--muted-bg); overflow: hidden; }
 .progreso span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
 .campo-asistente { display: flex; flex-direction: column; gap: 4px; }
-.campo-asistente .pausa { align-self: flex-start; }
+.campo-asistente { position: relative; }
+.campo-asistente > .pausa { position: absolute; top: 8px; right: 0; }
 .campo-asistente .pendiente { margin: 0; }
 .asistente-pie { padding: 4px 0; }
 .lista-alta { margin: 0 0 8px; padding-left: 20px; display: grid; gap: 8px; }
@@ -344,3 +345,13 @@ textarea.textos { font-family: inherit; min-height: 8rem; }
 .flujo-rama.unir { padding-bottom: 0; }
 .flujo-rama.unir::after { content: ''; position: absolute; bottom: 0; left: calc(25% - 4px); right: calc(25% - 4px); border-bottom: 2px solid var(--line); }
 .flujo-relleno { flex: 1; min-height: 16px; width: 0; border-left: 2px solid var(--line); }
+
+/* La ayuda de cada campo: una línea a la vista y el resto detrás de «?». */
+.campo-cab { display: flex; align-items: baseline; gap: 6px; }
+.ayuda-btn { padding: 0; width: 18px; height: 18px; line-height: 16px; border-radius: 50%; font-size: .72rem; font-weight: 700;
+  color: var(--muted); background: transparent; border: 1px solid var(--line); cursor: help; flex: none; }
+.ayuda-btn:hover, .ayuda-btn[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
+.ayuda-mas { margin-top: 4px; padding: 8px 10px; border-radius: 6px; background: var(--muted-bg); }
+details.mas-opciones { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+details.mas-opciones > summary { cursor: pointer; color: var(--accent); font-size: .9rem; font-weight: 600; }
+details.mas-opciones > summary .muted { font-weight: 400; }

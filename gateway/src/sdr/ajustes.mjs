@@ -21,6 +21,8 @@ const prohibido = (msg) => new GatewayError('forbidden', msg, 403);
 //   autogestion: true    el usuario del cliente si el cliente es autogestionado; si no, Biguá.
 //   ninguno de los dos   sólo un operador de Biguá.
 // Cada definición está una sola vez; los esquemas de abajo la usan con su bloque.
+// opcional: true  el panel lo pliega en «Más opciones» de su sección (se abre solo si tiene valor):
+//                   lo que casi nunca se toca o no hace falta para activar una campaña.
 const DEF = {
   nombre_comercial: { titulo: 'Nombre comercial', tipo: 'texto', max: 120, cliente: true,
     ayuda: 'Cómo se presenta la empresa en los mails.' },
@@ -32,13 +34,13 @@ const DEF = {
     ayuda: 'Cómo se escribe en esta campaña: formal o cercano, técnico o comercial, qué evitar. Con «Ejemplos de cómo escribimos» cargados, Claude lo puede proponer desde el conector del SDR.' },
   // docs/37: mensajes y mails reales de quien firma, elegidos y anonimizados en el navegador al
   // subir un export de LinkedIn, un .mbox o un .eml. Son para tomar el tono, no para copiar.
-  ejemplos_mensajes: { titulo: 'Ejemplos de cómo escribimos', tipo: 'textos', max: 1200, maxItems: 12, cliente: true,
+  ejemplos_mensajes: { opcional: true, titulo: 'Ejemplos de cómo escribimos', tipo: 'textos', max: 1200, maxItems: 12, cliente: true,
     ayuda: 'Mensajes o mails reales de quien firma, que muestran cómo queremos sonar en esta campaña: hasta 12, de hasta 1200 caracteres cada uno, separados por una línea con «---». Se cargan a mano o desde un archivo (el export de LinkedIn, un .mbox o .eml, o un CSV): el archivo se lee en tu navegador y sólo se guardan los que elegís, sin nombres, mails, teléfonos ni links. Los bots toman el tono y la forma, nunca las frases ni los datos.' },
   idioma: { titulo: 'Idioma y trato', tipo: 'texto', max: 200, cliente: true,
     ayuda: 'En qué idioma se escribe en esta campaña y cómo se trata al prospecto. Por ejemplo: español, de vos en Argentina y de usted en Chile; o inglés. Hace falta para activarla.' },
   // La carga Biguá: va al pie de cada mail sin pasar por la aprobación de cada mensaje (Vercel
   // Security Review #31). Sin links: el pie no pasa por el control de links de la campaña.
-  direccion_postal: { titulo: 'Dirección postal', tipo: 'parrafo', max: 300, cliente: false, sinLinks: true,
+  direccion_postal: { opcional: true, titulo: 'Dirección postal', tipo: 'parrafo', max: 300, cliente: false, sinLinks: true,
     ayuda: 'El nombre legal y la dirección física de la empresa, como van al pie de los mails a EE.UU. (la ley CAN-SPAM los exige). Por ejemplo: «Crombie LLC · 1234 Main St, Suite 100, Miami, FL 33131, USA». Sin links. Sólo se usa en las campañas con «Envíos a EE.UU. (CAN-SPAM)».' },
   firma: { titulo: 'Firma por defecto', tipo: 'parrafo', max: 400, cliente: true,
     ayuda: 'Para los buzones que no tienen firma propia (la firma de cada buzón se carga en Canales → Correo).' },
@@ -48,13 +50,13 @@ const DEF = {
     ayuda: 'País, industrias, tamaño y las señales que importan (por ejemplo, un nuevo responsable de tecnología o un cambio de proveedor).' },
   roles_objetivo: { titulo: 'Cargos a los que se escribe', tipo: 'lista', max: 120, maxItems: 25, cliente: true,
     ayuda: 'Uno por línea. Es la elección de a quién revelar en ASCI.' },
-  excluir: { titulo: 'Tipos de empresa y cargos a evitar', tipo: 'lista', max: 300, maxItems: 25, cliente: true,
+  excluir: { opcional: true, titulo: 'Tipos de empresa y cargos a evitar', tipo: 'lista', max: 300, maxItems: 25, cliente: true,
     ayuda: 'Los de esta campaña, uno por línea: tipos de empresa, rubros, cargos. Las empresas y personas puntuales a las que no se les escribe nunca, desde ninguna campaña, van en «No contactar» (Empresa).' },
   llamado_accion: { titulo: 'Qué le pedimos al prospecto', tipo: 'parrafo', max: 300, cliente: true,
     ayuda: 'El pedido del final del primer mail, por ejemplo «una charla de 20 minutos esta semana». Vacío: una pregunta que se conteste en una línea.' },
-  links_permitidos: { titulo: 'Links que pueden ir en los mails', tipo: 'urls', max: 300, maxItems: 3, cliente: true,
+  links_permitidos: { opcional: true, titulo: 'Links que pueden ir en los mails', tipo: 'urls', max: 300, maxItems: 3, cliente: true,
     ayuda: 'Hasta 3, uno por línea, empezando con https://. Fuera de estos, los mails no llevan links (por ejemplo, el de inscripción a un webinar).' },
-  objeciones: { titulo: 'Objeciones y cómo responderlas', tipo: 'lista', max: 600, maxItems: 20, cliente: true,
+  objeciones: { opcional: true, titulo: 'Objeciones y cómo responderlas', tipo: 'lista', max: 600, maxItems: 20, cliente: true,
     ayuda: 'Las de esta campaña, una por línea: «lo que dicen»: cómo se responde.' },
   positivos: { titulo: 'Qué cuenta como respuesta positiva', tipo: 'lista', max: 120, maxItems: 15, cliente: true,
     ayuda: 'Uno por línea. Una respuesta positiva se contesta sólo con aprobación del operador.' },
@@ -62,13 +64,13 @@ const DEF = {
     ayuda: 'El nombre de quien sigue con un interesado de esta campaña, por ejemplo «Ana Pérez» (el AM de la vertical o del territorio). Los bots lo nombran al proponer la reunión.' },
   responsable_email: { titulo: 'Mail de quien toma a los interesados', tipo: 'email', max: 254, cliente: true,
     ayuda: 'La casilla del dominio principal de quien toma a los interesados, por ejemplo ana@empresa.com. Va en copia en la respuesta a un interesado: desde ahí la conversación sigue con esa persona.' },
-  derivacion: { titulo: 'Otros responsables, según el interesado', tipo: 'derivacion', max: 300, maxItems: 20, cliente: true,
+  derivacion: { opcional: true, titulo: 'Otros responsables, según el interesado', tipo: 'derivacion', max: 300, maxItems: 20, cliente: true,
     ayuda: 'Uno por renglón: «condición: Nombre <mail>». Por ejemplo «Chile: Augusto Pérez <augusto@empresa.com>» o «Banca y seguros: Ana Ruiz <ana@empresa.com>». Si un interesado cumple una condición, lo toma esa persona (va en copia); si no cumple ninguna, quien toma a los interesados de arriba.' },
-  link_agenda: { titulo: 'Link de agenda', tipo: 'url', max: 300, cliente: true,
+  link_agenda: { opcional: true, titulo: 'Link de agenda', tipo: 'url', max: 300, cliente: true,
     ayuda: 'Para que un interesado elija horario (Calendly, HubSpot Meetings). Va sólo en la respuesta a un positivo, que siempre se aprueba antes.' },
-  acepta_mails_extrapolados: { titulo: 'Acepta mails extrapolados', tipo: 'si_no', autogestion: true,
+  acepta_mails_extrapolados: { opcional: true, titulo: 'Acepta mails extrapolados', tipo: 'si_no', autogestion: true,
     ayuda: 'Si se le escribe a un mail deducido del patrón de la empresa y no verificado.' },
-  can_spam: { titulo: 'Envíos a EE.UU. (CAN-SPAM)', tipo: 'si_no', cliente: false,
+  can_spam: { opcional: true, titulo: 'Envíos a EE.UU. (CAN-SPAM)', tipo: 'si_no', cliente: false,
     ayuda: 'Si los mails de esta campaña van a EE.UU.: el gateway les agrega al pie el nombre y la dirección postal de la empresa (Empresa) y cómo darse de baja, en el idioma de la campaña, y la cabecera List-Unsubscribe. La activa Biguá; sin dirección postal la campaña no se activa.' },
   // Fuentes (docs/32 §6, docs/29): de dónde salen las cuentas y los contactos de la campaña. El
   // detalle va en las palabras y los nombres del cliente (su modelo de datos en HubSpot, su actor de
@@ -78,12 +80,12 @@ const DEF = {
     ayuda: 'De dónde salen las cuentas a prospectar en una «Prospección por señal»: las trae senales con un actor de Apify, o guardian_crm de un segmento del HubSpot del cliente. Hace falta para activarla. Una «Lista del cliente» trabaja las cuentas de su archivo.' },
   origen_detalle: { titulo: 'Cómo se arman las cuentas en esa fuente', tipo: 'parrafo', max: 1500, cliente: false,
     ayuda: 'Con los nombres del cliente. HubSpot: qué objeto (empresas o contactos) y qué lista, propiedad o valor, por ejemplo «Empresas con la propiedad sdr_segmento = lending». Apify: el actor y su entrada, por ejemplo «actor: …; búsqueda: loan servicing; país: Estados Unidos». Hace falta para activarla.' },
-  apify_tope_dia: { titulo: 'Corridas de Apify por día', tipo: 'numero', min: 1, max: 20, cliente: false,
+  apify_tope_dia: { opcional: true, titulo: 'Corridas de Apify por día', tipo: 'numero', min: 1, max: 20, cliente: false,
     ayuda: 'Como máximo, cuántas veces por día se corre el actor de Apify para esta campaña (cada corrida cuesta). El gateway rechaza las de más. Vacío: 1.' },
-  enriquecimiento: { titulo: 'De dónde salen los contactos', tipo: 'parrafo', max: 1000, cliente: false,
+  enriquecimiento: { opcional: true, titulo: 'De dónde salen los contactos', tipo: 'parrafo', max: 1000, cliente: false,
     ayuda: 'Cómo se encuentra a quién escribirle y sus datos. Vacío: ASCI (tomadores de decisión y revelar). Si se suma otra fuente, cuál y para qué, por ejemplo «ASCI; si no tiene el mail, Apollo».' },
   // La carnada (docs/35 §8.4): con qué propuesta sale esta campaña, para medirla aparte.
-  carnada: { titulo: 'Carnada', tipo: 'texto', max: 40, cliente: false,
+  carnada: { opcional: true, titulo: 'Carnada', tipo: 'texto', max: 40, cliente: false,
     ayuda: 'El nombre corto de la propuesta con la que sale esta campaña, por ejemplo «solucion» o «capacidad». Las métricas se abren por carnada: dos campañas con la misma se suman. La carga Biguá.' },
   // Los canales y la secuencia de la campaña (docs/39). Hace falta elegir los canales para activarla.
   canales: { titulo: 'Canales', tipo: 'opcion', opciones: ['correo', 'linkedin', 'linkedin_luego_correo', 'juntos'], autogestion: true,
@@ -99,9 +101,9 @@ const DEF = {
     ayuda: 'Con LinkedIn: si aceptó, cuántos días desde el mensaje 2 se espera una respuesta. Después pasa a correo o queda sin respuesta. Vacío: 7.' },
   // «No contactar» desde el CRM (docs/35 §8.1): con qué listas o propiedades del HubSpot del cliente
   // arma guardian_crm la lista. Lo acuerda Biguá con el cliente; el bot no supone nada que no esté acá.
-  crm_no_contactar: { titulo: 'A quién no escribirle, según el CRM', tipo: 'parrafo', max: 1500, cliente: false,
+  crm_no_contactar: { opcional: true, titulo: 'A quién no escribirle, según el CRM', tipo: 'parrafo', max: 1500, cliente: false,
     ayuda: 'Con los nombres del HubSpot del cliente, un criterio por renglón: clientes actuales, pipeline abierto, cuentas que trabaja otro proveedor y contactos marcados «No contactar», cada uno con su lista o su propiedad y valor. Por ejemplo «Clientes actuales: empresas con lifecyclestage = customer». Con esto guardian_crm sincroniza «No contactar» cada mañana; vacío, no sincroniza.' },
-  acepta_mails_del_cliente: { titulo: 'Acepta los mails del archivo', tipo: 'si_no', autogestion: true,
+  acepta_mails_del_cliente: { opcional: true, titulo: 'Acepta los mails del archivo', tipo: 'si_no', autogestion: true,
     ayuda: 'En una campaña «Lista del cliente»: si el primer mail puede ir al mail que trae el archivo, sin verificarlo. Si no dice nada, sí.' },
 };
 
@@ -192,13 +194,13 @@ export const COLUMNAS_CAMPANA = [
   { clave: 'nombre', bloque: 'objetivo', titulo: 'Nombre', tipo: 'texto', max: 120, cliente: true },
   { clave: 'tipo', bloque: 'objetivo', titulo: 'Tipo', tipo: 'opcion', opciones: Object.keys(TIPOS), cliente: false },
   { clave: 'estado', bloque: 'objetivo', titulo: 'Estado', tipo: 'opcion', opciones: ['borrador', 'activa', 'pausada', 'terminada'], autogestion: true },
-  { clave: 'inicio', bloque: 'objetivo', titulo: 'Inicio', tipo: 'fecha', autogestion: true },
-  { clave: 'fin', bloque: 'objetivo', titulo: 'Fin', tipo: 'fecha', autogestion: true },
+  { clave: 'inicio', opcional: true, bloque: 'objetivo', titulo: 'Inicio', tipo: 'fecha', autogestion: true },
+  { clave: 'fin', opcional: true, bloque: 'objetivo', titulo: 'Fin', tipo: 'fecha', autogestion: true },
   { clave: 'buzones', bloque: 'ritmo', titulo: 'Buzones', tipo: 'ids', maxItems: 50, autogestion: true },
   { clave: 'cuentas_por_dia', bloque: 'ritmo', titulo: 'Cuentas nuevas por día', tipo: 'numero', min: 0, max: 100, autogestion: true },
   { clave: 'dripify_perfil', bloque: 'ritmo', titulo: 'Perfil de LinkedIn', tipo: 'texto', max: 41, cliente: false,
     ayuda: 'El perfil de LinkedIn (cuenta de Dripify) por el que sale esta campaña, si va por LinkedIn. Sin elegir, el principal.' },
-  { clave: 'dripify_campana_id', bloque: 'ritmo', titulo: 'Campaña de Dripify', tipo: 'numero', min: 1, max: Number.MAX_SAFE_INTEGER, cliente: false },
+  { clave: 'dripify_campana_id', opcional: true, bloque: 'ritmo', titulo: 'Campaña de Dripify', tipo: 'numero', min: 1, max: Number.MAX_SAFE_INTEGER, cliente: false },
   { clave: 'calibracion_mails', bloque: 'avanzado', titulo: 'Mails a calibrar', tipo: 'numero', min: 0, max: 500, cliente: false },
 ];
 
